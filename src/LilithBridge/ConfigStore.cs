@@ -36,6 +36,7 @@ internal sealed partial class BridgeConfig
     public bool ThinkingEnabled { get; set; } = false;
     public string DialogueThinkingMode { get; set; } = "off";
     public bool DialogueAutoThinkingEnabled { get; set; } = false;
+    public bool Depth1PostureAnchorEnabled { get; set; } = false;
     public int DialogueThinkingMaxTokens { get; set; } = 4096;
     // Offline candidate switches. No migration or UI choice; legacy remains the default.
     public bool DialogueSourceEnvelopeEnabled { get; set; } = false;
@@ -578,6 +579,7 @@ internal static partial class ConfigStore
                 if (dialogue.TryGetProperty("auto_thinking", out var automatic)
                     && automatic.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     config.DialogueAutoThinkingEnabled = automatic.GetBoolean();
+                config.Depth1PostureAnchorEnabled = ReadBoolean(dialogue, "depth1_posture_anchor", true);
                 if (dialogue.TryGetProperty("source_envelope", out var envelope)
                     && envelope.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     config.DialogueSourceEnvelopeEnabled = envelope.GetBoolean();

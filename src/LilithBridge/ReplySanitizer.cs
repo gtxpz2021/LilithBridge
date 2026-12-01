@@ -89,6 +89,12 @@ internal static class ReplySanitizer
         "持久公开表达接续·生成与显示分别记录", "本会话临时表达·尚未进入长期历史",
         "记录修订关联；旧说法仅用于历史定位，不是当前事实", "可选择的参与线索",
         "临时实验：内部思考的第一人称", "开口之前",
+        "当下接话姿态", "随手留念", "内部思考方式",
+        "声线与断句音叉（仅示范透明轻快的口语呼吸，非发生过的对话，勿照抄字面或当成旧事）",
+        "平时说话的口气参照（仅示范语感与长短节奏，非发生过的历史事件）",
+        "身旁环境余光（仅作背景参照；他=玩家，你=莉莉丝；无关本轮话题时无需刻意提及）",
+        "身旁环境余光（仅作气氛微调；他=玩家，你=莉莉丝；只调节说话轻重缓急，无关本轮话题时不要点破播报或点评轻重）",
+        "过往保留的心底小念头（可选背景，无需重复提及）",
         "未完整展示的草稿回复（参考草稿，未展示部分玩家未看到）",
         "首次请求前本地准备的经历原文",
         "作品资料·局部节选", "作品资料结束", "上轮作品原文·只读",
@@ -253,6 +259,27 @@ internal static class ReplySanitizer
         }
 
         return strippedAny ? CleanOrphanPunctuation(working) : text;
+    }
+
+    private static readonly Regex LeakedThinkBlock = new(
+        @"(?is)<\s*think\s*>[\s\S]*?<\s*/\s*think\s*>",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    public static string StripLeakedThinkBlocks(string? text, string? playerText = null)
+    {
+        if (string.IsNullOrEmpty(text) || text.IndexOf("<think", StringComparison.OrdinalIgnoreCase) < 0)
+            return text ?? "";
+        if (!string.IsNullOrEmpty(playerText) && playerText.IndexOf("<think", StringComparison.OrdinalIgnoreCase) >= 0)
+            return text;
+        bool changed = false;
+        string cleaned = LeakedThinkBlock.Replace(text, m =>
+        {
+            if (IsInsideQuote(text, m.Index))
+                return m.Value;
+            changed = true;
+            return "";
+        });
+        return changed ? CleanOrphanPunctuation(cleaned) : text;
     }
 
     public static bool ContainsInternalHeader(string? text) =>

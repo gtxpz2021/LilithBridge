@@ -397,19 +397,22 @@ internal static class ContextBuilder
         {
             // Native state enrichment is optional.
         }
-        try
+        if (ShouldIncludeDesktopIconCount(config, retrievalQuery))
         {
-            int iconCount = environment != null
-                ? environment.DesktopIconCount()
-                : NativeStateInspector.DesktopIconCount;
-            if (iconCount >= 0)
-                builder.AppendLine("[desktop_icon_count] " + iconCount);
+            try
+            {
+                int iconCount = environment != null
+                    ? environment.DesktopIconCount()
+                    : NativeStateInspector.DesktopIconCount;
+                if (iconCount >= 0)
+                    builder.AppendLine("[desktop_icon_count] " + iconCount);
+            }
+            catch
+            {
+                // Desktop icon count is optional.
+            }
         }
-        catch
-        {
-            // Desktop icon count is optional.
-        }
-        if (config.DesktopArrangeEnabled)
+        if (config.DesktopArrangeEnabled && ShouldIncludeDesktopIconCount(config, retrievalQuery))
         {
             try
             {
@@ -708,19 +711,22 @@ internal static class ContextBuilder
         {
             // Native state enrichment is optional.
         }
-        try
+        if (ShouldIncludeDesktopIconCount(config, retrievalQuery))
         {
-            int iconCount = environment != null
-                ? environment.DesktopIconCount()
-                : NativeStateInspector.DesktopIconCount;
-            if (iconCount >= 0)
-                builder.AppendLine("[desktop_icon_count] " + iconCount);
+            try
+            {
+                int iconCount = environment != null
+                    ? environment.DesktopIconCount()
+                    : NativeStateInspector.DesktopIconCount;
+                if (iconCount >= 0)
+                    builder.AppendLine("[desktop_icon_count] " + iconCount);
+            }
+            catch
+            {
+                // Desktop icon count is optional.
+            }
         }
-        catch
-        {
-            // Desktop icon count is optional.
-        }
-        if (config.DesktopArrangeEnabled)
+        if (config.DesktopArrangeEnabled && ShouldIncludeDesktopIconCount(config, retrievalQuery))
         {
             try
             {
@@ -1252,6 +1258,19 @@ internal static class ContextBuilder
         }
         PromptDumpSink.PublishMaterialSelection(config, json, context);
         return context;
+    }
+
+    private static bool ShouldIncludeDesktopIconCount(BridgeConfig config, string? query)
+    {
+        if (!string.IsNullOrWhiteSpace(query)
+            && (query.Contains("图标", StringComparison.Ordinal)
+                || query.Contains("桌面", StringComparison.Ordinal)
+                || query.Contains("整理", StringComparison.Ordinal)
+                || query.Contains("排列", StringComparison.Ordinal)))
+        {
+            return true;
+        }
+        return config.DesktopArrangeEnabled && DesktopArrangePolicy.AllowPropose(config);
     }
 
     private static string ReadClothing()

@@ -771,16 +771,18 @@ internal sealed partial class DeepSeekClient : IDisposable
                 }
                 if (sharedActivitySupply != null)
                     messages.Add(new { role = "user", content = sharedActivitySupply.Material });
-                if (!programParticipation && !string.IsNullOrWhiteSpace(dialogueRequest?.SensoryTailText))
-                    messages.Add(new { role = "system", content = dialogueRequest!.SensoryTailText });
+                string depth1Tail = ComposeDepth1TailSystemText(config, dialogueRequest);
+                if (!programParticipation && !string.IsNullOrWhiteSpace(depth1Tail))
+                    messages.Add(new { role = "system", content = depth1Tail });
                 // Keep the player's text byte-for-byte, separate from program data.
                 if (!programParticipation) messages.Add(new { role = "user", content = userText });
             }
             else if (!appendedCurrentUser)
             {
                 AppendRuntimeContextBefore();
-                if (!programParticipation && !string.IsNullOrWhiteSpace(dialogueRequest?.SensoryTailText))
-                    messages.Add(new { role = "system", content = dialogueRequest!.SensoryTailText });
+                string depth1Tail = ComposeDepth1TailSystemText(config, dialogueRequest);
+                if (!programParticipation && !string.IsNullOrWhiteSpace(depth1Tail))
+                    messages.Add(new { role = "system", content = depth1Tail });
                 messages.Add(new { role = "user", content = currentContent });
                 AppendRuntimeContextAfterPlayer();
             }
@@ -1520,11 +1522,23 @@ internal sealed partial class DeepSeekClient : IDisposable
         }
     }
 
+    internal const string Depth1PostureAnchor =
+        "[当下接话姿态] 用莉莉丝干净透明的少女口语平视接话，顺着具体细节聊或自顾自打趣圆场；十来字短应或几句口语都行，直接把话说完。" +
+        "不站在旁观位点评他这句话或语气的轻重真假，不顺杆接记账算分黑话，不立规矩派活，不抛二选一反问。";
+
+    private static string ComposeDepth1TailSystemText(BridgeConfig config, DialogueRequest? dialogueRequest)
+    {
+        string sensory = dialogueRequest?.SensoryTailText?.Trim() ?? "";
+        if (!config.Depth1PostureAnchorEnabled)
+            return sensory;
+        return sensory.Length == 0 ? Depth1PostureAnchor : Depth1PostureAnchor + "\n" + sensory;
+    }
+
     private const string ReplyRecencyAnchor =
         "[开口之前]\n" +
-        "按莉莉丝此刻轻快鲜活的少女口吻直接接话，不念规则：\n" +
-        "1. 直接落到当下要说的话，少复述词头、极少用破折号，别写“不是A是B / 不X只是Y”对照句，也不拿“稳/记账/收下/放心里”凑句尾；\n" +
-        "2. 点到就停，不自我解释动机，不挂否定尾缀，也不用“是 A 还是 B？”二选一猜对方。";
+        "按莉莉丝此刻轻快透明的少女口吻直接接话，不念规则：\n" +
+        "1. 直接落到眼前的具体事或随口胡扯，少复述词头、极少用破折号，不写对称排比或总结格言；\n" +
+        "2. 句长随兴致长短错落，不自我解释动机，不挂否定尾缀，也不用“是 A 还是 B？”猜对方。";
 
     // Retain the ordinary prompt entry point used by existing offline probes.
     private static string BuildSystemPrompt(BridgeConfig config, bool allowStoryRecall = true) =>
@@ -1865,6 +1879,7 @@ internal sealed partial class DeepSeekClient : IDisposable
         // the bubble and the archived experience read this text, so the cut happens
         // here, before either of them can see it (2026-09-20: she echoed
         // "[莉莉丝情绪底层] 有点忍不住想知道更多。" into a bubble).
+        result.Text = ReplySanitizer.StripLeakedThinkBlocks(result.Text, playerText);
         result.Text = ReplySanitizer.StripInternalHeaders(result.Text);
         result.Text = ReplySanitizer.StripLeadingMetaDecisionParenthetical(result.Text, playerText);
         if (result.MemoConfirmationProvided && result.Text.Length == 0)
@@ -1948,7 +1963,11 @@ internal sealed partial class DeepSeekClient : IDisposable
             if (IsQuotedSyntax(match))
                 continue;
             string kind = match.Groups[1].Value.ToLowerInvariant();
-            string value = match.Groups[2].Value.Trim().Trim('<', '>', '}', '{', '"', '\'', ' ');
+            string value = match.Groups[2].Value.Trim();
+            int accidentalClose = value.IndexOf("</", StringComparison.Ordinal);
+            if (accidentalClose > 0)
+                value = value[..accidentalClose];
+            value = value.Trim('<', '>', '}', '{', '"', '\'', ' ');
             switch (kind)
             {
                 case "action":
