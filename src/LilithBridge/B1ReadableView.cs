@@ -34,7 +34,7 @@ internal sealed class B1ReadableView
         }).ToArray() };
     }
 
-    internal const string Contract = "[本轮可读材料引用] 材料N 为本轮 B1 包的可选引用编号，仅用于 <b1> 的 sources/about/target；无需保留时省略即可。近期原话N 指向前文对应对话。";
+    internal const string Contract = "[本轮可读材料引用] 近期原话N 指向前文对应对话；纯文本 <b1> 无需填编号（若使用完整 JSON 格式，材料N 为可选引用编号）。";
 
     private B1ReadableView(B1Packet packet, string text, Dictionary<string,string> refs, List<Host> hosts)
     {
@@ -322,12 +322,16 @@ internal sealed class B1ReadableView
     {
         translated=null;
         if(!Unchanged(packet) || choice.ProtocolVersion is not (2 or 3) || choice.Sources==null || choice.Target==null)return false;
-        string? Map(string? key)=>key==null?null:_refs.TryGetValue(key,out var original)?original:key.StartsWith("材料",StringComparison.Ordinal)?null:key;
-        var sources=choice.Sources.Select(Map).ToArray();var about=choice.About?.Select(Map).ToArray();
+        string? currentInputShortRef = packet.ShortRefs.FirstOrDefault(p => p.Value.Key == "utterance:" + packet.UserEventId).Key;
+        string? Map(string? key)=>key==null?null:_refs.TryGetValue(key,out var original)?original:key==B1Continuity.B1ShorthandCurrentInputToken?(currentInputShortRef ?? ""):key.StartsWith("材料",StringComparison.Ordinal)?null:key;
+        var rawSources=choice.Sources.Select(Map).ToArray();
+        if(rawSources.Any(x=>x==null))return false;
+        var sources=rawSources.Where(x=>!string.IsNullOrEmpty(x)).Cast<string>().ToArray();
+        var about=choice.About?.Select(Map).ToArray();
         string? target=choice.Target.Length==0?"":Map(choice.Target);
-        if(sources.Any(x=>x==null)||about?.Any(x=>x==null)==true||target==null)return false;
+        if(about?.Any(x=>string.IsNullOrEmpty(x))==true||target==null)return false;
         translated=new(){ProtocolVersion=choice.ProtocolVersion,Text=choice.Text,Scope=choice.Scope,Kind=choice.Kind,
-            Sources=sources.Cast<string>().ToArray(),About=about?.Cast<string>().ToArray(),Target=target,Relation=choice.Relation,Nature=choice.Nature,Conditions=choice.Conditions};
+            Sources=sources,About=about?.Cast<string>().ToArray(),Target=target,Relation=choice.Relation,Nature=choice.Nature,Conditions=choice.Conditions};
         return true;
     }
     private static string Role(string role)=>role switch {

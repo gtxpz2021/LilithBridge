@@ -535,6 +535,16 @@ internal sealed partial class MemoryStore
                         // Optional model data never reaches Dictionary lookup as
                         // null/blank. Duplicate exact refs are normalized below;
                         // unknown and foreign-request refs remain unsupplied.
+                        if (choice.Sources.Length == 1 && choice.Sources[0] == B1Continuity.B1ShorthandCurrentInputToken)
+                        {
+                            string? curShort = packet.ShortRefs.FirstOrDefault(p => p.Value.Key == "utterance:" + request.UserEventId).Key;
+                            choice = new B1Choice
+                            {
+                                ProtocolVersion = choice.ProtocolVersion, Text = choice.Text ?? "", Scope = choice.Scope ?? "", Kind = choice.Kind ?? "",
+                                Sources = !string.IsNullOrEmpty(curShort) ? new[] { curShort } : Array.Empty<string>(),
+                                About = choice.About, Target = choice.Target ?? "", Relation = choice.Relation ?? "", Nature = choice.Nature ?? "", Conditions = choice.Conditions ?? ""
+                            };
+                        }
                         if (choice.Sources.Any(k => string.IsNullOrWhiteSpace(k) || k != k.Trim()))
                             return new(false, "invalid_source_reference");
                         string? Map(string key)

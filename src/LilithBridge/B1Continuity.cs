@@ -134,11 +134,11 @@ internal static class B1Continuity
         + "包中保留结果可能从未展示，不能说玩家见过、接受或你以前说过；历史版本不能充当当前事实。"
         + "b1正文不会自动显示，也不产生以后必须补发/追问的义务。正常text继续自然交流，不讲这些字段。";
 
-    public static readonly string Contract = "[可选保留动作 v3] 对话明面上的事实程序已自动归档，不用重复摘抄。只有本轮冒出你自己真正上心、值得以后再看的小念头时，才在回复末尾附 <b1>{\"v\":3,\"text\":\"用你自己的口吻（我或莉莉丝）写具体念头\",\"scope\":\"具体对象与适用范围\",\"conditions\":\"可选适用前提，无则空串\",\"nature\":\"question|hypothesis|inference\",\"about\":[\"可选对象source_ref\"],\"sources\":[\"依据的source_ref\"],\"relation\":\"\",\"target\":\"\"}</b1>；普通闲聊无需每轮保留，直接省略或给 <b1>null</b1>。"
-        + "nature 按实选填：面向眼前物件、故事或现象冒出的怪问题用 question；对他某句话没拿准的小揣测、或自己嘴硬没说破的后觉心意用 hypothesis；两人没说拢的分歧、反例或新摸清的相处门道用 inference（转述原话用 reported）。"
-        + "关联包内旧想法时，并存补充用 qualify、不同角度对照用 compare、推翻替代旧头用 revises，并在 target 填对应旧想法的 source_ref（无关联则 relation 与 target 均填空串）。"
-        + "只引用本轮实际提供的 source_ref（材料N 或工具标识）；about 最多" + MaxAboutReferences + "项（无具体对象填 []），sources 最多" + MaxSourceReferences + "项；上限 text=" + MaxResultChars + "，scope=" + MaxScopeChars + "，conditions=" + MaxConditionsChars + "。"
-        + "不要写“下次先核实别乱猜”之类的自我管束家规或心理分析标签；b1 不会显示给玩家，也不产生日后追问义务，台词里不提这些字段。";
+    internal const string B1ShorthandCurrentInputToken = "本次玩家输入";
+
+    public static readonly string Contract =
+        "[随手留念] 普通闲聊直接省略；只有当他某句话真让你心里悄悄犯嘀咕、起了好奇小悬念、或戳中嘴上没说破的小心思时，" +
+        "才在回复末尾附一句纯文本 <b1>用我或莉莉丝口吻写的一句简短心底念头</b1>（不显示给玩家，无需每轮都写；也兼容完整 v3 JSON 格式）。";
 
     // Small ambient collector only around the synchronous existing context build.
     // It observes the same final supplied list even when recall telemetry is off.
@@ -301,13 +301,7 @@ internal static class B1Continuity
             int end = raw.IndexOf("</b1>", start + 4, StringComparison.Ordinal);
             if (end < 0) { raw = raw[..start]; choice = new() { Kind = "invalid" }; break; }
             string payload = raw.Substring(start + 4, end - start - 4);
-            try
-            {
-                choice = payload.Length <= 8000 && blocks == 1
-                    ? JsonSerializer.Deserialize<B1Choice>(payload)
-                    : new() { Kind = "invalid" };
-            }
-            catch (JsonException) { choice = new() { Kind = "invalid" }; }
+            choice = ParseExtractedB1Payload(payload, blocks);
             int removeStart = start, removeEnd = end + 5;
             int open = raw.LastIndexOf("<div", start, StringComparison.OrdinalIgnoreCase);
             if (open >= 0)
@@ -328,5 +322,53 @@ internal static class B1Continuity
         }
         if (blocks > 1) choice = new() { Kind = "invalid" };
         return (raw.Replace("</b1>", "", StringComparison.Ordinal), choice, blocks > 0);
+    }
+
+    private static B1Choice? ParseExtractedB1Payload(string payload, int blocks)
+    {
+        if (blocks != 1 || payload.Length > 8000)
+            return new() { Kind = "invalid" };
+        string trimmed = payload.Trim();
+        if (trimmed.Length == 0 || string.Equals(trimmed, "null", StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (trimmed.StartsWith('{'))
+        {
+            try { return JsonSerializer.Deserialize<B1Choice>(trimmed); }
+            catch (JsonException) { return new() { Kind = "invalid" }; }
+        }
+        if (trimmed.StartsWith('['))
+            return new() { Kind = "invalid" };
+        if (trimmed.StartsWith('"'))
+        {
+            try
+            {
+                string? unquoted = JsonSerializer.Deserialize<string>(trimmed);
+                return BuildShorthandChoice(unquoted ?? "");
+            }
+            catch (JsonException) { return new() { Kind = "invalid" }; }
+        }
+        return BuildShorthandChoice(trimmed);
+    }
+
+    private static B1Choice? BuildShorthandChoice(string text)
+    {
+        string cleaned = text.Trim();
+        if (cleaned.Length == 0 || string.Equals(cleaned, "null", StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (cleaned.Length > MaxResultChars || cleaned.Contains("<b1", StringComparison.OrdinalIgnoreCase))
+            return new() { Kind = "invalid" };
+        bool isQuestion = cleaned.Contains('？') || cleaned.Contains('?');
+        return new B1Choice
+        {
+            ProtocolVersion = 3,
+            Text = cleaned,
+            Scope = "当场对话心底闪念",
+            Conditions = "",
+            Nature = isQuestion ? "question" : "hypothesis",
+            About = Array.Empty<string>(),
+            Sources = new[] { B1ShorthandCurrentInputToken },
+            Relation = "",
+            Target = ""
+        };
     }
 }

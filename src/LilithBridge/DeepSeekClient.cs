@@ -681,7 +681,7 @@ internal sealed partial class DeepSeekClient : IDisposable
             if (b1Context.Length > 0) systemPrompt += Environment.NewLine + B1Continuity.Contract
                 + (dialogueRequest?.ReadableB1==null?"":Environment.NewLine+B1ReadableView.Contract);
             if (memoResultInput == null)
-                systemPrompt += Environment.NewLine + Environment.NewLine + ReplyRecencyAnchor;
+                systemPrompt += Environment.NewLine + Environment.NewLine + CotFlashShaping + Environment.NewLine + Environment.NewLine + ReplyRecencyAnchor;
             string revisitOfferTail = dialogueRequest != null && dialogueRequest.RevisitActionOffer() is { Length: > 0 } revTargets
                 ? Environment.NewLine + Environment.NewLine + RevisitActionOfferContext(revTargets)
                 : "";
@@ -928,6 +928,16 @@ internal sealed partial class DeepSeekClient : IDisposable
                 payload["reasoning_effort"] = DialogueGeneration.Normalize(config.DialogueThinkingMode) == "high" ? "high" : "low";
                 payload["top_p"] = 1.0;
             }
+            else if (!enableThinking && !config.IsOpenAI && generation != null
+                && (config.DialogueNoThinkFrequencyPenalty > 0f || config.DialogueNoThinkPresencePenalty > 0f))
+            {
+                payload["temperature"] = Math.Round(config.DialogueNoThinkTemperature, 2);
+                payload["top_p"] = Math.Round(config.DialogueNoThinkTopP, 2);
+                if (config.DialogueNoThinkFrequencyPenalty > 0f)
+                    payload["frequency_penalty"] = Math.Round(config.DialogueNoThinkFrequencyPenalty, 2);
+                if (config.DialogueNoThinkPresencePenalty > 0f)
+                    payload["presence_penalty"] = Math.Round(config.DialogueNoThinkPresencePenalty, 2);
+            }
             // The isolated semantic adapter must pass its actual supply trace.
             // A late withdrawal/correction/hash change after context assembly
             // cannot turn an obsolete immutable context into an outgoing request.
@@ -1103,8 +1113,8 @@ internal sealed partial class DeepSeekClient : IDisposable
                 && !cancellationToken.IsCancellationRequested)
             {
                 ApiResult filled = await SendAsync(config, userText,
-                    nativeContext + "\n[本轮可见台词为空] 刚才只收到了控制指令，没有可见台词。如果这不是你有意的沉默，"
-                        + "请补一句自然的可见台词；可以只给纯文本，也可以按统一格式给出；确实想沉默就保持空。",
+                    nativeContext + "\n[本轮可见台词为空] 刚才只收到了动作或表情标签，没有气泡文字。若只是想懒洋洋应一声，"
+                        + "随口补半声轻哼、叹词或三五个字（如“唔……”“嗯~”）即可，不必硬凑一整句话；若确实想保持空也可留空。",
                     images, cancellationToken, effectiveHistory, allowStoryRecall,
                     thoughtBoundary, false, claimBoundary, false,
                     requestPurpose + ":empty_visible", requestIdentity.RequestId,
@@ -1534,6 +1544,10 @@ internal sealed partial class DeepSeekClient : IDisposable
         return sensory.Length == 0 ? Depth1PostureAnchor : Depth1PostureAnchor + "\n" + sensory;
     }
 
+    private const string CotFlashShaping =
+        "[内部思考方式]\n" +
+        "开口前若进入思考，只用第一人称“我”过一下此刻直觉态度（两三句足够），不在思考里预写台词初稿或反复润色句子。";
+
     private const string ReplyRecencyAnchor =
         "[开口之前]\n" +
         "按莉莉丝此刻轻快透明的少女口吻直接接话，不念规则：\n" +
@@ -1759,7 +1773,10 @@ internal sealed partial class DeepSeekClient : IDisposable
                 else if (doc.RootElement.TryGetProperty("b1", out var emptyB1))
                 {
                     result.B1ChoiceProvided = true;
-                    if (emptyB1.ValueKind != JsonValueKind.Null) result.B1 = new B1Choice { Kind = "invalid" };
+                    if (emptyB1.ValueKind == JsonValueKind.String)
+                        result.B1 = B1Continuity.Extract("<b1>" + emptyB1.GetString() + "</b1>").Choice;
+                    else if (emptyB1.ValueKind != JsonValueKind.Null)
+                        result.B1 = new B1Choice { Kind = "invalid" };
                 }
                 if (doc.RootElement.TryGetProperty("text", out JsonElement text)
                     && text.ValueKind == JsonValueKind.String)

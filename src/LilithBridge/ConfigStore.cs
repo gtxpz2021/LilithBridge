@@ -37,6 +37,10 @@ internal sealed partial class BridgeConfig
     public string DialogueThinkingMode { get; set; } = "off";
     public bool DialogueAutoThinkingEnabled { get; set; } = false;
     public bool Depth1PostureAnchorEnabled { get; set; } = false;
+    public float DialogueNoThinkTemperature { get; set; } = 1.05f;
+    public float DialogueNoThinkTopP { get; set; } = 0.98f;
+    public float DialogueNoThinkFrequencyPenalty { get; set; } = 0.0f;
+    public float DialogueNoThinkPresencePenalty { get; set; } = 0.0f;
     public int DialogueThinkingMaxTokens { get; set; } = 4096;
     // Offline candidate switches. No migration or UI choice; legacy remains the default.
     public bool DialogueSourceEnvelopeEnabled { get; set; } = false;
@@ -580,6 +584,14 @@ internal static partial class ConfigStore
                     && automatic.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     config.DialogueAutoThinkingEnabled = automatic.GetBoolean();
                 config.Depth1PostureAnchorEnabled = ReadBoolean(dialogue, "depth1_posture_anchor", true);
+                config.DialogueNoThinkFrequencyPenalty = dialogue.TryGetProperty("nothink_frequency_penalty", out var fp) && fp.TryGetDouble(out double pfp)
+                    ? (float)Math.Clamp(pfp, 0.0, 1.0) : 0.28f;
+                config.DialogueNoThinkPresencePenalty = dialogue.TryGetProperty("nothink_presence_penalty", out var pp) && pp.TryGetDouble(out double ppp)
+                    ? (float)Math.Clamp(ppp, 0.0, 1.0) : 0.20f;
+                if (dialogue.TryGetProperty("nothink_temperature", out var ntt) && ntt.TryGetDouble(out double pntt))
+                    config.DialogueNoThinkTemperature = (float)Math.Clamp(pntt, 0.1, 1.5);
+                if (dialogue.TryGetProperty("nothink_top_p", out var ntp) && ntp.TryGetDouble(out double pntp))
+                    config.DialogueNoThinkTopP = (float)Math.Clamp(pntp, 0.5, 1.0);
                 if (dialogue.TryGetProperty("source_envelope", out var envelope)
                     && envelope.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     config.DialogueSourceEnvelopeEnabled = envelope.GetBoolean();
