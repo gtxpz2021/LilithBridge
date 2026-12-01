@@ -21,7 +21,10 @@ internal static class HistoryCompressionPolicy
     internal static bool SameRaw(MemoryTurn a, MemoryTurn b) => a.SchemaVersion == b.SchemaVersion
         && a.EventId == b.EventId && a.SourceEventId == b.SourceEventId
         && a.SourceEventIds != null && b.SourceEventIds != null && a.SourceEventIds.SequenceEqual(b.SourceEventIds)
-        && a.SessionId == b.SessionId && a.Sequence == b.Sequence && a.Timestamp == b.Timestamp
+        && a.SessionId == b.SessionId && a.Sequence == b.Sequence
+        && (a.Timestamp == b.Timestamp
+            || (a.CreatedAt != default && a.CreatedAt == b.CreatedAt
+                && a.Role == "user" && Math.Abs((a.Timestamp - b.Timestamp).TotalMinutes) <= 10.0))
         && a.Role == b.Role && a.Kind == b.Kind && a.Origin == b.Origin
         && a.DeliveryState == b.DeliveryState && a.Text == b.Text;
 

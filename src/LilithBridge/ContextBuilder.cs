@@ -1260,16 +1260,8 @@ internal static class ContextBuilder
         return context;
     }
 
-    private static bool ShouldIncludeDesktopIconCount(BridgeConfig config, string? query)
+    private static bool ShouldIncludeDesktopIconCount(BridgeConfig config, string? _)
     {
-        if (!string.IsNullOrWhiteSpace(query)
-            && (query.Contains("图标", StringComparison.Ordinal)
-                || query.Contains("桌面", StringComparison.Ordinal)
-                || query.Contains("整理", StringComparison.Ordinal)
-                || query.Contains("排列", StringComparison.Ordinal)))
-        {
-            return true;
-        }
         return config.DesktopArrangeEnabled && DesktopArrangePolicy.AllowPropose(config);
     }
 
