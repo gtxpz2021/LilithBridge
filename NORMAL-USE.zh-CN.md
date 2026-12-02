@@ -10,7 +10,7 @@
 > 开始安装或覆盖更新前，请先**正常退出游戏**。更新版本时**不要清空存档、不要删除 `LilithBridgeData/`、也不要手动删日志**。
 
 1. **获取最新版安装程序（与可选本地语音包）**：
-   - 打开[**最新版发布页**](https://github.com/gtxpz2021/LilithBridge/releases/latest)（或网盘懒人整合目录），下载 **`LilithBridge-Setup-*.exe`**（如 `LilithBridge-Setup-0.4.4-cn28-9a5c6c80.exe`）。
+   - 打开[**最新版发布页**](https://github.com/gtxpz2021/LilithBridge/releases/latest)，下载 **`LilithBridge-Setup-*.exe`**。当前公开版本是 `LilithBridge-Setup-0.4.6-cn30-dc655013.exe`。已经装过 `v0.4.1` 以后语音包的，不用重下那约 2.9 GB。
    - **想启用本地离线语音（SenseVoice 听写 + 48kHz 莉莉丝原声）**：把 **`LilithBridge-VoicePack-v1.zip.001`** 与 **`.002`** 和 `Setup.exe` 放在**同一个文件夹**里即可。**切勿手工解压缩，也无需安装 WinRAR / 7-Zip**，安装器会直接跨分卷内存流式直装。
    - **暂不需要语音、只想先打字聊天**：只下载单个 `Setup.exe` 即可直接运行，之后随时把语音分卷放到同目录重开向导补装即可。
 2. **核对目录与一键确认**：双击运行安装器，它会自动定位已安装的 `Lilith.exe` 目录（找不到时点「选择游戏目录…」手工指定）并自动勾好推荐组件：
@@ -22,7 +22,7 @@
 4. **存档与设置如何被保护**：
    - 安装器只在游戏目录下写入并管理两个自有文件：`BepInEx\plugins\LilithBridge.dll` 和目录定位标记 `BepInEx\plugins\LilithBridge.data-dir.txt`（并在 `.LilithBridge-installer\` 保留可回退事务备份）。
    - 你原有的 **`LilithBridgeData/`**（以及老版本沿用的 `%APPDATA%\LilithAI`）、`config.json`、所有回忆/笔记、`v4-b1-continuity-v2.sqlite3`、DeepSeek Key、ChatGPT 登录凭据与游戏原生存档，**全程保持原位、绝不覆盖或重置**。
-   - **注意提示**：若旧版本刚巧有未结束的后台反思队列残留，安全预检可能会提示等待——此时启动旧版游戏聊一两句待空闲并正常退出游戏，再回来更新即可。
+   - **没写完的反思**：不挡这次安装，安装器也不改那份记录。下一回打开游戏时，能正常收尾的会自己收尾；收不了的那一轮放下。已经保存的笔记、记忆、密钥和登录态留在原地。不要为了升级去手删 `v4-reflection-window.json`。
 
 ---
 

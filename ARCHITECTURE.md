@@ -83,7 +83,7 @@ LilithBridge 严格把“找线索”和“做判断”拆给两层：
 实践一再证明：**干净的上下文结构，远比往系统提示词里狂塞几千字规则有效。** 只要上下文底部充斥着臃肿杂音和自我否定的合规套话，顶部的角色设定再精美也会被瞬间带偏；同时现代大模型推理高度依赖前缀 KV 缓存，前段变动一个字就会导致整段长上下文重算。
 
 因此请求组织遵循严格的工程纪律：
-- **静态前段 + 锚定窗口 + 动态尾段**：固定系统定位与静态工具定义不动；[`MemoryStore.NativeDialogueSupply.cs`](src/LilithBridge/MemoryStore.NativeDialogueSupply.cs) 通过步进式历史锚点平滑推进近期对话，保护前缀 KV 缓存命中率；本轮动态召回、`B1` 拼合材料、去重瘦身后的主观参考块（标题规范同步至 [`ReplySanitizer.cs`](src/LilithBridge/ReplySanitizer.cs)）以及你刚敲出的那一句话落在注意力集中的尾段。
+- **静态前段 + 锚定窗口 + 动态尾段**：固定系统定位与静态工具定义不动。思考高 / 低 / 关闭三档共用同一段 `messages[0]`，切到关闭时不把这段前缀拆掉。[`MemoryStore.NativeDialogueSupply.cs`](src/LilithBridge/MemoryStore.NativeDialogueSupply.cs) 通过步进式历史锚点推进近期对话；本轮动态召回、`B1` 拼合材料、去重瘦身后的主观参考块（标题规范同步至 [`ReplySanitizer.cs`](src/LilithBridge/ReplySanitizer.cs)）以及你刚敲出的那一句话落在尾段。关闭思考时的默认采样是 `0.85 / 0.95 / 0.22 / 0.15`，并收紧紧邻的姿态锚点，用来减轻尾词乱码和长输入被写成很长的气泡。
 - **传输保活与后台防卡死**：[`DeepSeekClient.cs`](src/LilithBridge/DeepSeekClient.cs) 与 [`OpenAIProtocol.cs`](src/LilithBridge/OpenAIProtocol.cs) 使用带连接保活池的 `SocketsHttpHandler` 减少闲置后的偶发断连；后台反思强制启用结构化 `json_object` 协议并在连续异常拒收时安全释放任务，确保后台异常绝不拖垮或阻塞前台聊天。
 
 ---
@@ -95,13 +95,24 @@ LilithBridge 严格把“找线索”和“做判断”拆给两层：
 1. **多粒度材料预算仍在持续打磨**：气泡按轮归并后，若一段早期长对话只有局部与眼前话题相关，整段带入仍可能较快消耗材料预算。未来会继续打磨“近轮完整对话 + 往事线索摘取 + 远距离轻量火花”的多粒度供给策略。
 2. **后台非绝对实时，也受限于模型本身能力**：后台反思、B1 回顾与语义索引均有冷却、状态与预算保护，检索与生成任何一环的波动都可能导致遗漏细节——我们的底线是**每条理解有源可溯、有错可改**，而非伪装全知全能。
 3. **实验性模块（Experimental）**：
-   - **外部桌面感官侧车（Sensory Sidecar）**：源码已预留独立的回环宿主客户端与微反应节律协同（[`SensorySidecarClient.cs`](src/LilithBridge/SensorySidecarClient.cs)、[`BridgeController.Sensory.cs`](src/LilithBridge/BridgeController.Sensory.cs)、[`MicroReactionDirector.cs`](src/LilithBridge/MicroReactionDirector.cs)），目前仍处于**实验性阶段**、默认关闭，离线时静默降级，绝不影响正常聊天体验；
+   - **外部桌面感官侧车（Sensory Sidecar）**：客户端在 [`SensorySidecarClient.cs`](src/LilithBridge/SensorySidecarClient.cs)、[`BridgeController.Sensory.cs`](src/LilithBridge/BridgeController.Sensory.cs)、[`MicroReactionDirector.cs`](src/LilithBridge/MicroReactionDirector.cs)。侧车本体在独立仓库，不打进主安装包，默认关闭。`v0.4.6` 会滤掉单次、低重复的疑似轻叹，重复杯响冷却 10 分钟。侧车没开或离线时，主对话照常进行；
    - **“一起看”与原生互动扩展**：同样保持渐进式探索，以不破坏官方游戏剧情与存档安全为第一前提。
-4. **游戏更新兼容验证是静态签名 + 实机结合**：安装器里的 [`HostCapabilities.cs`](tools/installer-source/src/HostCapabilities.cs) 会逐项核对运行所需的游戏类型与成员签名，但静态检查通过并不替代实际游玩的体验验收。
+4. **游戏更新兼容验证是静态签名 + 实机结合**：安装器里的 [`HostCapabilities.cs`](tools/installer-source/src/HostCapabilities.cs) 会逐项核对运行所需的游戏类型与成员签名。静态检查通过并不代替实际游玩。`v0.4.6` 的安装包做过文件身份核对，没有做过实机安装验收。
 
 ---
 
-## 四、源码导航：想看哪块，从哪里读最省力
+## 四、`v0.4.6` 落在这条架构上的改动
+
+相对 `v0.4.5`（`7f44b518`），当前发行身份是 `v0.4.6` / `dc655013`。记忆文件的字段没有换一套新格式。安装器不改写回执，也不清空笔记和 `B1` 数据库。
+
+1. **说话**。终章那句没说完的愿望，落成桌面上的脾气：恶意折辱可以拒绝，平常也可以犯懒、偏心。提示词清掉了裁判式起手、对仗定义句和守窗套话。闲聊用短白话，长谈话只抓一处。没有单独的闭门开关。入口在 [`PersonaDefaults.cs`](src/LilithBridge/PersonaDefaults.cs)、[`SystemPromptSlim.cs`](src/LilithBridge/SystemPromptSlim.cs)、[`DeepSeekClient.cs`](src/LilithBridge/DeepSeekClient.cs)。
+2. **后台反思不再因误报版本变化卡住**。生成关系理解或互动手艺时，旧笔记指向的原话会盖上版本印章，这些原话不额外塞进发给模型的证据。已经走完的残留，下次启动能收尾的会收尾；收不了的那一轮放下。窗口前移时裁掉已经越过的 `RecentConsumed`，并跳过没有回复的失败空壳。见 [`MemoryStore.Reflections.cs`](src/LilithBridge/MemoryStore.Reflections.cs)、[`ReflectionWindow.cs`](src/LilithBridge/ReflectionWindow.cs)、[`MemoryStore.ReflectionRecovery.cs`](src/LilithBridge/MemoryStore.ReflectionRecovery.cs)、[`MemoryStore.ReflectionScheduling.cs`](src/LilithBridge/MemoryStore.ReflectionScheduling.cs)。
+3. **日结落后时加快追，追平后回到长间隔**。未覆盖事件超过 96 条时，单批从 48 条放到 80 条，间隔收到不超过 240 秒。见 [`MemoryStore.Days.cs`](src/LilithBridge/MemoryStore.Days.cs)。常规反思笔记在有其他候选、且没有语义计划时，近期曝光降权 `-0.22`。旧日结和当前话题的字面相关低于 `0.18` 时不压过新日结，重复曝光再降 `0.18`。
+4. **升级时的未完成反思**。先退出游戏。`v4-reflection-window.json` 里没写完的一轮不挡安装。下一回打开游戏时，能正常收尾的会自己收尾；收不了的放下。数据库若还留着 `-wal`，转移锁若还在，安装器也不删，交给下一回启动。只退回旧 DLL，不等于把这份回执也退回旧语义。
+
+---
+
+## 五、源码导航：想看哪块，从哪里读最省力
 
 所有主要 C# 源码均位于 [`src/LilithBridge/`](src/LilithBridge/)（`BridgeController` 与 `MemoryStore` 按职责拆分为多个 `partial` 文件）：
 
@@ -117,7 +128,7 @@ LilithBridge 严格把“找线索”和“做判断”拆给两层：
 | 本地离线语音（SenseVoice STT + 48kHz Qwen3-TTS）与进程树守护 | [`SpeechToTextWorker.cs`](src/LilithBridge/SpeechToTextWorker.cs) · [`TextToSpeechCoordinator.cs`](src/LilithBridge/TextToSpeechCoordinator.cs) → [`ChildProcessJobObject.cs`](src/LilithBridge/ChildProcessJobObject.cs) → [`tts_worker.py`](optional/tts-worker/tts_worker.py) |
 | 模型请求拼装、多协议适配与工具封装 | [`DeepSeekClient.cs`](src/LilithBridge/DeepSeekClient.cs) → [`DeepSeekClient.Tools.cs`](src/LilithBridge/DeepSeekClient.Tools.cs) → [`OpenAIProtocol.cs`](src/LilithBridge/OpenAIProtocol.cs) → [`DialogueMaterialEnvelope.cs`](src/LilithBridge/DialogueMaterialEnvelope.cs) |
 | 屏幕按实交付与临时表达退役 | [`NativeBubblePresenter.cs`](src/LilithBridge/NativeBubblePresenter.cs) → [`BridgeController.Delivery.cs`](src/LilithBridge/BridgeController.Delivery.cs) → [`NativeWorkPlayback.cs`](src/LilithBridge/NativeWorkPlayback.cs) |
-| 普通后台反思、按日梳理与按需重访 | [`BridgeController.ReflectionPreparation.cs`](src/LilithBridge/BridgeController.ReflectionPreparation.cs) → [`MemoryStore.Reflections.cs`](src/LilithBridge/MemoryStore.Reflections.cs) → [`MemoryStore.ExplicitRevisit.cs`](src/LilithBridge/MemoryStore.ExplicitRevisit.cs) |
+| 普通后台反思、收尾、按日梳理与按需重访 | [`BridgeController.ReflectionPreparation.cs`](src/LilithBridge/BridgeController.ReflectionPreparation.cs) → [`MemoryStore.Reflections.cs`](src/LilithBridge/MemoryStore.Reflections.cs) → [`ReflectionWindow.cs`](src/LilithBridge/ReflectionWindow.cs) → [`MemoryStore.ReflectionRecovery.cs`](src/LilithBridge/MemoryStore.ReflectionRecovery.cs) → [`MemoryStore.Days.cs`](src/LilithBridge/MemoryStore.Days.cs) → [`MemoryStore.ExplicitRevisit.cs`](src/LilithBridge/MemoryStore.ExplicitRevisit.cs) |
 | 主动开场与会话场景状态 | [`RuntimeDirector.cs`](src/LilithBridge/RuntimeDirector.cs) → [`BridgeController.Participation.cs`](src/LilithBridge/BridgeController.Participation.cs) → [`SelfPositionView.cs`](src/LilithBridge/SelfPositionView.cs) |
 | 外部感官侧车与微反应节律（实验性） | [`SensorySidecarClient.cs`](src/LilithBridge/SensorySidecarClient.cs) → [`BridgeController.Sensory.cs`](src/LilithBridge/BridgeController.Sensory.cs) → [`MicroReactionDirector.cs`](src/LilithBridge/MicroReactionDirector.cs) |
 | 隔离数据目录、配置与底层存储 | [`DataPaths.cs`](src/LilithBridge/DataPaths.cs) → [`ConfigStore.cs`](src/LilithBridge/ConfigStore.cs) → [`NativeState.cs`](src/LilithBridge/NativeState.cs) |
