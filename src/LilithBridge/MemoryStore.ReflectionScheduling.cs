@@ -238,10 +238,17 @@ internal sealed partial class MemoryStore
         if (cursor.Snapshot.Work is { Purpose: not ReflectionWorkPurpose.Dialogue })
             throw new InvalidOperationException("Revisit work cannot stage dialogue coverage");
         var before = cursor.Snapshot;
+        string nextInputId = selection.Recent ? before.InputId : selection.History.Last().EventId;
         var consumed = (before.RecentConsumed ?? Array.Empty<ReflectionRecentReceipt>())
             .Concat(selection.RecentGroups ?? Array.Empty<ReflectionRecentReceipt>())
             .GroupBy(r => r.Key, StringComparer.Ordinal).Select(g => g.First()).ToArray();
-        cursor.BeginPass(before with { InputId = selection.Recent ? before.InputId : selection.History.Last().EventId,
+        if (!selection.Recent && nextInputId.Length > 0 && consumed.Length > 0)
+        {
+            var positions = GetExperienceValidationView().ReflectionArchive.Positions;
+            if (positions.TryGetValue(nextInputId, out int newAnchor))
+                consumed = consumed.Where(r => r.EventIds.Any(id => !positions.TryGetValue(id, out int pos) || pos > newAnchor)).ToArray();
+        }
+        cursor.BeginPass(before with { InputId = nextInputId,
             FactActivity = coveredFactActivity,
             // Staged with coverage: failed sends/results/saves roll this back too.
             // This is service debt, not importance or a reason to run reflection.
@@ -461,7 +468,23 @@ internal sealed partial class MemoryStore
         all=all.Where(t=>!denied.Contains(t.EventId) && t.Role is "user" or "assistant"
             && t.DeliveryState is "received" or "delivered" && IsMentionAllowed(t) && IsNativeSupplyAllowed(t)).ToList();
         int[] starts=all.Select((t,i)=>(t,i)).Where(x=>x.t.Role=="user").Select(x=>x.i).ToArray();
-        int end=starts.Length>6?starts[6]:all.Count;
+        int end=all.Count;
+        if (starts.Length > 6)
+        {
+            int repliedCount = 0;
+            int maxUserSpan = Math.Min(starts.Length, 18);
+            end = maxUserSpan < starts.Length ? starts[maxUserSpan] : all.Count;
+            for (int si = 0; si < maxUserSpan; si++)
+            {
+                string uId = all[starts[si]].EventId;
+                bool hasDeliveredReply = all.Any(a => a.Role == "assistant" && a.DeliveryState == "delivered" && a.SourceEventId == uId);
+                if (hasDeliveredReply && ++repliedCount > 6)
+                {
+                    end = starts[si];
+                    break;
+                }
+            }
+        }
         // Keep leading displayed fragments too: old receipts may have ended
         // mid-exchange, and original-game lines have no mod request owner.
         all=all.Take(end).ToList();

@@ -2665,7 +2665,7 @@ internal sealed partial class BridgeController : MonoBehaviour
             if (!testTrigger && ReflectionClock() < _nextReflectionAt) return;
             _reflectionDialogueMayBypassCooldown = false;
             if (idleSeconds < _config.ReflectionMinIdleSeconds || !ReflectionMayApply(recovery.Result)) return;
-            if (recovery.Result != null)
+            if (recovery.Result != null || ReflectionWindow.AllChainsCompleted(recovery.Progress))
             {
                 _nextReflectionAt = ReflectionClock() + EffectiveReflectionGapSeconds();
                 _memory.ResumeReflectionWork(_reflectionWindow, out string recoveryReason, out ReflectionChainOutcome? recoveryChains);
@@ -2913,9 +2913,10 @@ internal sealed partial class BridgeController : MonoBehaviour
         DayTaskSnapshot? snapshot = _memory.CaptureDayTask();
         if (snapshot == null)
             return;
-        _nextDreamAt = Time.unscaledTime + Math.Max(
-            60f,
-            _config.MemoryDreamIntervalSeconds);
+        bool catchingUpDays = _memory.CountUncoveredDayEvents() > 96;
+        _nextDreamAt = Time.unscaledTime + (catchingUpDays
+            ? Math.Clamp(_config.MemoryDreamIntervalSeconds, 60f, 240f)
+            : Math.Max(60f, _config.MemoryDreamIntervalSeconds));
         _dayTaskInProgress = true;
         BridgeConfig requestConfig = _config;
         NativeEventLog.Trace("memory.day_task.start", "mod", "system",

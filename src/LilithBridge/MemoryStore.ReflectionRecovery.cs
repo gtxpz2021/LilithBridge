@@ -79,6 +79,23 @@ internal sealed partial class MemoryStore
         {
             if (cursor.Snapshot.Work is { Purpose: not ReflectionWorkPurpose.Dialogue })
             { reason = "work_purpose_mismatch"; return false; }
+            if (cursor.Snapshot.Work is { Result: null, Progress: { } finishedProgress } finishedWork
+                && ReflectionWindow.AllChainsCompleted(finishedProgress))
+            {
+                StageRecoveredReflection(cursor);
+                string agg = finishedProgress.NoteReason is "saved" or "settled"
+                    || finishedProgress.LessonReason is "lesson_saved" or "settled"
+                    || finishedProgress.ReadingReason == "reading_saved"
+                    ? "saved"
+                    : finishedProgress.NoteProposed ? finishedProgress.NoteReason
+                    : finishedProgress.LessonProposed ? finishedProgress.LessonReason
+                    : finishedProgress.ReadingProposed ? finishedProgress.ReadingReason : "no_new_note";
+                chains = finishedProgress;
+                reason = agg;
+                CompleteReflectionWindow(cursor, agg, finishedProgress, out string finishedCursorReason);
+                ReflectionIntentTrace.Emit(() => ReflectionIntentTrace.Outcome(finishedWork.Request, null, finishedProgress, finishedCursorReason, cursor.Snapshot.Work != null));
+                return true;
+            }
             if (cursor.Snapshot.Work is not { Result: { } result } work) return false;
             StageRecoveredReflection(cursor);
             bool finished = ChainFinished(work, "note") && ChainFinished(work, "lesson") && ChainFinished(work, "reading");

@@ -80,6 +80,13 @@ internal static class ReflectionWindow
         return aggregate;
     }
 
+    internal static bool AllChainsCompleted(ReflectionChainOutcome? chains) =>
+        chains != null
+        && (!chains.NoteProposed || !RetainsForRetry(chains.NoteReason))
+        && (!chains.SettleProposed || !RetainsForRetry(chains.SettleReason))
+        && (!chains.LessonProposed || !RetainsForRetry(chains.LessonReason))
+        && (!chains.ReadingProposed || !RetainsForRetry(chains.ReadingReason));
+
     private static readonly HashSet<string> ConsumedReasons = new(StringComparer.Ordinal)
     {
         // A product was written.
@@ -92,7 +99,8 @@ internal static class ReflectionWindow
         "already_applied", "already_settled",
         "stale_settle", "stale_revision", "stale_lesson", "stale_reading",
         "unavailable_source", "unavailable_day_artifact", "unavailable_note",
-        "note_not_in_request"
+        "note_not_in_request",
+        "source_version_changed", "target_withdrawn", "correction_not_incorporated"
     };
 }
 

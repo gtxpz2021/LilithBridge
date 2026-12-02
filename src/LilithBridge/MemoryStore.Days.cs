@@ -63,6 +63,16 @@ internal sealed partial class MemoryStore
     private HashSet<string> DayCoveredIds() => _dreams.Where(t => t.Kind == DayReceiptKind)
         .SelectMany(t => t.DayCoveredEventIds).ToHashSet(StringComparer.Ordinal);
 
+    public int CountUncoveredDayEvents()
+    {
+        lock (_experienceLock)
+        {
+            if (!_longTermEnabled || !_experienceArchiveEnabled) return 0;
+            HashSet<string> covered = DayCoveredIds();
+            return ReadExperiences().Count(t => !covered.Contains(t.EventId));
+        }
+    }
+
     public DayTaskSnapshot? CaptureDayTask()
     {
         lock (_experienceLock)
@@ -105,7 +115,8 @@ internal sealed partial class MemoryStore
                         "legacy target exceeds one bounded batch and stays pending",
                         "necessary=" + necessary.Count + ";targets=" + targets.Count);
                     targets = new List<MemoryTurn>();
-                    evidence = raw.Values.Where(t => !covered.Contains(t.EventId)).Take(48).Select(t => t.Copy()).ToList();
+                    var uncoveredFallback = raw.Values.Where(t => !covered.Contains(t.EventId)).ToList();
+                    evidence = uncoveredFallback.Take(uncoveredFallback.Count > 96 ? 80 : 48).Select(t => t.Copy()).ToList();
                 }
                 else
                 {
@@ -127,7 +138,10 @@ internal sealed partial class MemoryStore
                 }
             }
             else
-                evidence = raw.Values.Where(t => !covered.Contains(t.EventId)).Take(48).Select(t => t.Copy()).ToList();
+            {
+                var uncoveredOrdinary = raw.Values.Where(t => !covered.Contains(t.EventId)).ToList();
+                evidence = uncoveredOrdinary.Take(uncoveredOrdinary.Count > 96 ? 80 : 48).Select(t => t.Copy()).ToList();
+            }
             if (evidence.Count == 0 || (targets.Count == 0 && evidence.Count < 4)) return null;
             MemoryTurn? previous = GetDayArtifacts(int.MaxValue).LastOrDefault(t => t.Kind == DayConsolidationKind);
             var notes = GetReflectionNotes(4).ToList();

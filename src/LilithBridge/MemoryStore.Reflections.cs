@@ -467,8 +467,18 @@ internal sealed partial class MemoryStore
                 if (++perNote >= 2 || companionAdded >= MaxCompanionHistoricalUtterances) break;
             }
         }
-        var evidence = GetExperienceValidationTurns().Where(t => ids.Contains(t.EventId)).Select(t=>t.Copy()).ToList();
+        var allValidTurns = GetExperienceValidationTurns();
+        var evidence = allValidTurns.Where(t => ids.Contains(t.EventId)).Select(t=>t.Copy()).ToList();
         if (evidence.Count == 0) return null;
+        var noteSourceIds = notes.SelectMany(t => t.SourceEventIds)
+            .Concat(settled.SelectMany(t => t.SourceEventIds))
+            .Where(id => !string.IsNullOrWhiteSpace(id) && !ids.Contains(id))
+            .ToHashSet(StringComparer.Ordinal);
+        var companionNoteUtterances = noteSourceIds.Count == 0
+            ? Array.Empty<MemoryTurn>()
+            : allValidTurns.Where(t => noteSourceIds.Contains(t.EventId)
+                && t.DeliveryState is "received" or "delivered"
+                && IsMentionAllowed(t) && IsNativeSupplyAllowed(t)).ToArray();
         var aliases = new ShortAliasTable();
         aliases.RegisterAll("e", evidence);
         aliases.RegisterAll("n", notes);
@@ -564,7 +574,7 @@ internal sealed partial class MemoryStore
         {
             SelectionGeneration = selectionGeneration,
             GeneratedPublicContext = generated.Dependencies,
-            Dependencies = CaptureReflectionVersions(evidence, notes.Concat(settled)
+            Dependencies = CaptureReflectionVersions(evidence.Concat(companionNoteUtterances), notes.Concat(settled)
                 .Concat(revisionTargets.Where(t => t.Kind == "reflection.note")),
                 lessons.Concat(revisionTargets.Where(t => t.Kind == "reflection.lesson")),
                 readings.Concat(revisionTargets.Where(t => t.Kind == RelationshipReadingKind)), dayArtifacts),
@@ -683,6 +693,8 @@ internal sealed partial class MemoryStore
     private const int ReflectionRecentNotes = 2;
     private readonly Queue<string> _recentChatLessons = new();
     private readonly Queue<string> _recentChatDreams = new();
+    private readonly Queue<string> _recentChatConsolidations = new();
+    private readonly Queue<string> _recentChatNotes = new();
     private readonly Queue<string> _recentChatSparkNotes = new();
     private int _chatSparkTurnCounter;
     private int _lastChatSparkTurn = -1;
@@ -786,17 +798,31 @@ internal sealed partial class MemoryStore
     {
         if (allowedArtifacts == null || allowedArtifacts.Count == 0)
             return (null, null);
-        MemoryTurn? consolidation = allowedArtifacts
-            .Where(t => t.Kind == DayConsolidationKind)
-            .OrderByDescending(t => string.IsNullOrWhiteSpace(query) ? 0d : MemorySemantics.Similarity(query, t.Text))
-            .ThenByDescending(t => t.Timestamp)
-            .FirstOrDefault();
+        var consolidations = allowedArtifacts.Where(t => t.Kind == DayConsolidationKind).ToList();
         var dreams = allowedArtifacts.Where(t => t.Kind == DayDreamKind).ToList();
-        if (dreams.Count == 0)
-            return (consolidation, null);
-        MemoryTurn? dream;
+        MemoryTurn? consolidation = null;
+        MemoryTurn? dream = null;
         lock (_experienceLock)
         {
+            if (consolidations.Count > 0)
+            {
+                consolidation = consolidations
+                    .OrderByDescending(t =>
+                    {
+                        double sim = string.IsNullOrWhiteSpace(query) ? 0d : MemorySemantics.Similarity(query, t.Text);
+                        double effectiveSim = sim >= 0.18 ? sim * 1.5 : 0d;
+                        int idxFromEnd = consolidations.Count - 1 - consolidations.IndexOf(t);
+                        double recency = idxFromEnd == 0 ? 0.22 : idxFromEnd == 1 ? 0.10 : 0d;
+                        double repeatPenalty = consolidations.Count > 1 && _recentChatConsolidations.Contains(t.EventId, StringComparer.Ordinal) ? -0.18 : 0d;
+                        return effectiveSim + recency + repeatPenalty;
+                    })
+                    .ThenByDescending(t => t.Timestamp)
+                    .FirstOrDefault();
+                if (consolidation != null)
+                    RememberSurfaced(_recentChatConsolidations, consolidation.EventId);
+            }
+            if (dreams.Count == 0)
+                return (consolidation, null);
             int seed = Math.Abs(StringComparer.Ordinal.GetHashCode((query ?? "") + "|" + _recentChatDreams.Count));
             dream = dreams
                 .OrderByDescending(t =>
@@ -1733,16 +1759,29 @@ internal sealed partial class MemoryStore
         // Both reasons can supply a slot. A missing retrieval rank never demotes
         // the visible-source lane, and timestamps only break relevance ties.
         var chosen = new List<MemoryTurn>();
-        MemoryTurn? retrievedNote = eligible.Where(c => c.Basis.Retrieved.Length > 0)
-            .OrderByDescending(c => c.Basis.Score).ThenBy(c => c.Basis.TypedRank).ThenByDescending(c => c.Basis.SourceScore)
+        HashSet<string> recentNoteSnapshot;
+        lock (_experienceLock)
+            recentNoteSnapshot = _recentChatNotes.ToHashSet(StringComparer.Ordinal);
+        double EffectiveNoteScore((MemoryTurn Turn, (string[] Visible, string[] Retrieved, string[] Matched, double Score, double SourceScore, int TypedRank) Basis) c, int poolCount)
+            => c.Basis.Score + (poolCount > 1 && semantic?.RelevancePlan == null && recentNoteSnapshot.Contains(c.Turn.EventId) ? -0.22 : 0d);
+        var retrievedPool = eligible.Where(c => c.Basis.Retrieved.Length > 0).ToList();
+        MemoryTurn? retrievedNote = retrievedPool
+            .OrderByDescending(c => EffectiveNoteScore(c, retrievedPool.Count)).ThenBy(c => c.Basis.TypedRank).ThenByDescending(c => c.Basis.SourceScore)
             .ThenBy(c => Rank(c.Turn).Priority).ThenBy(c => Rank(c.Turn).Rank)
             .ThenByDescending(c => c.Turn.Timestamp).ThenBy(c => c.Turn.EventId, StringComparer.Ordinal).FirstOrDefault().Turn;
         if (retrievedNote != null) chosen.Add(retrievedNote);
-        MemoryTurn? focusNote = eligible.Where(c => c.Basis.Visible.Length > 0
-                && (retrievedNote == null || Family(c.Turn) != Family(retrievedNote)))
-            .OrderByDescending(c => c.Basis.Score).ThenBy(c => c.Basis.TypedRank).ThenByDescending(c => c.Basis.SourceScore)
+        var focusPool = eligible.Where(c => c.Basis.Visible.Length > 0
+                && (retrievedNote == null || Family(c.Turn) != Family(retrievedNote))).ToList();
+        MemoryTurn? focusNote = focusPool
+            .OrderByDescending(c => EffectiveNoteScore(c, focusPool.Count)).ThenBy(c => c.Basis.TypedRank).ThenByDescending(c => c.Basis.SourceScore)
             .ThenByDescending(c => c.Turn.Timestamp).ThenBy(c => c.Turn.EventId, StringComparer.Ordinal).FirstOrDefault().Turn;
         if (focusNote != null) chosen.Add(focusNote);
+        if (semantic?.RelevancePlan == null && chosen.Count > 0)
+        {
+            lock (_experienceLock)
+                foreach (var pickedNote in chosen)
+                    RememberSurfaced(_recentChatNotes, pickedNote.EventId);
+        }
         if(semantic?.RelevancePlan is {} relevance)
             chosen=eligible.Where(c=>relevance.Admits(c.Turn.EventId)).Select(c=>c.Turn).ToList();
         MemoryTurn? sparkNote = semantic?.RelevancePlan == null && !strictLookupQuery
