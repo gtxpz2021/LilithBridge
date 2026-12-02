@@ -12,7 +12,9 @@ namespace LilithSetup
         const string Candidate = "caf0be7e84531a1922cf5eb5c300f57434fcbd37286cb1540c4001aab2c80325";
         const string BaseUnified = "6148f5f9139d998cd26ddb877ff12c1b760d3395dbe21d04bb150cfaa4855a3a";
         const string IdleCompat = "1e7011343ce0e601224ce3bd794b61197fce03aa5576d20ff88b331cfcd0a249";
-        static bool KnownCurrentReader(string hash) { return hash==Candidate || hash==BaseUnified || hash==IdleCompat || hash=="f7c67ee6f305eda6758f546b6eac34d7a4a211095ead0d481fbd2342e32d4a30" || hash=="4b53c5366d77ed61b827d69380d04cdb729a1d93cdf98848d07e2cf61ca60e80" || hash=="89c86d1fb43132d0ed46037ae6d15b0906979d7b6a30353c3d1257203e997c9e" || hash=="9ce6835396b4fd97925cdbd0685399f4bcb6336977ca762137c2c4c80cbd697e" || hash=="83168a8fd166b87c56d0ebc3fa9a5cae0f045b2f07b5622e38cb180a3bc54dda" || hash=="afd03ea7b66f8ad3b5d2513467803e326c40253f3d742d7f681b2a6e74fd4ca7" || hash=="e4c865ca691559e8b9fe784c88cc7c491f825e32f8cf051b0496f027319152ff" || hash == "bfb40b65f2bfeb2963cb753967e6d6d8cb5fac864896103927c1994c321858e6" || hash == "ea9fe04b2fa22fbc903538d46790a624cfe634153874daa79495c28f7fe1e802" || hash == "61122db554cdc2f71ae52dabae49d4c9fb8bb09c5266e57583353681572bfaf5" || hash == "4de072f7e01f0e820f1ae6c7069963165bf969d4e99f21b8e9d8638e54bcf492" || hash == "2576304bf3d9fc5c1ed4db241a58b9b5b97d49efea69b4bce8266b1612a8a6a3" || hash == "ffe08b05eddca0ae3ef7c4be619b5974a472a7bf7990abff5e9b4a8d93bfc8df" || hash == "2a2a26e41bba3776384c710cfc68b6a4685133935912cb37bda17356c3f0f0b4" || hash == "310561f95e5b7fdb916e03db90157635214253fd148816d5db7e9b41b1a817ea" || hash == "1be326698ff78dfd8a3574f76c87aa81a5f025ac78a0b0a8851a518dec72f6c6" || hash == "29dc4d8ac8efc8337480ae409bb5ed66e39300decffb6c5e6e9be4ff221f8cdd" || hash == "9a5c6c8056dcdfafe807824dbb77dcd233a1291ad968e26b213070d406cff674" || hash == "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090"; }
+        // v0.4.6 dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef:
+        // same persisted B1/generated reader as reviewed 7f44b518. Receipt keys unchanged.
+        static bool KnownCurrentReader(string hash) { return hash==Candidate || hash==BaseUnified || hash==IdleCompat || hash=="f7c67ee6f305eda6758f546b6eac34d7a4a211095ead0d481fbd2342e32d4a30" || hash=="4b53c5366d77ed61b827d69380d04cdb729a1d93cdf98848d07e2cf61ca60e80" || hash=="89c86d1fb43132d0ed46037ae6d15b0906979d7b6a30353c3d1257203e997c9e" || hash=="9ce6835396b4fd97925cdbd0685399f4bcb6336977ca762137c2c4c80cbd697e" || hash=="83168a8fd166b87c56d0ebc3fa9a5cae0f045b2f07b5622e38cb180a3bc54dda" || hash=="afd03ea7b66f8ad3b5d2513467803e326c40253f3d742d7f681b2a6e74fd4ca7" || hash=="e4c865ca691559e8b9fe784c88cc7c491f825e32f8cf051b0496f027319152ff" || hash == "bfb40b65f2bfeb2963cb753967e6d6d8cb5fac864896103927c1994c321858e6" || hash == "ea9fe04b2fa22fbc903538d46790a624cfe634153874daa79495c28f7fe1e802" || hash == "61122db554cdc2f71ae52dabae49d4c9fb8bb09c5266e57583353681572bfaf5" || hash == "4de072f7e01f0e820f1ae6c7069963165bf969d4e99f21b8e9d8638e54bcf492" || hash == "2576304bf3d9fc5c1ed4db241a58b9b5b97d49efea69b4bce8266b1612a8a6a3" || hash == "ffe08b05eddca0ae3ef7c4be619b5974a472a7bf7990abff5e9b4a8d93bfc8df" || hash == "2a2a26e41bba3776384c710cfc68b6a4685133935912cb37bda17356c3f0f0b4" || hash == "310561f95e5b7fdb916e03db90157635214253fd148816d5db7e9b41b1a817ea" || hash == "1be326698ff78dfd8a3574f76c87aa81a5f025ac78a0b0a8851a518dec72f6c6" || hash == "29dc4d8ac8efc8337480ae409bb5ed66e39300decffb6c5e6e9be4ff221f8cdd" || hash == "9a5c6c8056dcdfafe807824dbb77dcd233a1291ad968e26b213070d406cff674" || hash == "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090" || hash == "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef"; }
         const string PublicFix2 = "08cef63c6315d9564f59f8d97b510c4671e4eb5ed7e71ca3e21fde76f8755bd7";
         static FileAttributes? Attributes(string path)
         {
@@ -43,7 +45,10 @@ namespace LilithSetup
             try
             {
                 root=SetupCore.SafePath(root,null);
-                SetupCore.Require(!Exists(Path.Combine(root,".reflection-purpose-transfer.lock")),"LBINSTALL_DATA_TRANSFER_PENDING");
+                // A known reader keeps a parked transfer lock and recovers or pauses
+                // on next launch. This installer does not delete the lock.
+                bool known=KnownCurrentReader(imageHash);
+                SetupCore.Require(known || !Exists(Path.Combine(root,".reflection-purpose-transfer.lock")),"LBINSTALL_DATA_TRANSFER_PENDING");
                 bool generated=HasNewFiles(Path.Combine(root,@"sessions\generated-public-v1"));
                 bool transfer=HasNewFiles(Path.Combine(root,"reflection-purpose-transfers-v1"));
                 SetupCore.Require(KnownCurrentReader(imageHash) || !generated&&!transfer,"LBINSTALL_NEW_DATA_TARGET_UNVERIFIED");
@@ -52,9 +57,12 @@ namespace LilithSetup
                 if(a.HasValue)
                 {
                     SetupCore.Require((a.Value&FileAttributes.Directory)==0,"LBINSTALL_DATA_STATE_UNKNOWN");
-                    // A journal needs the runtime's recovery policy, never a header guess.
-                    foreach(string suffix in new[]{"-journal","-wal","-shm"})
-                        SetupCore.Require(!Exists(database+suffix),"LBINSTALL_DATA_STATE_UNKNOWN");
+                    // Leftover journals stay beside the database. A known reader lets
+                    // SQLite recover them on next launch. This installer never
+                    // checkpoints or deletes them. Unknown images still stop.
+                    if(!known)
+                        foreach(string suffix in new[]{"-journal","-wal","-shm"})
+                            SetupCore.Require(!Exists(database+suffix),"LBINSTALL_DATA_STATE_UNKNOWN");
                     byte[] header=new byte[100];
                     using(var stream=new FileStream(database,FileMode.Open,FileAccess.Read,FileShare.Read))
                         SetupCore.Require(stream.Read(header,0,100)==100,"LBINSTALL_DATA_STATE_UNKNOWN");

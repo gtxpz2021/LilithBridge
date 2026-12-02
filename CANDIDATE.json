@@ -1,38 +1,42 @@
 {
-  "product_version": "0.4.5",
-  "product_sha256": "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090",
+  "product_version": "0.4.6",
+  "product_sha256": "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef",
   "product_artifacts": {
     "LilithBridge.deps.json": {
-      "sha256": "a5f6594752f60d38e72977d873892a4c5761f263744363355dc9e2f9e51b57cf",
+      "sha256": "9f7d65969ee6aacb07b310f3306db980cc41d901296a9a94a4179debe2574ab5",
       "bytes": 428
     },
     "LilithBridge.dll": {
-      "sha256": "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090",
-      "bytes": 4649472
+      "sha256": "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef",
+      "bytes": 4663296
     },
     "LilithBridge.pdb": {
-      "sha256": "9607b93a7af5d8629f7fc3c9e1606eebb9466dd617d18d1faec93b092e8d32ef",
-      "bytes": 846960
+      "sha256": "eba599aa988fde88a560d92984ab3b2bed635d601930b208c110ebf8e2e45019",
+      "bytes": 849280
     }
   },
   "product_source_files": 355,
-  "product_source_tree_sha256": "6f65aeb6a9e59069980a46228b4c0761e1e55c828d9d081b4bd1f048bfb18f2f",
-  "installer_build": "0.1.4.29-v0.4.5.release.1",
-  "installer_sha256": "cdb71d6c32fb9dbcdb09795caab6b054ab6511a037c7bf204e6ca075c1359b87",
-  "handoff_sha256": "4a02e41a32c4732084c59549d79084a70cc59edfb87dfc701984592997dfe627",
-  "manifest_sha256": "d327df03d12e0feeff856fd85a527c6fd00ccda1d3da0d444bec98514d63af2c",
-  "profile_sha256": "68595b5f465a0ab78da47267c7e16e5f74b773c9750fdeed2395f921baaa436e",
+  "product_source_tree_sha256": "022ce4b668f8e8d54c5fdc12b7287ad20fd4e415fd7be8d3fef88468e06b8c50",
+  "installer_build": "0.1.4.30-v0.4.6.release.1",
+  "installer_sha256": "41e371bd26ab705249d82d015caeded9b08c1bc5fe1eefb51682138607caba24",
+  "handoff_sha256": "07740e9306b67d58d3b7828e64c792aa2518af231d3ecc2ba20b224df4e717b0",
+  "manifest_sha256": "d71b53cab2154de5b69ca8479671dff37eef0667273f61126b9a71de895dd033",
+  "profile_sha256": "99860a5b5eb969980ed88eff7afbf33dc6f4f9fe0135be29706bfb8c30cf8757",
   "installer_schema": 18,
   "config_schema": 1,
   "supported_config_schema": 1,
   "handoff_protocol": 1,
   "runtime_integrity_checks_weakened": false,
   "product_unit_eval_checks_passed": {
+    "verify_all": "passed",
     "eval_dll": 134,
     "freeze_carry_tests": 262,
     "perf_bench": "exit_0",
     "dedup_verify": "passed",
     "optional_recall_fixture": 3,
+    "static_cleanliness": "passed"
+  },
+  "recorded_on_business_commit_9c658f4_not_rerun_on_this_dll": {
     "bugfix_tests": 204,
     "tts_worker_tests": 18,
     "stt_worker_tests": 11,
