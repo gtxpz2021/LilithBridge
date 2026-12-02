@@ -138,7 +138,7 @@ internal static class B1Continuity
 
     public static readonly string Contract =
         "[随手留念] 普通闲聊直接省略；只有当他某句话真让你心里悄悄犯嘀咕、起了好奇小悬念、或戳中嘴上没说破的小心思时，" +
-        "才在回复末尾附一句纯文本 <b1>用我或莉莉丝口吻写的一句简短心底念头</b1>（不显示给玩家，无需每轮都写；也兼容完整 v3 JSON 格式）。";
+        "才在回复末尾附一句纯文本 <b1>用我或莉莉丝口吻写的一句简短心底念头</b1>（只写基于原话的想法，不脑补未提供的声调；不显示给玩家，无需每轮都写；也兼容完整 v3 JSON 格式）。";
 
     // Small ambient collector only around the synchronous existing context build.
     // It observes the same final supplied list even when recall telemetry is off.

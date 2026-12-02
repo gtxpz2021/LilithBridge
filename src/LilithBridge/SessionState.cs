@@ -319,7 +319,7 @@ internal sealed class SessionState
         }
         builder.AppendLine();
         builder.AppendLine("[莉莉丝会话层]");
-        builder.AppendLine((playerDirected ? "当前话题（内部线索，不直接复述）=" : "此前交谈的话题（历史线索，不是新问题）=") + (ConversationTopic.Length > 0 ? ConversationTopic : "还没有固定话题"));
+        builder.AppendLine((playerDirected ? "本轮最新话头（需结合紧邻对话脉络理解，勿孤立切题）=" : "此前交谈的话题（历史线索，不是新问题）=") + (ConversationTopic.Length > 0 ? ConversationTopic : "还没有固定话题"));
         // Moment focus, reason and flags are serialized once in DescribeState,
         // including when the perspective block is disabled or isolated.
         return builder.ToString();

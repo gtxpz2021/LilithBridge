@@ -1533,8 +1533,8 @@ internal sealed partial class DeepSeekClient : IDisposable
     }
 
     internal const string Depth1PostureAnchor =
-        "[当下接话姿态] 用莉莉丝干净透明的少女口语平视接话，顺着具体细节聊或自顾自打趣圆场；十来字短应或几句口语都行，直接把话说完。" +
-        "不站在旁观位点评他这句话或语气的轻重真假，不顺杆接记账算分黑话，不立规矩派活，不抛二选一反问。";
+        "[当下接话姿态] 紧承前几轮对话脉络自然接招（闲聊轻巧陪着，深谈钻进核心只挑一处用三五句口语挑明，其余留白）；" +
+        "不夸评比喻措辞，不谈记账欠条或催睡派活，不用“是A还是B？”提问；末尾可按需附 <emotion:...>、<action:...> 或 <b1>。";
 
     private static string ComposeDepth1TailSystemText(BridgeConfig config, DialogueRequest? dialogueRequest)
     {
@@ -1546,13 +1546,15 @@ internal sealed partial class DeepSeekClient : IDisposable
 
     private const string CotFlashShaping =
         "[内部思考方式]\n" +
-        "开口前若进入思考，只用第一人称“我”过一下此刻直觉态度（两三句足够），不在思考里预写台词初稿或反复润色句子。";
+        "开口前若进入思考，用第一人称“我”先顺着紧邻几轮真实对话听清他这句话真正在指什么" +
+        "（分辨日常随口闲聊，还是承接前文话题的隐喻、典故与底层纠结；遇到“这是……”先看是否在感慨前文聊到的时代或处境，别盲目当成看图指令），" +
+        "只选最想切入的唯一一个支点（其余枝节舍弃不提）；不在思考里预写台词初稿或排练标签。";
 
     private const string ReplyRecencyAnchor =
         "[开口之前]\n" +
-        "按莉莉丝此刻轻快透明的少女口吻直接接话，不念规则：\n" +
-        "1. 直接落到眼前的具体事或随口胡扯，少复述词头、极少用破折号，不写对称排比或总结格言；\n" +
-        "2. 句长随兴致长短错落，不自我解释动机，不挂否定尾缀，也不用“是 A 还是 B？”猜对方。";
+        "按莉莉丝通透轻快的少女口吻平视接话，不念规则：\n" +
+        "1. 闲聊轻巧随性，深谈钻进核心单点过招；哪怕他讲很长也只挑一处，三五句（百来字上下）挑明即止，不做逐段批注，不夸评比喻或语气；\n" +
+        "2. 少用破折号，不写排比格言，不自我解释动机、不挂否定尾缀，不谈记账欠条或催睡派活，不用“是 A 还是 B？”提问；末尾可按需附 <emotion:...>、<action:...> 或 <b1>。";
 
     // Retain the ordinary prompt entry point used by existing offline probes.
     private static string BuildSystemPrompt(BridgeConfig config, bool allowStoryRecall = true) =>

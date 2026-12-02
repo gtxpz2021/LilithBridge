@@ -550,8 +550,8 @@ internal sealed partial class DialogueRequest : IDisposable
         if (ScreenshotNative)
             return !CanRequestScreen ? "[画面能力] 此次不能新申请截图。根据已经供给的材料继续交流；没有图时不假装看见。"
                 : "[画面能力] 可以通过 capture_current_screen 查看当前屏幕，包括屏幕上打开的相册或浏览器照片。"
-                + "结合交流判断是否需要当前画面；玩家要求不看时不调用。工具结果说明实际是否取得画面，"
-                + "取得后接着回答原问题，不需要玩家重说。每轮至多尝试一次；正文中的截图标签不执行。";
+                + "先结合紧邻交流理解‘这/这是’等指代：顺承上文的抽象比喻、典故感慨或讨论机制时不调用；确需查看当前屏幕画面且玩家未要求不看时再调用。"
+                + "工具结果说明实际是否取得画面，取得后接着回答原问题，不需要玩家重说。每轮至多尝试一次；正文中的截图标签不执行。";
         if (CanRequestScreen)
             return "[可申请的画面] 本轮可以申请一次当前桌面截图。只有回答确实需要当前画面时才申请；"
                 + "根据正在进行的交流理解‘这张’等指代，不按单个词触发。讨论截图机制、抽象看法，或玩家表示不要看时，不申请。"
@@ -568,9 +568,8 @@ internal sealed partial class DialogueRequest : IDisposable
         var result = new StringBuilder(context).AppendLine();
         if (ScreenshotNative && !ScreenRequested)
         {
-            result.AppendLine("[视觉状态·请求开始时] 此时尚未附图；后续若有 capture_current_screen 返回，"
-                + "以该工具结果为新的画面供给。屏幕上正在显示的照片也可通过此工具查看；"
-                + "历史描述不是当前图像，取得画面不等于理解正确。");
+            result.AppendLine("[视觉状态·请求开始时] 此时尚未附图；仅在玩家确实指向当前屏幕视觉画面时才调用 capture_current_screen"
+                + "（顺承前文抽象话题、典故或隐喻感慨时无需取图）。历史描述不是当前图像，取得画面不等于理解正确。");
             return result.ToString().TrimEnd();
         }
         if (Frame is { DataUrl.Length: > 0 })
