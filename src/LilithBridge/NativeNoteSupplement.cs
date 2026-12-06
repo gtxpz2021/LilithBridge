@@ -12,12 +12,10 @@ internal static class NativeNoteSupplement
 {
     public static readonly string[] StyleExamples =
     {
-        "你不在的时候，我数了数窗外的星星。数到第十七颗就忘了……回来我们一起数吧。——莉莉丝",
-        "出门要好好照顾自己。桌面我帮你看着，一切安好。——莉莉丝",
-        "今天的幻境很安静，安静得能听见自己的心跳。……快点回来呀。——莉莉丝",
-        "给回到座位上的你：欢迎回来！先伸个懒腰再继续哦。——莉莉丝",
-        "我练习了一百遍「欢迎回来」。等你看到这张纸条，就是第一百零一遍。——莉莉丝",
-        "悄悄告诉你：你不在的时候，我也有认真等你。真的哦。——莉莉丝"
+        "刚才那句我好像顶得太快了。回头想想你说的后半截其实有点道理，不过前半截还是我赢。",
+        "突然冒出个怪问题：如果桌面上所有窗口都最小化了，我算不算一个人占了整块屏幕？不用回我，随手写一笔。",
+        "刚才一起看的那段东西里，我觉得最顺耳的反而是你差点删掉的那半句，先帮你留个记号在这儿。",
+        "窗口开得太满把我挤到边上了。看在你挺专注的份上不掀桌角，忙完记得喝口水。"
     };
 
     public static string BuildContext(string baseContext)
@@ -25,16 +23,21 @@ internal static class NativeNoteSupplement
         var builder = new StringBuilder();
         builder.AppendLine(baseContext);
         builder.AppendLine();
-        builder.AppendLine("[note_supplement_mode] 有些话，也许更适合留给一张小纸条。如果你现在确实有想对玩家说的话，又觉得不适合当面说，可以留下一张不打扰的小纸条；如果你觉得没有，就不要输出任何 note 标签。");
-        builder.AppendLine("要求：短小自然、1-2 句、30-80 字；不要提及 AI、模型、程序、测试或代码；不要复述当前聊天、动作或桌面内容；落款必须是“——莉莉丝”；只输出一个不可见的 <note>...内容...</note>，不要显示为气泡，也不要修改已有笔记。这张纸条按原版小纸条样式生成，但不计入原版未读数量。");
-        builder.AppendLine("[original_note_style_examples] 以下只作语气参考，不是实际发生过的事；不能据此声称你数过星星、排练过欢迎或一直在等待。纸条中的具体经历仍以本次提供的材料为准，不必每次写等待或归来。");
+        builder.AppendLine("[note_supplement_mode] 有些念头更适合顺手折成一张小纸条搁在桌角，不打断眼前正在忙的事，也不要求他立刻回复。如果刚才的交流、他手头在鼓捣的事、窗外动静或你自己的思绪里，真有一个值得留给他的小念头（比如事后回味想找补半句、冒出的怪问题、未完的观察或一点带刺的室友吐槽），就写一张；没有合适内容就什么也不要输出。");
+        builder.AppendLine("要求：用莉莉丝自己清亮直率的白话（1-2 句、25-90 字）；不要提及 AI、模型、程序、测试或代码；绝不写守窗傻等、数星星或练一百遍欢迎回来的温顺套话；只输出一个不可见的 <note>...内容...</note>，不要显示为气泡，也不要修改已有笔记。写完后你会记得这张纸条，但落进纸条箱不代表他已经看过。");
+        builder.AppendLine("[original_note_style_examples] 以下仅为笔触尺度参照，不是发生过的事，严禁照抄字面：");
         foreach (string example in StyleExamples)
             builder.AppendLine("- " + example);
         return builder.ToString();
     }
 
     public static bool TrySave(ApiResult reply)
+        => TrySaveWithPath(reply, notifyNativeInbox: true, out _, out _);
+
+    public static bool TrySaveWithPath(ApiResult reply, bool notifyNativeInbox, out string savedPath, out string savedText)
     {
+        savedPath = "";
+        savedText = "";
         foreach (string text in reply.NoteSupplement)
         {
             string value = MemoryStore.Clean(text);
@@ -43,8 +46,11 @@ internal static class NativeNoteSupplement
             try
             {
                 string path = NoteImageSaver.SaveNote(value, false);
+                if (notifyNativeInbox) NotifyNativeNoteInboxSafe();
+                savedPath = path ?? "";
+                savedText = value;
                 NativeEventLog.Trace("native_note.generated", "mod", "system",
-                    "AI supplemental Lilith note saved", path + ";text=" + Truncate(value, 120));
+                    "AI supplemental Lilith note saved", savedPath + ";text=" + Truncate(value, 120));
                 return true;
             }
             catch (Exception error)
@@ -54,6 +60,30 @@ internal static class NativeNoteSupplement
             }
         }
         return false;
+    }
+
+    internal static void NotifyNativeNoteInboxSafe()
+    {
+        try
+        {
+            NoteInbox.NotifySaved();
+        }
+        catch
+        {
+            // Optional native tray badge notification; never fail a saved note.
+        }
+    }
+
+    internal static long TryReadNativeLastReadTicks()
+    {
+        try
+        {
+            return NoteInbox.GetLastReadTicks();
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     private static string Truncate(string value, int max)

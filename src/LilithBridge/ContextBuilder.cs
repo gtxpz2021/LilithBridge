@@ -440,6 +440,7 @@ internal static class ContextBuilder
         {
             // Memo context is optional and must never break a request.
         }
+        AppendPaperTracesBlock(builder, state, memory);
 
         if (includeVisionStatus) AppendVisionLine(builder, config, imageAttached);
 
@@ -754,6 +755,7 @@ internal static class ContextBuilder
         {
             // Memo context is optional and must never break a request.
         }
+        AppendPaperTracesBlock(builder, state, memory);
 
         if (includeVisionStatus) AppendVisionLine(builder, config, imageAttached);
 
@@ -1263,6 +1265,25 @@ internal static class ContextBuilder
         }
         PromptDumpSink.PublishMaterialSelection(config, json, context);
         return context;
+    }
+
+    private static void AppendPaperTracesBlock(StringBuilder builder, SessionState state, MemoryStore memory)
+    {
+        try
+        {
+            if (state.PaperTraces == null) return;
+            state.PaperTraces.SyncReadFromNativeTicks(NativeNoteSupplement.TryReadNativeLastReadTicks());
+            string block = state.PaperTraces.BuildContextBlock(memory, 3);
+            if (block.Length > 0)
+            {
+                builder.AppendLine();
+                builder.AppendLine(block);
+            }
+        }
+        catch
+        {
+            // Optional desk paper memory; never break request composition.
+        }
     }
 
     private static bool ShouldIncludeDesktopIconCount(BridgeConfig config, string? _)

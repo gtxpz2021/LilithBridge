@@ -9,7 +9,8 @@ namespace LilithBridge;
 // This envelope is created only by the real auxiliary transport adapter. The
 // public content is preserved unchanged before the optional choice is applied.
 internal sealed record B1ReflectionAccepted(string RequestId, string AttemptId, int HttpAttempts,
-    string Outcome, string RawContent, B1Choice? Choice, bool ParsedChoice = true, long SelectionGeneration = 0);
+    string Outcome, string RawContent, B1Choice? Choice, bool ParsedChoice = true, long SelectionGeneration = 0,
+    string OptionalPaper = "", bool RevisesUnreadPaper = false);
 
 internal sealed partial class DeepSeekClient
 {
@@ -41,9 +42,18 @@ internal sealed partial class DeepSeekClient
         {
             using var document = JsonDocument.Parse(StripJsonFences(raw).Trim());
             var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 1
-                || !root.TryGetProperty("b1", out var b1)
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("b1", out var b1)
                 || b1.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null)) return Invalid();
+            var rootNames = root.EnumerateObject().Select(p => p.Name).ToArray();
+            if (experienceAnchored)
+            {
+                if (rootNames.Any(n => n is not ("b1" or "optional_paper" or "revises_unread_paper")))
+                    return Invalid();
+            }
+            else if (rootNames.Length != 1)
+            {
+                return Invalid();
+            }
             if (b1.ValueKind == JsonValueKind.Object)
             {
                 var allowed = new[] { "v", "text", "scope", "conditions", "nature", "about", "sources", "relation", "target", "kind" };
@@ -51,7 +61,25 @@ internal sealed partial class DeepSeekClient
                 if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || names.Any(n => !allowed.Contains(n))) return Invalid();
             }
             var choice = b1.ValueKind == JsonValueKind.Null ? null : b1.Deserialize<B1Choice>();
-            return new(envelope.RequestId, envelope.Response.AttemptId, 1, envelope.Response.Outcome, raw, choice, true, envelope.SelectionSnapshot?.Generation ?? 0);
+            string optionalPaper = "";
+            bool revisesUnread = false;
+            if (experienceAnchored && root.TryGetProperty("optional_paper", out var paperEl)
+                && paperEl.ValueKind == JsonValueKind.String)
+            {
+                string candidate = MemoryStore.Clean(paperEl.GetString());
+                if (candidate.Length >= 6 && candidate.Length <= 160
+                    && !candidate.Contains('<') && !candidate.Contains('>'))
+                {
+                    optionalPaper = candidate;
+                }
+            }
+            if (experienceAnchored && root.TryGetProperty("revises_unread_paper", out var revEl)
+                && revEl.ValueKind == JsonValueKind.True)
+            {
+                revisesUnread = true;
+            }
+            return new(envelope.RequestId, envelope.Response.AttemptId, 1, envelope.Response.Outcome, raw, choice, true,
+                envelope.SelectionSnapshot?.Generation ?? 0, optionalPaper, revisesUnread);
         }
         catch (JsonException) { return Invalid(); }
     }

@@ -78,6 +78,7 @@ internal sealed class SessionState
 {
     // Session-local request receipts, not a persisted memory/vision store.
     public VisualSupplyLedger VisualSupply { get; } = new();
+    public PaperTraceStore? PaperTraces { get; set; }
     public DateTimeOffset Now { get; set; } = DateTimeOffset.Now;
     public NativeStateSnapshot Native { get; } = new();
     public bool NativeDialogueActive { get; set; }

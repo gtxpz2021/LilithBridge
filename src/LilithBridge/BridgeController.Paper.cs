@@ -9,12 +9,68 @@ namespace LilithBridge;
 // only the native image-save boundary doubled. Pending papers remain in memory.
 internal sealed partial class BridgeController
 {
-    private sealed record PendingPaper(string Text, string IntentEventId, PaperSourceSnapshot? Sources);
+    private sealed record PendingPaper(string Text, string IntentEventId, PaperSourceSnapshot? Sources,
+        string PersistedId = "", string Origin = "reply", DateTimeOffset CreatedAt = default, string RevisesPaperId = "");
     private readonly List<PendingPaper> _pendingPaperTexts = new();
+    private PaperTraceStore? _paperTraces;
     private const int MaxPendingPaperCount = 5;
     private float _lastAiNoteAt = float.NegativeInfinity;
     private const float PaperSaveRetrySeconds = 10f;
     private float _nextPaperSaveRetryAt = float.NegativeInfinity;
+
+    private void InitializePaperTraces()
+    {
+        try
+        {
+            _paperTraces = new PaperTraceStore(DataPaths.Root());
+            _sessionState.PaperTraces = _paperTraces;
+            _paperTraces.SyncReadFromNativeTicks(NativeNoteSupplement.TryReadNativeLastReadTicks());
+            var restored = _paperTraces.GetPendingSnapshot();
+            foreach (PendingPaperRecord item in restored)
+            {
+                if (_pendingPaperTexts.Count >= MaxPendingPaperCount) break;
+                if (string.IsNullOrWhiteSpace(item.Text)) continue;
+                _pendingPaperTexts.Add(new PendingPaper(
+                    item.Text, "", null, item.Id, item.Origin, item.CreatedAt, item.RevisesPaperId));
+            }
+            if (restored.Count > 0)
+            {
+                NativeEventLog.Trace("note.pending_restored", "mod", "system",
+                    "restored persisted pending AI papers", "count=" + _pendingPaperTexts.Count);
+            }
+        }
+        catch (Exception error)
+        {
+            NativeEventLog.Trace("note.store_init_error", "mod", "system", error.Message);
+        }
+    }
+
+    internal void OnNativePaperInboxOpened(string source)
+    {
+        try
+        {
+            if (_paperTraces == null) return;
+            int marked = _paperTraces.MarkAllUnreadAsRead(DateTimeOffset.UtcNow);
+            if (marked > 0)
+            {
+                NativeEventLog.Trace("note.read_observed", "game", "player",
+                    "native note inbox opened; unread AI papers marked read",
+                    "source=" + source + ";marked=" + marked);
+            }
+        }
+        catch
+        {
+            // Read-receipt sync is observational; never disrupt native UI.
+        }
+    }
+
+    private bool UnreadPaperCapAllows(bool isRevisionOfUnread = false)
+    {
+        if (_config.NoteSupplementMaxUnread <= 0 || _paperTraces == null) return true;
+        int unread = _paperTraces.UnreadDeliveredCount + _pendingPaperTexts.Count;
+        int effectiveCap = isRevisionOfUnread ? _config.NoteSupplementMaxUnread + 1 : _config.NoteSupplementMaxUnread;
+        return unread < effectiveCap;
+    }
 
     // Compose and transport share one read-only snapshot. A background paper
     // cannot inherit the last player's question as permission to reopen a topic
@@ -38,7 +94,7 @@ internal sealed partial class BridgeController
             TryDeliverReplyPaper(result);
     }
 
-    private bool TryDeliverReplyPaper(ApiResult result)
+    private bool TryDeliverReplyPaper(ApiResult result, string origin = "reply")
     {
         if (!_memory.PaperSourcesPermitted(result.PaperSources)) return false;
         bool saved = false;
@@ -47,28 +103,34 @@ internal sealed partial class BridgeController
             string value = MemoryStore.Clean(text);
             if (value.Length == 0)
                 continue;
+            if (!UnreadPaperCapAllows())
+            {
+                NativeEventLog.Trace("note.unread_cap_skipped", "mod", "system",
+                    TruncatePaper(value, 80), "max_unread=" + _config.NoteSupplementMaxUnread);
+                continue;
+            }
             if (!_config.NoteSupplementEnabled || saved || _pendingPaperTexts.Count > 0
                 || Time.unscaledTime - _lastAiNoteAt < _config.NoteSupplementCooldownSeconds
                 || Time.unscaledTime < _nextPaperSaveRetryAt)
             {
-                QueuePaperText(value, result.PaperSources);
+                QueuePaperText(value, result.PaperSources, origin);
                 continue;
             }
             // TrySave's existing result contract saves at most one note. Use it
             // for one text at a time so the rest cannot disappear behind true.
             var paper = new ApiResult();
             paper.NoteSupplement.Add(value);
-            if (NativeNoteSupplement.TrySave(paper))
+            if (NativeNoteSupplement.TrySaveWithPath(paper, _config.NoteSupplementNotifyNativeInbox, out string savedPath, out string savedText))
             {
                 // Saving is the commit boundary, before optional bookkeeping.
                 _lastAiNoteAt = Time.unscaledTime;
                 _nextPaperSaveRetryAt = float.NegativeInfinity;
                 saved = true;
-                RecordPaperDelivery("");
+                RecordPaperDelivery("", savedText.Length > 0 ? savedText : value, savedPath, origin, DateTimeOffset.UtcNow);
             }
             else
             {
-                QueuePaperText(value, result.PaperSources);
+                QueuePaperText(value, result.PaperSources, origin);
                 _nextPaperSaveRetryAt = Time.unscaledTime + PaperSaveRetrySeconds;
             }
         }
@@ -80,8 +142,9 @@ internal sealed partial class BridgeController
         for (int i = _pendingPaperTexts.Count - 1; i >= 0; i--)
         {
             PendingPaper paper = _pendingPaperTexts[i];
-            if (_memory.PaperSourcesPermitted(paper.Sources)) continue;
+            if (_memory.PaperSourcesPermitted(paper.Sources) && _memory.IsMentionTextAllowed(paper.Text)) continue;
             _pendingPaperTexts.RemoveAt(i);
+            if (paper.PersistedId.Length > 0) _paperTraces?.RemovePending(paper.PersistedId);
             RemovePaperIntent(paper.IntentEventId);
         }
         if (_pendingPaperTexts.Count == 0)
@@ -99,9 +162,19 @@ internal sealed partial class BridgeController
         }
     }
 
-    private void QueuePaperText(string value, PaperSourceSnapshot? sources)
+    private bool QueueIdleReflectionPaper(string text, PaperSourceSnapshot? sources, bool revisesUnread = false)
     {
-        if (value.Length == 0 || !_memory.PaperSourcesPermitted(sources))
+        string value = MemoryStore.Clean(text);
+        if (value.Length == 0 || !_config.NoteSupplementEnabled) return false;
+        if (!UnreadPaperCapAllows(revisesUnread)) return false;
+        string revisesId = revisesUnread ? (_paperTraces?.LatestUnreadPaperId ?? "") : "";
+        QueuePaperText(value, sources, "idle_reflection", revisesId);
+        return true;
+    }
+
+    private void QueuePaperText(string value, PaperSourceSnapshot? sources, string origin = "reply", string revisesPaperId = "")
+    {
+        if (value.Length == 0 || !_memory.PaperSourcesPermitted(sources) || !_memory.IsMentionTextAllowed(value))
             return;
         if (_pendingPaperTexts.Count >= MaxPendingPaperCount)
         {
@@ -115,9 +188,12 @@ internal sealed partial class BridgeController
             Actor = "lilith",
             Details = "莉莉丝写了一段话，还未递成纸条。"
         };
-        _pendingPaperTexts.Add(new PendingPaper(value, sceneEvent.EventId, sources));
+        PendingPaperRecord? persisted = _paperTraces?.EnqueuePending(value, origin, revisesPaperId);
+        _pendingPaperTexts.Add(new PendingPaper(
+            value, sceneEvent.EventId, sources,
+            persisted?.Id ?? "", origin, persisted?.CreatedAt ?? DateTimeOffset.UtcNow, revisesPaperId));
         NativeEventLog.Trace("note.pending_queue", "mod", "system",
-            value, "queue_count=" + _pendingPaperTexts.Count);
+            value, "queue_count=" + _pendingPaperTexts.Count + ";origin=" + origin);
         _sessionState.AddSceneEvent(sceneEvent);
     }
 
@@ -137,6 +213,8 @@ internal sealed partial class BridgeController
         try
         {
             path = NoteImageSaver.SaveNote(paper.Text, false);
+            if (_config.NoteSupplementNotifyNativeInbox)
+                NativeNoteSupplement.NotifyNativeNoteInboxSafe();
         }
         catch (Exception error)
         {
@@ -147,12 +225,14 @@ internal sealed partial class BridgeController
         _pendingPaperTexts.RemoveAt(0);
         _lastAiNoteAt = Time.unscaledTime;
         _nextPaperSaveRetryAt = float.NegativeInfinity;
-        RecordPaperDelivery(paper.IntentEventId);
+        RecordPaperDelivery(paper.IntentEventId, paper.Text, path ?? "", paper.Origin,
+            paper.CreatedAt == default ? DateTimeOffset.UtcNow : paper.CreatedAt, paper.RevisesPaperId, paper.PersistedId);
         NativeEventLog.Trace("note.pending_delivered", "mod", "system",
             path + ";text=" + TruncatePaper(paper.Text, 120));
     }
 
-    private void RecordPaperDelivery(string intentEventId)
+    private void RecordPaperDelivery(string intentEventId, string paperText = "", string imagePath = "",
+        string origin = "reply", DateTimeOffset? createdAt = null, string revisesPaperId = "", string persistedId = "")
     {
         try
         {
@@ -164,12 +244,25 @@ internal sealed partial class BridgeController
             NativeEventLog.Trace("note.delivery_receipt_error", "mod", "system", error.Message,
                 "boundary=pending_intent");
         }
+        string cleanText = MemoryStore.Clean(paperText);
         try
         {
-            _memory.AddInteractionMemory(
-                "莉莉丝写了一张小纸条，留给玩家，没有当面说。",
-                "",
-                "note_supplement");
+            if (cleanText.Length > 0)
+                _paperTraces?.RecordDelivered(cleanText, imagePath, origin, createdAt, revisesPaperId, persistedId);
+            else if (persistedId.Length > 0)
+                _paperTraces?.RemovePending(persistedId);
+        }
+        catch (Exception error)
+        {
+            NativeEventLog.Trace("note.delivery_receipt_error", "mod", "system", error.Message,
+                "boundary=paper_trace_store");
+        }
+        string summary = cleanText.Length > 0
+            ? "莉莉丝在桌角留了一张小纸条：「" + TruncatePaper(cleanText, 120) + "」（搁在纸条箱里，暂未确认玩家是否看过）"
+            : "莉莉丝写了一张小纸条，留给玩家，没有当面说。";
+        try
+        {
+            _memory.AddInteractionMemory(summary, "", "note_supplement");
         }
         catch (Exception error)
         {
@@ -182,7 +275,7 @@ internal sealed partial class BridgeController
             {
                 Kind = SceneEventKind.NoteWritten,
                 Actor = "lilith",
-                Details = "莉莉丝写了一张小纸条，留给玩家，没有当面说。"
+                Details = summary
             });
         }
         catch (Exception error)

@@ -161,7 +161,25 @@ internal sealed partial class BridgeController
         if (committed.Saved) B1ReflectionCheckpointForTests?.Invoke("after_b1_commit");
         // A persistence error keeps the exact operation and accepted response for
         // a fresh short-lived owner. Other failures are not converted into null.
-        if (committed.Saved) memory.EndB1ReflectionWork(work.OperationId, committed.Outcome);
+        if (committed.Saved)
+        {
+            memory.EndB1ReflectionWork(work.OperationId, committed.Outcome);
+            if (!string.IsNullOrWhiteSpace(work.Accepted?.OptionalPaper))
+            {
+                try
+                {
+                    var paperSources = memory.CapturePaperSources(owner.Window, _sessionState.RecentEvents);
+                    bool queued = QueueIdleReflectionPaper(work.Accepted.OptionalPaper, paperSources, work.Accepted.RevisesUnreadPaper);
+                    NativeEventLog.Trace("memory.b1_reflection.optional_paper", "mod", "system",
+                        queued ? "queued idle reflection paper note" : "skipped idle reflection paper note",
+                        "operation=" + work.OperationId + ";revises_unread=" + work.Accepted.RevisesUnreadPaper);
+                }
+                catch (Exception error)
+                {
+                    NativeEventLog.Trace("memory.b1_reflection.optional_paper_error", "mod", "system", error.Message);
+                }
+            }
+        }
         else if (committed.Outcome is not ("save_failed_or_uncertain" or "store_busy_or_io"))
             memory.InvalidateB1Reflection(work.OperationId, "rejected_" + committed.Outcome, work.DataRoot);
         NativeEventLog.Trace("memory.b1_reflection.done", "mod", "system", "B1-only opportunity handled",

@@ -269,6 +269,10 @@ internal sealed partial class BridgeConfig
     public bool NoteSupplementTestTrigger { get; set; }
     public int NoteSupplementCooldownSeconds { get; set; } = 1800;
     public int NoteSupplementMinIdleSeconds { get; set; } = 300;
+    // 0 means no hard unread ceiling (1, 2, or 3+ notes allowed naturally under cooldown);
+    // positive values enforce a strict unread AI paper cap.
+    public int NoteSupplementMaxUnread { get; set; } = 0;
+    public bool NoteSupplementNotifyNativeInbox { get; set; } = true;
     public bool DesktopArrangeEnabled { get; set; }
     public bool DesktopArrangeRequireConfirmation { get; set; } = true;
     public bool DesktopArrangeAutoProposeEnabled { get; set; } = true;
@@ -942,6 +946,13 @@ internal static partial class ConfigStore
                     config.NoteSupplementMinIdleSeconds =
                         Math.Clamp(parsedNoteMinIdle, 30, 3600);
                 }
+                if (memoMeta.TryGetProperty("note_supplement_max_unread", out JsonElement noteMaxUnread)
+                    && noteMaxUnread.TryGetInt32(out int parsedNoteMaxUnread))
+                {
+                    config.NoteSupplementMaxUnread = Math.Clamp(parsedNoteMaxUnread, 0, 20);
+                }
+                config.NoteSupplementNotifyNativeInbox =
+                    ReadBoolean(memoMeta, "note_supplement_notify_native_inbox", config.NoteSupplementNotifyNativeInbox);
                 config.RuntimeProtocolEnabled =
                     ReadBoolean(memoMeta, "runtime_protocol_enabled", config.RuntimeProtocolEnabled);
                 if (memoMeta.TryGetProperty("desktop_arrange", out JsonElement desktopArrange)

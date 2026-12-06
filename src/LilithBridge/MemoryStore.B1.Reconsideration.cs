@@ -49,8 +49,10 @@ internal sealed partial class MemoryStore
             "3. 与旧想法并存对照或补充限定（relation:\"compare\" 或 \"qualify\", target:旧想法source_ref）：当 prior_b1_lineage 提供了旧想法，而近期交流带来了反例、另一面或新的适用条件，且旧想法在原范围内仍可并存时使用。\n" +
             "4. 明确修订旧想法（relation:\"revises\", target:旧想法source_ref）：当近期交流、玩家更正、或同时看到的两个矛盾旧分支让你想通了新说法时，用新表述替代该旧头。\n" +
             "5. 温和收起已翻篇的旧想法（relation:\"settles\", target:旧想法source_ref）：当某个旧问题已经聊透解开、旧猜测已不再适用、或你自己觉得这桩旧念头已经翻篇时，在 text 写一句简短收起理由将其归架。\n" +
-            "约束：用你自己的少女口吻（“我”或“莉莉丝”）写大白话具体短句（记事不记腔）；严守说话人归属：recent_utterances 中 speaker=user（玩家）是玩家讲的，只有 speaker=assistant（莉莉丝）才是你说的话，绝不把玩家讲的故事或原话写成自己讲的；禁止把明面原话重抄成干瘪摘要，禁止写“下次别猜/先核实/立个怪规矩”之类的自我审查家规或派活套路、心理分析标签、破折号总结金句、“我先收着/记一笔/把账记上”记账腔、“比平时沉/重”审视句或“不是A，是B”套话；严守外部事实边界（不虚构未发生的外部事件或离线等待，允许对真实交流做内心回味）。" +
-            "仅输出单根 JSON {\"b1\":null} 或 {\"b1\":{\"v\":3,\"text\":\"具体判断、问题或收起理由\",\"scope\":\"具体对象与适用范围\",\"conditions\":\"可选适用条件，无则空串\",\"nature\":\"question|hypothesis|inference（禁止reported）\",\"about\":[\"可选对象source_ref，最多2项，无则[]\"],\"sources\":[\"本次实际依据的source_ref，1至8项\"],\"relation\":\"\"或\"compare\"或\"qualify\"或\"revises\"或\"settles\",\"target\":\"\"或prior_b1_lineage中的活跃头source_ref}}。只引用输入里实际提供的 source_ref，不捏造未提供的事实。";
+            "约束：用你自己的少女口吻（“我”或“莉莉丝”）写大白话具体短句（记事不记腔）；严守说话人归属：recent_utterances 中 speaker=user（玩家）是玩家讲的，只有 speaker=assistant（莉莉丝）才是你说的话，绝不把玩家讲的故事或原话写成自己讲的；禁止把明面原话重抄成干瘪摘要，禁止写“下次别猜/先核实/立个怪规矩”之类的自我审查家规或派活套路、心理分析标签、破折号总结金句、“我先收着/记一笔/把账记上”记账腔、“比平时沉/重”审视句或“不是A，是B”套话；严守外部事实边界（不虚构未发生的外部事件或离线等待，允许对真实交流做内心回味）。\n" +
+            "若输入附带 latent_spark_candidate，它只是程序从更早历史里捞出的偶然押韵旧碎片，绝大多数时候只是无关巧合，直接忽略即可；只有它真让你突然想通以前没看懂的事或察觉自己反复掉进的思维习惯时才引用，绝不编造“这段时间我一直在想它”。\n" +
+            "可选字段 optional_paper（绝大多数时候省略或填 null）：只有当你确实冒出一个不求回答的小怪问题、想给刚才的嘴硬补半句找补、或留一个没想完的短念头，觉得适合悄悄折成一张桌角纸条留给他自己什么时候看见都行时，才填一句 25-90 字的轻巧白话（不要加破折号落款，绝不写守窗等待套话；若是在给桌角上一张未读纸条补一句或拆台，可另设 revises_unread_paper:true）。\n" +
+            "仅输出单根 JSON {\"b1\":null} 或 {\"b1\":{\"v\":3,\"text\":\"具体判断、问题或收起理由\",\"scope\":\"具体对象与适用范围\",\"conditions\":\"可选适用条件，无则空串\",\"nature\":\"question|hypothesis|inference（禁止reported）\",\"about\":[\"可选对象source_ref，最多2项，无则[]\"],\"sources\":[\"本次实际依据的source_ref，1至8项\"],\"relation\":\"\"或\"compare\"或\"qualify\"或\"revises\"或\"settles\",\"target\":\"\"或prior_b1_lineage中的活跃头source_ref},\"optional_paper\":null}。只引用输入里实际提供的 source_ref，不捏造未提供的事实。";
 
         internal B1ReconsiderationOwner(MemoryStore store, BridgeConfig config, string opportunityId,
             B1Packet packet, CancellationToken cancellation)
@@ -90,7 +92,8 @@ internal sealed partial class MemoryStore
     }
 
     internal B1ReconsiderationOwner? CaptureB1Reconsideration(BridgeConfig config, string opportunityId,
-        B1Ref? supplied, CancellationToken cancellation, IReadOnlyList<MemoryTurn>? window = null)
+        B1Ref? supplied, CancellationToken cancellation, IReadOnlyList<MemoryTurn>? window = null,
+        SemanticRecallResult? semantic = null)
     {
         var capability = config.B1CapabilityOwner;
         bool hasWindow = window is { Count: > 0 };
@@ -253,6 +256,38 @@ internal sealed partial class MemoryStore
                     }
                 }
                 if (triggerUsers == 0) return null;
+
+                // Optional 1-slot cross-session BGE geometric spark (R3 / R8 / R11).
+                // Treated strictly as an ignorable distant echo; never mixed into recent_utterances.
+                if (semantic != null)
+                {
+                    var windowIdSet = window!.Select(w => w.EventId).ToHashSet(StringComparer.Ordinal);
+                    var sparkCandidates = semantic.BridgeSparks
+                        .Concat(semantic.OrthogonalSparks)
+                        .Concat(semantic.WormholeSparks);
+                    foreach (SemanticGeometrySpark spark in sparkCandidates)
+                    {
+                        if (string.IsNullOrWhiteSpace(spark.EventId)) continue;
+                        string cleanId = SemanticWireCodec.Decode(spark.EventId, out string sparkKind);
+                        if (sparkKind == "message" && cleanId.StartsWith("message/", StringComparison.Ordinal))
+                            cleanId = cleanId[8..];
+                        else if (sparkKind != "utterance") continue;
+                        if (cleanId.Length == 0 || windowIdSet.Contains(cleanId)) continue;
+                        var sRef = new B1Ref("utterance", cleanId, "", "history");
+                        var resolvedSpark = ResolveB1(sRef, doc, new());
+                        if (!resolvedSpark.Found || resolvedSpark.Material is not { } sparkMat) continue;
+                        if (!string.IsNullOrEmpty(spark.TextHash)
+                            && !string.Equals(SemanticTextHash(sparkMat.Text), spark.TextHash, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (!B1ReadOnlyMaterialAllowed(sparkMat) || sparkMat.Text.Length > 500
+                            || MemorySemantics.IsLowInfoGreetingOrFiller(sparkMat.Text)) continue;
+                        if (addedKeys.Add(sparkMat.Ref.Key))
+                        {
+                            materials.Add(sparkMat with { DependencyRole = "latent_spark_candidate" });
+                            break;
+                        }
+                    }
+                }
 
                 var expPacket = new B1Packet
                 {

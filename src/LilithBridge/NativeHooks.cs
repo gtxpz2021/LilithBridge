@@ -211,6 +211,35 @@ internal static class NativeHooks
         }
     }
 
+    [HarmonyPatch(typeof(NoteInbox), nameof(NoteInbox.MarkAllRead))]
+    private static class NoteInboxMarkAllReadPatch
+    {
+        private static void Postfix()
+        {
+            BridgeController.Instance?.OnNativePaperInboxOpened("note_inbox.mark_all_read");
+        }
+    }
+
+    [HarmonyPatch(typeof(NoteViewerWindow), nameof(NoteViewerWindow.TryShowUnread))]
+    private static class NoteViewerShowUnreadPatch
+    {
+        private static void Postfix(bool __result)
+        {
+            if (__result)
+                BridgeController.Instance?.OnNativePaperInboxOpened("note_viewer.unread");
+        }
+    }
+
+    [HarmonyPatch(typeof(NoteViewerWindow), nameof(NoteViewerWindow.TryShowAll))]
+    private static class NoteViewerShowAllPatch
+    {
+        private static void Postfix(bool __result)
+        {
+            if (__result)
+                BridgeController.Instance?.OnNativePaperInboxOpened("note_viewer.all");
+        }
+    }
+
     [HarmonyPatch(typeof(DialogueManager), nameof(DialogueManager.StartDialogueByTrigger))]
     private static class NotePoolFailurePatch
     {

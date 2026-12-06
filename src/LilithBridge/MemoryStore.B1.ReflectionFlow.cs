@@ -260,7 +260,7 @@ internal sealed partial class MemoryStore
             foreach (var candidate in rankedHeads)
             {
                 var captured = CaptureB1Reconsideration(config, preparation.Id,
-                    new("b1", candidate.Head.Version, "", "history"), preparation.Token, window);
+                    new("b1", candidate.Head.Version, "", "history"), preparation.Token, window, semantic);
                 if (captured == null) continue;
                 if (B1ReflectionMaterial(captured).Length <= 8000)
                 {
@@ -281,7 +281,7 @@ internal sealed partial class MemoryStore
                 return null;
             }
 
-            var formation = CaptureB1Reconsideration(config, preparation.Id, null, preparation.Token, window);
+            var formation = CaptureB1Reconsideration(config, preparation.Id, null, preparation.Token, window, semantic);
             if (formation != null)
             {
                 if (B1ReflectionMaterial(formation).Length <= 8000)
@@ -327,7 +327,7 @@ internal sealed partial class MemoryStore
                 target = m.Target.Length > 0 ? byKey.GetValueOrDefault(m.Target, m.Target) : "",
                 qualification = "prior_reasoning_not_new_external_evidence"
             }).ToArray(),
-            recent_utterances = owner.Packet.Materials.Where(m => m.Ref.Kind == "utterance").Select(m =>
+            recent_utterances = owner.Packet.Materials.Where(m => m.Ref.Kind == "utterance" && m.DependencyRole != "latent_spark_candidate").Select(m =>
             {
                 bool isPlayer = m.Origin == "user"
                     || m.Scope.Contains(";role=user;", StringComparison.Ordinal);
@@ -340,7 +340,22 @@ internal sealed partial class MemoryStore
                     at = m.At,
                     text = m.Text
                 };
-            }).ToArray()
+            }).ToArray(),
+            latent_spark_candidate = owner.Packet.Materials.Where(m => m.Ref.Kind == "utterance" && m.DependencyRole == "latent_spark_candidate").Select(m =>
+            {
+                bool isPlayer = m.Origin == "user"
+                    || m.Scope.Contains(";role=user;", StringComparison.Ordinal);
+                return new
+                {
+                    source_ref = byKey[m.Ref.Key],
+                    role = m.DependencyRole,
+                    speaker = isPlayer ? "user" : "assistant",
+                    speaker_label = isPlayer ? "玩家" : "莉莉丝",
+                    at = m.At,
+                    text = m.Text,
+                    note = "更早历史里的偶发押韵碎片；绝大多数时候只是巧合可直接忽略，切勿编造一直在想它。"
+                };
+            }).FirstOrDefault()
         }, DialogueMaterialEnvelope.DataJson);
     }
     internal bool B1ReflectionSourceCurrent(B1ReconsiderationOwner owner)

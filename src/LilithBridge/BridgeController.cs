@@ -457,6 +457,8 @@ internal sealed partial class BridgeController : MonoBehaviour
             Details = "native_menu=" + kind + ";" + details
         });
         NotifySensoryHostEvent("native_menu_open", kind);
+        if (string.Equals(kind, "memories", StringComparison.OrdinalIgnoreCase))
+            OnNativePaperInboxOpened("memories_menu");
         NativeEventLog.Trace("native.menu." + kind, "game", "player", text, details);
     }
 
@@ -585,6 +587,7 @@ internal sealed partial class BridgeController : MonoBehaviour
             // delay: a short session may reflect as soon as it has real material.
             _nextReflectionAt = 0f;
             _memory.InitializeReflectionWindow(_reflectionWindow, _config.ReflectionEnabled);
+            InitializePaperTraces();
             // Like reflection: the interval is a cooldown between passes, not a
             // startup delay. The first pass runs once the window has material.
             _nextDreamAt = 0f;

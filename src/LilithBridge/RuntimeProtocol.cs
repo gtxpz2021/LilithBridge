@@ -81,7 +81,7 @@ internal static class RuntimeProtocol
 
         if (allowMemoryCommands && config.NoteSupplementEnabled)
         {
-            builder.AppendLine("Note：想留一张不打扰的小纸条时可以输出 <note>内容</note>；按原版样式生成，不计入未读数。");
+            builder.AppendLine("Note：想在桌角留一张不打扰的小纸条时可输出 <note>内容</note>；写完后你会记得这张纸条，但落箱不代表玩家已看过。");
         }
 
         if (allowMemoryCommands && config.ReflectionEnabled)
@@ -91,7 +91,7 @@ internal static class RuntimeProtocol
 
         if (allowMemoryCommands && config.AfterbeatEnabled)
         {
-            builder.AppendLine("Afterbeat：若主回复说完后你还有半句慢半拍的后话想隔几秒再补，可在末尾附 <afterbeat delay=\"3\" action=\"可选动作\" emotion=\"可选表情\">简短后话</afterbeat>；程序会在主气泡播完且桌面安静片刻后再弹出，若玩家先开口则自动收起，平时无需使用。");
+            builder.AppendLine("Afterbeat：若主回复顺嘴胡扯、嘴硬顶完或说快了之后，隔两三秒自己回过味来愣一下、小声破功拆台或补半句嘀咕，可在末尾附 <afterbeat delay=\"3\" action=\"可选动作\" emotion=\"可选表情\">简短后话</afterbeat>；程序在主气泡播完且安静片刻后弹出，玩家先开口则自动收起，平时无需使用。");
         }
 
         if (!config.TtsEnabled)
