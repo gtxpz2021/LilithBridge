@@ -8,7 +8,7 @@ internal sealed partial class BridgeController
 {
     private void SubmitRequest(string text, string extraContext = "",
         string userEventId = "", UserMemoryOperationResult? memoryOperation = null,
-        bool reviewAuthorized = false)
+        bool reviewAuthorized = false, VisionImage? attachedImage = null)
     {
         if (_requestPending || _storyRecallInProgress)
         {
@@ -77,17 +77,18 @@ internal sealed partial class BridgeController
         {
             QueueSemanticDialogue(dialogueRequest,submissionGeneration,recallQuery,
                 ()=>QueueContextRelevance(dialogueRequest,submissionGeneration,recallQuery,requestConfig,
-                    ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration)));
+                    ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage)));
             return;
         }
         if(!_proactiveRequest&&requestConfig.ContextRelevanceEnabled&&dialogueRequest!=null)
             QueueContextRelevance(dialogueRequest,submissionGeneration,recallQuery,requestConfig,
-                ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration));
-        else ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration);
+                ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage));
+        else ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage);
     }
 
     private void ContinueSubmittedRequest(string text,string extraContext,string userEventId,BridgeConfig requestConfig,
-        DialogueRequest? dialogueRequest,string recallQuery,string recallQuerySource,long submissionGeneration)
+        DialogueRequest? dialogueRequest,string recallQuery,string recallQuerySource,long submissionGeneration,
+        VisionImage? attachedImage = null)
     {
         using var preparationCompose=PreparationTiming.MeasureOn(dialogueRequest?.PreparationTrace,"request.compose");
         var semanticComposeWatch=System.Diagnostics.Stopwatch.StartNew();
@@ -100,8 +101,8 @@ internal sealed partial class BridgeController
             nativeDialogueAuthorization);
         IReadOnlyList<MemoryTurn>? recallUsed = null;
         // Screens are requested by the dialogue model within the same user turn.
-        // No lexical or unsolicited proactive capture runs in this trial.
-        VisionImage? vision = null;
+        // Explicit player-attached images from the chat box travel directly here.
+        VisionImage? vision = attachedImage;
         IReadOnlyList<MemoryTurn> requestHistory = _proactiveRequest
             ? _memory.GetProactiveRequestHistory(requestConfig, 12)
             : _memory.GetRequestHistory(requestConfig);

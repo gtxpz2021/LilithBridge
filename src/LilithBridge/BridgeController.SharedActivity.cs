@@ -80,8 +80,37 @@ internal sealed partial class BridgeController
             var attempt = _sharedWaitingAttempt; var response = _sharedWaitingResponse!;
             _sharedWaitingAttempt = null; _sharedWaitingResponse = null;
             if (response.Raw == null) _sharedActivity.Fail(attempt, response.Error);
-            else _sharedActivity.Commit(attempt, response.Raw, DateTimeOffset.UtcNow, Time.unscaledTime,
-                response.Understanding == null ? null : response.Understanding.Permitted, response.SelectionSnapshot);
+            else
+            {
+                long prevViewVersion = _sharedActivity.View.ViewVersion;
+                _sharedActivity.Commit(attempt, response.Raw, DateTimeOffset.UtcNow, Time.unscaledTime,
+                    response.Understanding == null ? null : response.Understanding.Permitted, response.SelectionSnapshot);
+                var after = _sharedActivity.View;
+                if (after.ViewVersion > prevViewVersion && after.Object != null
+                    && (!string.IsNullOrWhiteSpace(after.Speech)
+                        || !string.IsNullOrWhiteSpace(after.Artifact?.Text)
+                        || !string.IsNullOrWhiteSpace(after.Focus?.Quote)))
+                {
+                    try
+                    {
+                        var summaryParts = new System.Collections.Generic.List<string>();
+                        if (!string.IsNullOrWhiteSpace(after.Focus?.Quote))
+                            summaryParts.Add("留意片段「" + TruncatePaper(after.Focus.Quote, 48) + "」");
+                        if (!string.IsNullOrWhiteSpace(after.Artifact?.Text))
+                            summaryParts.Add("留下试写「" + TruncatePaper(after.Artifact.Text, 80) + "」");
+                        if (!string.IsNullOrWhiteSpace(after.Speech))
+                            summaryParts.Add("随口提到「" + TruncatePaper(after.Speech, 80) + "」");
+                        _memory.AddInteractionMemory(
+                            "一起看共享材料时，莉莉丝" + string.Join("，", summaryParts) + "。",
+                            "",
+                            "shared_activity");
+                    }
+                    catch
+                    {
+                        // Memory bridge is optional; never break SharedActivity UI rendering.
+                    }
+                }
+            }
             _sharedWindow.Render();
         }
         var next = _sharedActivity.TryBegin(Time.unscaledTime, _conversationGeneration,

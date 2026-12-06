@@ -134,6 +134,8 @@ internal sealed partial class BridgeController
         if (result.DialogueRequest is not { } request) return;
         _sessionState.VisualSupply.Record(request.Receipt());
         VisionImage? frame = request.Frame;
+        if (frame is { DataUrl.Length: > 0 })
+            _sessionState.WorkingDesk.SetScreenSummary("刚才一起看过的桌面画面");
         NativeEventLog.Trace("vision.supply", "mod", "system", "request-bound visual supply",
             JsonSerializer.Serialize(new
             {

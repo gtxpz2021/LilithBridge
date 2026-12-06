@@ -21,6 +21,8 @@ internal sealed record SharedActivityReceipt(string AttemptId, SharedObjectSnaps
     DateTimeOffset CommittedAt, DateTimeOffset? DisplayedAt = null,
     SharedFocus? PreviousFocus = null, SharedArtifact? PreviousArtifact = null, string PreviousSpeech = "");
 internal sealed record SharedPast(string Kind, int ObjectRevision, string Author, string Text, DateTimeOffset At);
+internal sealed record SharedArchiveEntry(string ObjectId, string Snippet, string FocusQuote, string ArtifactText,
+    string Speech, DateTimeOffset ArchivedAt);
 internal sealed record SharedActivityView(SharedObjectSnapshot? Object, bool Open, string Mode,
     SharedFocus? Focus, SharedArtifact? Artifact, string Speech, string Status, long ViewVersion);
 
@@ -35,6 +37,9 @@ internal sealed class SharedActivityDocument
     public List<SharedActivityReceipt> Receipts { get; set; } = new();
     public List<SharedPast> Past { get; set; } = new();
     public List<string> SettledAttempts { get; set; } = new();
+    // Bounded ring of up to 8 prior collaborated objects so replacing a shared item
+    // preserves collaborative history instead of wiping it to single-slot amnesia.
+    public List<SharedArchiveEntry> ArchivedObjects { get; set; } = new();
 }
 
 internal sealed record SharedAttempt(string Id, string Session, long Generation, SharedObjectSnapshot Snapshot,
@@ -80,13 +85,32 @@ internal sealed class SharedActivityRuntime
     public bool Running { get { lock (_gate) return _active != null; } }
     public void SetEnabled(bool enabled) { lock (_gate) { if (_enabled == enabled) return; _enabled = enabled;
         if (!enabled) StopLocked("功能关闭"); } }
+    public IReadOnlyList<SharedArchiveEntry> ArchivedObjects
+    {
+        get { lock (_gate) return Clone(_doc.ArchivedObjects ?? new List<SharedArchiveEntry>()); }
+    }
     public bool Share(string text, string mode, long generation, DateTimeOffset now)
     {
         lock (_gate)
         {
             if (!_enabled || text.Length is < 1 or > 4000 || mode is not ("watch" or "make")) return false;
+            var archived = _doc.ArchivedObjects != null ? Clone(_doc.ArchivedObjects) : new List<SharedArchiveEntry>();
+            if (_doc.Object != null && (_doc.Focus != null || _doc.Artifact != null || _doc.Speech.Length > 0))
+            {
+                string snippet = _doc.Object.Content.Length <= 160 ? _doc.Object.Content : _doc.Object.Content[..160] + "…";
+                archived.Add(new SharedArchiveEntry(
+                    _doc.Object.ObjectId,
+                    snippet,
+                    _doc.Focus?.Quote ?? "",
+                    _doc.Artifact?.Text ?? "",
+                    _doc.Speech ?? "",
+                    now));
+                if (archived.Count > 8)
+                    archived.RemoveRange(0, archived.Count - 8);
+            }
             var next = new SharedActivityDocument { Object = new(Guid.NewGuid().ToString("N"), 1, "text", text,
-                Hash(text), "explicit_shared_text", now, Array.Empty<SharedSourceRef>(), ++_epoch), Mode = mode };
+                Hash(text), "explicit_shared_text", now, Array.Empty<SharedSourceRef>(), ++_epoch), Mode = mode,
+                ArchivedObjects = archived };
             if (!Save(next)) return false;
             CancelLocked(); _doc = next; OpenLocked(generation); return true;
         }

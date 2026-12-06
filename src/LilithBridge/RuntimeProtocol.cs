@@ -94,6 +94,11 @@ internal static class RuntimeProtocol
             builder.AppendLine("Afterbeat：若主回复顺嘴胡扯、嘴硬顶完或说快了之后，隔两三秒自己回过味来愣一下、小声破功拆台或补半句嘀咕，可在末尾附 <afterbeat delay=\"3\" action=\"可选动作\" emotion=\"可选表情\">简短后话</afterbeat>；程序在主气泡播完且安静片刻后弹出，玩家先开口则自动收起，平时无需使用。");
         }
 
+        if (allowMemoryCommands)
+        {
+            builder.AppendLine("Widgets：玩家让你开/停原生番茄钟、定倒计时或切原版播放器曲目时，可附 <pomodoro:start|stop>、<timer:秒数或分钟|cancel> 或 <music:toggle|next|prev>。");
+        }
+
         if (!config.TtsEnabled)
             builder.AppendLine("Voice：只有程序提供语音 ID 时才输出 <voice:数字ID>。");
         builder.AppendLine("Output：控制标签不会显示在气泡里，玩家看到的只有莉莉丝的话。");

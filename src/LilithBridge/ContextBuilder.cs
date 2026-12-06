@@ -441,6 +441,7 @@ internal static class ContextBuilder
             // Memo context is optional and must never break a request.
         }
         AppendPaperTracesBlock(builder, state, memory);
+        AppendWorkingDeskAndWidgetsBlock(builder, state, memory);
 
         if (includeVisionStatus) AppendVisionLine(builder, config, imageAttached);
 
@@ -756,6 +757,7 @@ internal static class ContextBuilder
             // Memo context is optional and must never break a request.
         }
         AppendPaperTracesBlock(builder, state, memory);
+        AppendWorkingDeskAndWidgetsBlock(builder, state, memory);
 
         if (includeVisionStatus) AppendVisionLine(builder, config, imageAttached);
 
@@ -1283,6 +1285,36 @@ internal static class ContextBuilder
         catch
         {
             // Optional desk paper memory; never break request composition.
+        }
+    }
+
+    private static void AppendWorkingDeskAndWidgetsBlock(StringBuilder builder, SessionState state, MemoryStore memory)
+    {
+        try
+        {
+            string desk = state.WorkingDesk.BuildContextBlock(memory);
+            if (desk.Length > 0)
+            {
+                builder.AppendLine();
+                builder.AppendLine(desk);
+            }
+        }
+        catch
+        {
+            // Optional session working desk; never break request composition.
+        }
+        try
+        {
+            string widgets = NativeWidgetBridge.BuildActiveWidgetSummary();
+            if (widgets.Length > 0)
+            {
+                builder.AppendLine();
+                builder.AppendLine(widgets);
+            }
+        }
+        catch
+        {
+            // Optional native widget readout; never break request composition.
         }
     }
 

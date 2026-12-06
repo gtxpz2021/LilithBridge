@@ -152,6 +152,7 @@ internal sealed partial class NativeInputField
     {
         if (_sttButtonRect != null)
             _sttButtonRect.gameObject.SetActive(_sttVisualState != SttButtonVisualState.Hidden);
+        RefreshAttachmentVisual();
 
         if (_sttButtonImage != null && _sttButtonLabel != null)
         {

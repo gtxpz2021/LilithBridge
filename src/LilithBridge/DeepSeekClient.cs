@@ -268,6 +268,9 @@ internal sealed partial class ApiResult
     public string Animation { get; set; } = "";
     public string Voice { get; set; } = "";
     public string DesktopArrange { get; set; } = "";
+    public string PomodoroCommand { get; set; } = "";
+    public string TimerCommand { get; set; } = "";
+    public string MusicCommand { get; set; } = "";
     public List<ActionStep> Actions { get; set; } = new();
     public List<string> MemoEntries { get; set; } = new();
     public List<string> ScratchEntries { get; set; } = new();
@@ -1947,6 +1950,7 @@ internal sealed partial class DeepSeekClient : IDisposable
     private static bool HasControlSignal(ApiResult result) =>
         result.Action.Length > 0 || result.Animation.Length > 0 || result.Emotion.Length > 0
         || result.Voice.Length > 0 || result.DesktopArrange.Length > 0
+        || result.PomodoroCommand.Length > 0 || result.TimerCommand.Length > 0 || result.MusicCommand.Length > 0
         || result.Actions.Count > 0 || result.MemoryRecalls.Count > 0 || result.StoryRecalls.Count > 0;
 
     private static string StripJsonFences(string raw)
@@ -1983,7 +1987,7 @@ internal sealed partial class DeepSeekClient : IDisposable
             || (playerLiteral && playerText!.Contains(match.Value, StringComparison.Ordinal));
         var named = Regex.Matches(
             source,
-            @"(?is)<\s*(action|animation|emotion|voice|sound|desktop_arrange)\s*[:=]\s*([^>]+)>");
+            @"(?is)<\s*(action|animation|emotion|voice|sound|desktop_arrange|pomodoro|timer|music)\s*[:=]\s*([^>]+)>");
         foreach (Match match in named)
         {
             if (IsQuotedSyntax(match))
@@ -2017,6 +2021,18 @@ internal sealed partial class DeepSeekClient : IDisposable
                 case "desktop_arrange":
                     if (string.IsNullOrWhiteSpace(result.DesktopArrange))
                         result.DesktopArrange = value;
+                    break;
+                case "pomodoro":
+                    if (string.IsNullOrWhiteSpace(result.PomodoroCommand))
+                        result.PomodoroCommand = value;
+                    break;
+                case "timer":
+                    if (string.IsNullOrWhiteSpace(result.TimerCommand))
+                        result.TimerCommand = value;
+                    break;
+                case "music":
+                    if (string.IsNullOrWhiteSpace(result.MusicCommand))
+                        result.MusicCommand = value;
                     break;
             }
             text = text.Replace(match.Value, "");

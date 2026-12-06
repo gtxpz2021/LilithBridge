@@ -81,6 +81,7 @@ internal sealed partial class NativeInputField
     public void CloseMenu() => _menu?.Close();
     public bool ContainsPointer(Vector3 point) => IsOpen && (RectTransformUtility.RectangleContainsScreenPoint(_root!.GetComponent<RectTransform>(),point,null) || _menu?.ContainsPointer(point)==true
         || ContainsSttPointer(point)
+        || ContainsAttachmentPointer(point)
         || (_failureNotice!=null && _failureNotice.text.Length>0 && RectTransformUtility.RectangleContainsScreenPoint(_failureNotice.rectTransform,point,null)));
 
     public bool IsOpen => _root != null && _root.activeSelf;
@@ -89,7 +90,8 @@ internal sealed partial class NativeInputField
     internal RectTransform? RequestStatusAnchor => IsOpen ? _root!.GetComponent<RectTransform>() : null;
     internal float RequestStatusTopPadding =>
         (_failureNotice != null && _failureNotice.text.Length > 0 ? 70f : 10f)
-        + (HasVisibleSttNotice ? 36f : 0f);
+        + (HasVisibleSttNotice ? 36f : 0f)
+        + (HasVisibleAttachmentBanner ? 34f : 0f);
     public string Text => _input?.text ?? "";
 
     public void EnsureFocus()
@@ -170,6 +172,7 @@ internal sealed partial class NativeInputField
         _monitorLease.Clear();
         _menu?.Dispose();
         DestroySttControls();
+        DestroyAttachmentControls();
         if (_canvasRoot != null)
             UnityEngine.Object.Destroy(_canvasRoot);
         _root = null;
@@ -203,6 +206,7 @@ internal sealed partial class NativeInputField
     {
         if (_input == null || _root == null || !_root.activeSelf)
             return false;
+        ClearAttachment();
         Hide();
         Action? callback = _onCancel;
         _onSubmit = null;
@@ -356,6 +360,7 @@ internal sealed partial class NativeInputField
                 owns=>{_wantsFocus=!owns;if(owns)_input?.DeactivateInputField();else Activate();},
                 ()=>AuthorizeReviewFromMenu(), () => _onOpenSharedActivity?.Invoke(), () => _onOpenB1Selection?.Invoke());
             CreateSttControls(fieldGo, text);
+            CreateAttachmentControls(fieldGo, text);
         }
         catch (Exception error)
         {

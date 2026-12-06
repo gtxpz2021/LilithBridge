@@ -303,6 +303,12 @@ internal sealed partial class BridgeController : MonoBehaviour
         {
             _inputField.EnsureFocus();
             _inputField.RefreshLayout();
+            if (gameHasInputFocus
+                && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
+                && Input.GetKeyDown(KeyCode.V))
+            {
+                _inputField.TryAttachFromClipboard(_config);
+            }
             bool shiftEnter = enter
                 && _config.InputMultiLine
                 && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
@@ -1064,7 +1070,8 @@ internal sealed partial class BridgeController : MonoBehaviour
             return;
         if (_systemReadyAt > 0f && Time.unscaledTime - _systemReadyAt < 30f)
             return;
-        if (_aiSpeechActive || NativeBubblePresenter.HasPendingReply || _queuedReply != null || HasActiveNativeStoryForProactive())
+        if (_aiSpeechActive || NativeBubblePresenter.HasPendingReply || _queuedReply != null
+            || HasActiveNativeStoryForProactive() || NativeWidgetBridge.IsPomodoroWorkActive())
         {
             if (Time.unscaledTime >= _nextProactiveLog)
             {
@@ -1639,6 +1646,7 @@ internal sealed partial class BridgeController : MonoBehaviour
             return;
         }
         _inputField.BindSttToggle(ToggleSttRecording);
+        _inputField.BindAttachmentPicker(PickChatAttachmentFromDialog);
         _inputField.BindTtsToggle(ToggleTtsEnabledFromMenu, DescribeTtsMenuLabel);
         RefreshSttUi();
         // Editing pauses the unseen tail; only a formal submission cancels it.
@@ -2221,6 +2229,8 @@ internal sealed partial class BridgeController : MonoBehaviour
             {
                 HandleDesktopArrangeIntent(result);
                 HandleReplyPaper(result);
+                NativeWidgetBridge.ExecuteWidgetCommands(result);
+                _sessionState.WorkingDesk.ObserveLilithReply(result.Text);
                 ApplyAutonomousMemory(result);
                 return true;
             })) return;
