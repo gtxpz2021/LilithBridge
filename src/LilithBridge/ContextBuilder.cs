@@ -1169,8 +1169,13 @@ internal static class ContextBuilder
                 && inputs.RelationshipReading is { } selfReading && selfReading.EventId == reading.EventId
                 && selfReading.Text == reading.Text)
                 view = view with { Fields = view.Fields.Select(field => field.Name == "shared_authorship"
-                    ? field with { Text = "共同经历以本轮实际供给为限；关系理解正文见[你最近对这段关系的理解]" }
+                    ? field with { Text = "共同经历以本轮实际供给为限；你自己的关系理解正文见[你最近对这段关系的理解]" }
                     : field).ToArray() };
+            bool hasSubstance = view.Fields.Any(f =>
+                f.Name is "shared_authorship" or "continuity"
+                && f.Status != SelfPositionStatus.Absent && f.Text.Length > 0);
+            if (!hasSubstance)
+                return;
             string block = SelfPositionViewFormatter.Render(view).TrimEnd();
             if (block.Length == 0)
                 return;

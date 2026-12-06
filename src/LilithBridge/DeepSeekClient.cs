@@ -678,10 +678,10 @@ internal sealed partial class DeepSeekClient : IDisposable
                         ? DialogueMaterialEnvelope.ContractWithMethodHost : DialogueMaterialEnvelope.Contract);
             else systemPrompt += Environment.NewLine + UtteranceAttribution.Contract;
             if (sharedActivitySupply != null) systemPrompt += Environment.NewLine + SharedActivityPrompt.ChatContract;
-            if (b1Context.Length > 0) systemPrompt += Environment.NewLine + B1Continuity.Contract
+            if (b1Context.Length > 0 && config.B1ForegroundInlineWriteEnabled) systemPrompt += Environment.NewLine + B1Continuity.Contract
                 + (dialogueRequest?.ReadableB1==null?"":Environment.NewLine+B1ReadableView.Contract);
             if (memoResultInput == null)
-                systemPrompt += Environment.NewLine + Environment.NewLine + CotFlashShaping + Environment.NewLine + Environment.NewLine + ReplyRecencyAnchor;
+                systemPrompt += Environment.NewLine + Environment.NewLine + CotFlashShaping + Environment.NewLine + Environment.NewLine + BuildReplyRecencyAnchor(config);
             string revisitOfferTail = dialogueRequest != null && dialogueRequest.RevisitActionOffer() is { Length: > 0 } revTargets
                 ? Environment.NewLine + Environment.NewLine + RevisitActionOfferContext(revTargets)
                 : "";
@@ -1534,14 +1534,17 @@ internal sealed partial class DeepSeekClient : IDisposable
 
     internal const string Depth1PostureAnchor =
         "[当下接话姿态] 顺着前文脉络听清他的真意与言外之音，用清亮自然的少女白话直接聊进事里（平时一两句，深谈也只揪最在意的唯一焦点在百来字上下说透，留余地给下一轮，绝不逐段点评长文）；" +
-        "不用“我认/我收下/我不接/先说清楚/先说好”之类的评委江湖腔，不造“那不叫A叫B”对仗句，不复读前几轮刚用过的起手叹词、比方或句式，不用“是A还是B？”提问；末尾可按需附 <emotion:...>、<action:...> 或 <b1>。";
+        "不用“我认/我收下/我不接/先说清楚/先说好”之类的评委江湖腔，不造“那不叫A叫B”对仗句，不复读前几轮刚用过的起手叹词、比方或句式，不用“是A还是B？”提问；末尾可按需附 <emotion:...> 或 <action:...>。";
 
     private static string ComposeDepth1TailSystemText(BridgeConfig config, DialogueRequest? dialogueRequest)
     {
         string sensory = dialogueRequest?.SensoryTailText?.Trim() ?? "";
         if (!config.Depth1PostureAnchorEnabled)
             return sensory;
-        return sensory.Length == 0 ? Depth1PostureAnchor : Depth1PostureAnchor + "\n" + sensory;
+        string anchor = config.B1ForegroundInlineWriteEnabled
+            ? Depth1PostureAnchor.Replace("或 <action:...>。", "、<action:...> 或 <b1>。")
+            : Depth1PostureAnchor;
+        return sensory.Length == 0 ? anchor : anchor + "\n" + sensory;
     }
 
     private const string CotFlashShaping =
@@ -1553,7 +1556,12 @@ internal sealed partial class DeepSeekClient : IDisposable
         "[开口之前]\n" +
         "按莉莉丝清亮直率的少女口吻平视接话，不念规则：\n" +
         "1. 直接走进事情本身（平时一两句，深谈也只抓一处焦点在百来字内说透，绝不逐段全评）；不用“我认/我收下/我不接/先说清楚”起手，不造“那不叫A叫B”金句，不复读前几轮的起手词与比方；\n" +
-        "2. 少用破折号，不自我解释动机、不挂否定尾缀，不谈记账催睡，不用“是 A 还是 B？”提问；末尾可按需附 <emotion:...>、<action:...> 或 <b1>。";
+        "2. 少用破折号，不自我解释动机、不挂否定尾缀，不谈记账催睡，不用“是 A 还是 B？”提问；末尾可按需附 <emotion:...> 或 <action:...>。";
+
+    private static string BuildReplyRecencyAnchor(BridgeConfig config) =>
+        config.B1ForegroundInlineWriteEnabled
+            ? ReplyRecencyAnchor.Replace("或 <action:...>。", "、<action:...> 或 <b1>。")
+            : ReplyRecencyAnchor;
 
     // Retain the ordinary prompt entry point used by existing offline probes.
     private static string BuildSystemPrompt(BridgeConfig config, bool allowStoryRecall = true) =>

@@ -2203,7 +2203,7 @@ internal sealed partial class BridgeController : MonoBehaviour
         // generated full text and deterministic segment range are fixed here.
         // Earlier observations (including the pre-repair text) stay diagnostic.
         NativeBubblePresenter.SyncGeneratedDelivery(result);
-        if (_config.B1ContinuityEnabled && result.DialogueRequest is { B1Packet: not null } b1Owner)
+        if (_config.B1ContinuityEnabled && _config.B1ForegroundInlineWriteEnabled && result.DialogueRequest is { B1Packet: not null } b1Owner)
         {
             // Commit may revoke and clear the active packet after a live
             // configuration change. Keep only its stable audit identity here.
@@ -2536,7 +2536,7 @@ internal sealed partial class BridgeController : MonoBehaviour
         if (!decision.ShouldSchedule)
             return;
 
-        NaturalMemoryRequest? request = _memory.CaptureNaturalMemoryRequest(result.SourceUserEventId, result.SourceUserText);
+        NaturalMemoryRequest? request = _memory.CaptureNaturalMemoryRequest(result.SourceUserEventId, result.SourceUserText, applyPreGate: _config.NaturalMemoryPreGateEnabled);
         if (request == null) return;
         BridgeConfig requestConfig = _config;
         System.Threading.Interlocked.Increment(ref _sharedActivityAuxRequests);

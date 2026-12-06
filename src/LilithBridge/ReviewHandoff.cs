@@ -249,10 +249,87 @@ internal sealed class ReviewProcess
     }
 }
 
+internal sealed record ReviewLastContinuation(
+    string Mode,
+    string Question,
+    string Query,
+    string Cursor = "",
+    int Offset = 0,
+    string MessageRef = "",
+    string MessageScope = "",
+    string HistoryScope = "",
+    string HistoryRef = "",
+    string RootVersion = "",
+    string ThoughtDomain = "reflection",
+    string ThoughtVersion = "",
+    int BeforeRevision = 0,
+    string SourceRef = "",
+    string ArchiveId = "",
+    DateTimeOffset RecordedAt = default);
+
 internal sealed partial class ReviewHandoff
 {
     private readonly object _gate=new();
     internal ReviewProcess? Current {get;private set;}
+    private ReviewLastContinuation? _lastContinuation;
+    internal ReviewLastContinuation? LastContinuation { get { lock (_gate) return _lastContinuation; } }
+    internal void RememberContinuation(ReviewToolArgs args, string outcomeJson)
+    {
+        if (string.IsNullOrWhiteSpace(outcomeJson)) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(outcomeJson);
+            var root = doc.RootElement;
+            string Str(string k) => root.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            int Int(string k) => root.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) ? n : 0;
+            string nextCursor = Str("next_cursor");
+            int nextOffset = Int("next_offset");
+            if (nextOffset <= 0) nextOffset = Int("next_offset_utf16");
+            int nextBeforeRev = Int("next_before_revision");
+            string sourceRef = args.SourceRefs.Count == 1 ? args.SourceRefs[0] : "";
+            if (nextOffset <= 0 && root.TryGetProperty("records", out var recs) && recs.ValueKind == JsonValueKind.Array && recs.GetArrayLength() == 1)
+            {
+                var first = recs[0];
+                if (first.ValueKind == JsonValueKind.Object)
+                {
+                    if (first.TryGetProperty("next_offset", out var rno) && rno.ValueKind == JsonValueKind.Number && rno.TryGetInt32(out int rn) && rn > 0)
+                        nextOffset = rn;
+                    if (sourceRef.Length == 0 && first.TryGetProperty("source_ref", out var sr) && sr.ValueKind == JsonValueKind.String)
+                        sourceRef = sr.GetString() ?? "";
+                    if (nextCursor.Length == 0 && first.TryGetProperty("next_cursor", out var rnc) && rnc.ValueKind == JsonValueKind.String)
+                        nextCursor = rnc.GetString() ?? "";
+                }
+            }
+            bool hasMore = nextCursor.Length > 0 || nextOffset > 0 || nextBeforeRev > 0;
+            lock (_gate)
+            {
+                _lastContinuation = hasMore
+                    ? new ReviewLastContinuation(
+                        args.Mode,
+                        args.Question,
+                        args.Query,
+                        Cursor: nextCursor,
+                        Offset: nextOffset,
+                        MessageRef: args.Message?.Reference ?? "",
+                        MessageScope: args.Traversal?.Scope ?? "",
+                        HistoryScope: args.HistoryOptions?.Scope ?? "",
+                        HistoryRef: args.HistoryOptions?.Reference ?? "",
+                        RootVersion: args.RootVersion,
+                        ThoughtDomain: args.ThoughtDomain,
+                        ThoughtVersion: args.ThoughtVersion,
+                        BeforeRevision: nextBeforeRev,
+                        SourceRef: sourceRef,
+                        ArchiveId: args.Archive?.Id ?? "",
+                        RecordedAt: DateTimeOffset.UtcNow)
+                    : null;
+            }
+        }
+        catch
+        {
+            // Optional pagination helper; never breaks tool execution.
+        }
+    }
+    internal void ClearContinuation() { lock (_gate) _lastContinuation = null; }
     internal Func<BridgeConfig>? Configuration;
     internal BridgeConfig Config(DialogueRequest request)=>Configuration?.Invoke()??request.B1ReadConfig;
     internal ReviewProcess? Find(DialogueRequest request,MemoryStore store,string id="")
@@ -275,8 +352,11 @@ internal sealed partial class ReviewHandoff
     }
     internal void InvalidateScope(MemoryStore store,BridgeConfig config)
     {
-        lock(_gate)if(Current is { } p && (p.Root!=DataPaths.Root()||p.ConfigRoot!=config.DataDirectory||p.Session!=store.ReviewSessionIdentity))
-        {p.Stop("scope_changed");Current=null;}
+        lock(_gate)
+        {
+            if(Current is { } p && (p.Root!=DataPaths.Root()||p.ConfigRoot!=config.DataDirectory||p.Session!=store.ReviewSessionIdentity))
+            {p.Stop("scope_changed");Current=null;_lastContinuation=null;}
+        }
     }
     internal ReviewProcess? Start(DialogueRequest request,MemoryStore store)=>request.WithReviewOwnership(()=>
     {
@@ -297,7 +377,7 @@ internal sealed partial class ReviewHandoff
             return next;
         }
     });
-    internal void Stop(string reason="stopped") {lock(_gate)Current?.Stop(reason);}
+    internal void Stop(string reason="stopped") {lock(_gate) { Current?.Stop(reason); _lastContinuation = null; }}
     internal void Trim(MemoryStore store,BridgeConfig config)
     {lock(_gate)if(Current is { } p && !store.GetRequestHistory(config).Any(t=>t.EventId==p.OriginEvent)){p.Stop("expired");Current=null;}}
     internal bool HasRunning {get {lock(_gate)return Current?.Running==true;}}

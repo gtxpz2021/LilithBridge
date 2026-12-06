@@ -592,7 +592,8 @@ internal sealed partial class DialogueRequest : IDisposable
         : ScreenRequested ? "capture_unavailable" : "no_image",
         Frame?.CapturedAt ?? default, Frame?.Sha256 ?? "");
 
-    public string ReviewContract() => ReviewToolEnabled ? ReviewContext.Contract(ReviewStore?.HasLegacyArchive==true)
+    public string ReviewContract() => ReviewToolEnabled
+        ? ReviewContext.Contract(ReviewStore?.HasLegacyArchive == true, RequestConfig.ReviewContextSlimSchema)
         : CanStopReview ? "[已有回看操作的停止能力] 仅可用 review_context(mode=stop, operation_id="
             +ReviewControlOperationId+") 停止已有操作；不需要重新授权读取，不提供原材料，也不能read/reconsider/take。可继续普通回应。" : "";
 

@@ -154,6 +154,51 @@ internal static class ReviewContext
         }
     };
 
+    public static object ToolDefinitionSlim(string operationId = "", bool completedResultOnly = false,
+        bool allowNewReads = true, bool allowArchive = false)
+    {
+        var scopes = new List<string>();
+        if (allowNewReads)
+        {
+            scopes.Add("recent_chat");
+            scopes.Add("archive_search");
+            scopes.Add("my_thoughts");
+            scopes.Add("day_dreams");
+            if (allowArchive) scopes.Add("legacy_archive");
+        }
+        scopes.Add("continue_last");
+        string desc = allowArchive
+            ? "按需翻查更早聊天、自己写过的想法/梦境或历史旧档（材料够用就直接开口，不要每轮调用）。"
+            : "按需翻查更早聊天、或自己写过的想法与梦境（眼前材料够用就直接开口，不要每轮调用）。";
+        string scopeDesc = "recent_chat=本会话原话；archive_search=跨会话搜旧话(带ref展开前后文)；my_thoughts=自己的反思笔记与B1想法；day_dreams=梦境与日结；"
+            + (allowArchive ? "legacy_archive=更早导入旧档；" : "")
+            + (operationId.Length > 0 && completedResultOnly
+                ? "continue_last=取回刚完成的回看结果或续看下一页。"
+                : "continue_last=续看上一次翻查的下一页。");
+        return new
+        {
+            type = "function",
+            function = new
+            {
+                name = ToolName,
+                description = desc,
+                parameters = new
+                {
+                    type = "object",
+                    properties = new Dictionary<string, object>
+                    {
+                        ["question"] = new { type = "string", description = "这次想核实或回看的具体问题。" },
+                        ["scope"] = new { type = "string", @enum = scopes.ToArray(), description = scopeDesc },
+                        ["query"] = new { type = "string", description = "可选：关键词、人名或线索词。" },
+                        ["ref"] = new { type = "string", description = "可选：上一次目录返回的短编号（如 #1、u:xxx、b1:... 或 message_ref），用于展开正文。" }
+                    },
+                    required = new[] { "question", "scope" },
+                    additionalProperties = false
+                }
+            }
+        };
+    }
+
     public static object StopToolDefinition(string operationId)=>new
     {
         type="function",function=new {name=ToolName,description="仅停止已经存在的回看操作；不读取正文、不继续取材。",
@@ -163,8 +208,20 @@ internal static class ReviewContext
                 required=new[]{"mode","operation_id"},additionalProperties=false}}
     };
     /// <summary>Main-model contract, appended to the system prompt only when the tool is actually supplied.</summary>
-    public static string Contract(bool allowArchive=false)
+    public static string Contract(bool allowArchive = false, bool slimSchema = false)
     {
+        if (slimSchema)
+        {
+            string slim = string.Join(Environment.NewLine, new[]
+            {
+                "[本轮回看能力] 眼前材料够用直接开口；仅当玩家问起早先具体经过、或你确知缺一块前因时，再顺手调一次 review_context（每轮最多2次）。",
+                "- scope 选 recent_chat（本会话原话）、archive_search（跨会话搜索，带 ref 展开前后文）、my_thoughts（反思笔记与 B1 想法）、day_dreams（梦与日结）或 continue_last（自动翻下一页）。",
+                "- 边界：查不到不等于没发生；目录摘要与未展开片段不等于已核实事实，也绝不代表玩家读过。"
+            });
+            return allowArchive
+                ? slim + Environment.NewLine + "- legacy_archive：按关键词查阅更早导入的历史旧档。"
+                : slim;
+        }
         string contract = string.Join(Environment.NewLine, new[]
     {
         "[本轮回看能力] 已有材料够用时直接回答；确需查证更早记录或自己曾写下的内容时再调用 review_context（每轮最多2次，reconsider 最多1次）。",

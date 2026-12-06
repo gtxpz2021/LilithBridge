@@ -51,6 +51,7 @@ internal sealed partial class BridgeConfig
     // Optional review tool: "off" (no tool, no extra old reasoning), "request"
     // (only a turn explicitly authorized in the UI), "on_demand" (the model may choose).
     public string ReviewContextMode { get; set; } = ReviewContextModes.Off;
+    public bool ReviewContextSlimSchema { get; set; } = true;
     // Independent offline candidate; no UI/migration and no disk method store.
     public bool SessionReadMethodsEnabled { get; set; } = false;
     internal MethodCapabilityOwner MethodCapabilityOwner { get; set; } = new();
@@ -60,6 +61,9 @@ internal sealed partial class BridgeConfig
     public int ReviewThinkingMaxTokens { get; set; }
     // B1 is opt-in for isolated candidates; no legacy store migration.
     public bool B1ContinuityEnabled { get; set; } = false;
+    // Main-chat inline <b1> write tax defaults off; read-side B1 supply and
+    // background reconsideration remain governed by their own switches.
+    public bool B1ForegroundInlineWriteEnabled { get; set; } = false;
     // Isolated candidate: explicit json keeps the unchanged baseline renderer.
     public string B1MaterialPresentation { get; set; } = "natural";
     // Independent optional material in an already eligible proactive MAIN.
@@ -171,6 +175,7 @@ internal sealed partial class BridgeConfig
     public bool AutonomousMemoryEnabled { get; set; } = true;
     public bool MemoryUserWriteEnabled { get; set; } = true;
     public bool AutonomousMemoryExtractEveryTurn { get; set; } = true;
+    public bool NaturalMemoryPreGateEnabled { get; set; } = true;
     public int AutonomousMemoryMaxEntries { get; set; } = 32;
     public int AutonomousMemoryMaxLength { get; set; } = 120;
     public bool MemoryLifecycleEnabled { get; set; } = true;
@@ -615,6 +620,7 @@ internal static partial class ConfigStore
             if (root.TryGetProperty("b1", out JsonElement b1) && b1.ValueKind == JsonValueKind.Object)
             {
                 config.B1ContinuityEnabled = ReadBoolean(b1, "enabled", false);
+                config.B1ForegroundInlineWriteEnabled = ReadBoolean(b1, "foreground_inline_write_enabled", config.B1ForegroundInlineWriteEnabled);
                 config.B1MaterialPresentation = ReadString(b1, "material_presentation") ?? config.B1MaterialPresentation;
                 config.B1ProactiveReadOnlyEnabled = ReadBoolean(b1, "proactive_read_only_enabled", false);
                 config.B1SharedActivityReadOnlyEnabled = ReadBoolean(b1, "shared_activity_read_only_enabled", false);
@@ -626,6 +632,7 @@ internal static partial class ConfigStore
             {
                 config.ReviewContextMode = ReviewContextModes.Normalize(
                     ReadString(reviewContext, "mode") ?? config.ReviewContextMode);
+                config.ReviewContextSlimSchema = ReadBoolean(reviewContext, "slim_schema", config.ReviewContextSlimSchema);
                 if (reviewContext.TryGetProperty("thinking_max_tokens", out JsonElement reviewBudget)
                     && reviewBudget.ValueKind == JsonValueKind.Number && reviewBudget.TryGetInt32(out int reviewTokens))
                     config.ReviewThinkingMaxTokens = reviewTokens > 0 ? Math.Clamp(reviewTokens, 256, 8192) : 0;
@@ -801,6 +808,8 @@ internal static partial class ConfigStore
                     ReadBoolean(memoryRoot, "user_write_enabled", config.MemoryUserWriteEnabled);
                 config.AutonomousMemoryExtractEveryTurn =
                     ReadBoolean(memoryRoot, "extract_every_turn", config.AutonomousMemoryExtractEveryTurn);
+                config.NaturalMemoryPreGateEnabled =
+                    ReadBoolean(memoryRoot, "natural_memory_pre_gate_enabled", config.NaturalMemoryPreGateEnabled);
                 config.ResetShortTermOnStart =
                     ReadBoolean(memoryRoot, "reset_short_term_on_start", config.ResetShortTermOnStart);
                 config.HistoryGroupReplies =

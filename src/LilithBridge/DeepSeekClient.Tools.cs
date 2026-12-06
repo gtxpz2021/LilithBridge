@@ -54,9 +54,13 @@ internal sealed partial class DeepSeekClient
         if (workReference) tools.Add(WorkReferenceToolDefinition(request));
         string retainedResult = review ? request.ReviewResultOperationId : "";
         if (review && (newReviewRead||retainedResult.Length>0||stop!=null))
-            tools.Add(ReviewContext.ToolDefinition(retainedResult.Length > 0 ? retainedResult : stop?.Id ?? "",
-                completedResultOnly: retainedResult.Length > 0 && stop == null, allowNewReads: newReviewRead,
-                allowReconsider: request.CanStartReviewReconsider, allowArchive: request.ReviewStore?.HasLegacyArchive==true));
+            tools.Add(request.RequestConfig.ReviewContextSlimSchema
+                ? ReviewContext.ToolDefinitionSlim(retainedResult.Length > 0 ? retainedResult : stop?.Id ?? "",
+                    completedResultOnly: retainedResult.Length > 0 && stop == null, allowNewReads: newReviewRead,
+                    allowArchive: request.ReviewStore?.HasLegacyArchive==true)
+                : ReviewContext.ToolDefinition(retainedResult.Length > 0 ? retainedResult : stop?.Id ?? "",
+                    completedResultOnly: retainedResult.Length > 0 && stop == null, allowNewReads: newReviewRead,
+                    allowReconsider: request.CanStartReviewReconsider, allowArchive: request.ReviewStore?.HasLegacyArchive==true));
         else if (stop != null) tools.Add(ReviewContext.StopToolDefinition(stop.Id));
         if(request.MethodHttpOffer!=null) {tools.Add(MethodToolDefinition(true));tools.Add(MethodToolDefinition(false));}
         bool expressionYield = request.WorkPrototype?.CanYield == true && request.CanChooseNativeTool;
@@ -117,6 +121,9 @@ internal sealed partial class DeepSeekClient
             {if(question.ValueKind!=JsonValueKind.String){error="question must be a string";return false;}questionText=MemoryStore.Clean(question.GetString());}
             if (questionText.Length > ReviewContext.MaxQuestionChars)
                 questionText = questionText[..ReviewContext.MaxQuestionChars];
+
+            if (!root.TryGetProperty("mode", out _) && root.TryGetProperty("scope", out JsonElement slimScope))
+                return TryParseSlimReviewArguments(root, slimScope, questionText, request, out args, out error);
 
 
             string mode = "read";
@@ -283,6 +290,192 @@ internal sealed partial class DeepSeekClient
             if(!ParseThoughtReadOptions(root,mode,scope,historyRef,resolvedRefHandle,out var thoughtVersion,out var thoughtDomain,out error))return false;
             args = new ReviewToolArgs(questionText, mode, query, refs, includePrior, offset,operationId,rootVersion,HistoryOptions:mode is "history" or "artifact" or "revisit" or "thought"?new ChatHistoryReadOptions(scope,historyRef,before,offset,cursor,bodyChars,historyFind):null,Archive:archive,Message:message,Discovery:discovery,Traversal:traversal,RevisitId:revisitId,ThoughtVersion:thoughtVersion,ThoughtDomain:thoughtDomain);
             return true;
+        }
+    }
+
+    private static bool TryParseSlimReviewArguments(JsonElement root, JsonElement slimScopeValue,
+        string questionText, DialogueRequest? request, out ReviewToolArgs? args, out string error)
+    {
+        args = null;
+        error = "";
+        if (slimScopeValue.ValueKind != JsonValueKind.String) { error = "scope must be a string"; return false; }
+        string scope = (slimScopeValue.GetString() ?? "").Trim().ToLowerInvariant();
+        if (scope is not ("recent_chat" or "archive_search" or "my_thoughts" or "day_dreams" or "legacy_archive" or "continue_last"))
+        { error = "scope must be recent_chat, archive_search, my_thoughts, day_dreams, legacy_archive or continue_last"; return false; }
+        string query = "";
+        if (root.TryGetProperty("query", out var queryValue))
+        {
+            if (queryValue.ValueKind != JsonValueKind.String) { error = "query must be a string"; return false; }
+            query = MemoryStore.Clean(queryValue.GetString());
+            if (query.Length > ReviewContext.MaxQueryChars) query = query[..ReviewContext.MaxQueryChars];
+        }
+        string reference = "";
+        if (root.TryGetProperty("ref", out var refValue))
+        {
+            if (refValue.ValueKind != JsonValueKind.String) { error = "ref must be a string"; return false; }
+            reference = (refValue.GetString() ?? "").Trim();
+            if (reference.Length > 256) { error = "ref is too long"; return false; }
+        }
+        if (scope != "continue_last" && questionText.Length == 0) { error = "question is required"; return false; }
+
+        switch (scope)
+        {
+            case "recent_chat":
+            {
+                if (reference.Length > 0 && (reference.StartsWith("u:", StringComparison.Ordinal)
+                    || reference.StartsWith("a:", StringComparison.Ordinal)
+                    || reference.StartsWith("b1:", StringComparison.Ordinal)))
+                {
+                    if (reference.Length > 35) { error = "ref entry invalid"; return false; }
+                    args = new ReviewToolArgs(questionText, "read", query, new[] { reference }, false);
+                    return true;
+                }
+                args = new ReviewToolArgs(questionText, "read", query.Length > 0 ? query : reference, Array.Empty<string>(), false);
+                return true;
+            }
+            case "archive_search":
+            {
+                if (reference.Length > 0)
+                {
+                    args = new ReviewToolArgs(questionText, "message", query, Array.Empty<string>(), false,
+                        Message: new LogicalMessageReadOptions(reference, "", 0, 0),
+                        Traversal: new ExperienceTraversalOptions("exchange", "", 16384));
+                    return true;
+                }
+                args = new ReviewToolArgs(questionText, "discover", query, Array.Empty<string>(), false,
+                    Discovery: new ContextDiscoveryOptions());
+                return true;
+            }
+            case "my_thoughts":
+            {
+                if (reference.StartsWith("b1:", StringComparison.Ordinal))
+                {
+                    if (reference.Length > 35) { error = "ref entry invalid"; return false; }
+                    args = new ReviewToolArgs(questionText, "read", "", new[] { reference }, false);
+                    return true;
+                }
+                if (reference.Equals("b1", StringComparison.OrdinalIgnoreCase)
+                    || (reference.Length == 0 && query.Equals("b1", StringComparison.OrdinalIgnoreCase)))
+                {
+                    args = new ReviewToolArgs(questionText, "thought", "", Array.Empty<string>(), false,
+                        HistoryOptions: new ChatHistoryReadOptions("focus", "", 0, 0, "", 700, ""),
+                        ThoughtDomain: "retained_b1");
+                    return true;
+                }
+                if (reference.Length > 0)
+                {
+                    string historyRef = reference;
+                    string rootVer = "";
+                    string thoughtVer = "";
+                    if (reference.StartsWith('#'))
+                    {
+                        if (request == null || !request.TryResolveReviewHandle(reference, out var handle))
+                        { error = "ref short handle not offered in this turn"; return false; }
+                        historyRef = handle!.HistoryRef;
+                        rootVer = handle.RootVersion;
+                        thoughtVer = handle.VersionFingerprint;
+                    }
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(historyRef, @"^(reading|note|lesson|utterance|day):[A-Za-z0-9_.:-]{1,128}$"))
+                    { error = "ref must be a returned short handle (#1), b1:<id>, or typed record id"; return false; }
+                    args = new ReviewToolArgs(questionText, "thought", query, Array.Empty<string>(), false,
+                        RootVersion: rootVer,
+                        HistoryOptions: new ChatHistoryReadOptions("record", historyRef, 0, 0, "", 1600, ""),
+                        ThoughtVersion: thoughtVer,
+                        ThoughtDomain: "reflection");
+                    return true;
+                }
+                args = new ReviewToolArgs(questionText, "thought", query, Array.Empty<string>(), false,
+                    HistoryOptions: new ChatHistoryReadOptions("focus", "", 0, 0, "", 700, ""),
+                    ThoughtDomain: "reflection");
+                return true;
+            }
+            case "day_dreams":
+            {
+                if (reference.Length > 0)
+                {
+                    string historyRef = reference;
+                    string rootVer = "";
+                    if (reference.StartsWith('#'))
+                    {
+                        if (request == null || !request.TryResolveReviewHandle(reference, out var handle))
+                        { error = "ref short handle not offered in this turn"; return false; }
+                        historyRef = handle!.HistoryRef;
+                        rootVer = handle.RootVersion;
+                    }
+                    if (rootVer.Length == 0 && historyRef.StartsWith("day:", StringComparison.Ordinal))
+                        rootVer = historyRef[4..];
+                    if (rootVer.Length == 0 || !Guid.TryParseExact(rootVer, "N", out _))
+                    { error = "day_dreams ref requires a returned short handle (#1) or day:<id>"; return false; }
+                    args = new ReviewToolArgs(questionText, "artifact", query, Array.Empty<string>(), false,
+                        RootVersion: rootVer,
+                        HistoryOptions: new ChatHistoryReadOptions("record", historyRef, 0, 0, "", 1600, ""));
+                    return true;
+                }
+                args = new ReviewToolArgs(questionText, "artifact", query, Array.Empty<string>(), false,
+                    HistoryOptions: new ChatHistoryReadOptions("focus", "", 0, 0, "", 700, ""));
+                return true;
+            }
+            case "legacy_archive":
+            {
+                args = new ReviewToolArgs(questionText, "archive", query, Array.Empty<string>(), false,
+                    Archive: new LegacyArchiveQuery(query.Length > 0 ? query : questionText, "", "", "", 12, "", 0));
+                return true;
+            }
+            case "continue_last":
+            {
+                string retainedOp = request?.ReviewResultOperationId ?? "";
+                if (retainedOp.Length > 0)
+                {
+                    args = new ReviewToolArgs(questionText.Length > 0 ? questionText : "取回已完成的回看结果",
+                        "take", "", Array.Empty<string>(), false, OperationId: retainedOp);
+                    return true;
+                }
+                ReviewLastContinuation? cont = request?.ReviewHandoff?.LastContinuation;
+                if (cont == null)
+                { error = "no previous paginated review to continue"; return false; }
+                string q = questionText.Length > 0 ? questionText : cont.Question;
+                switch (cont.Mode)
+                {
+                    case "discover" when cont.Cursor.Length > 0:
+                        args = new ReviewToolArgs(q, "discover", cont.Query, Array.Empty<string>(), false,
+                            Discovery: new ContextDiscoveryOptions(cont.Cursor));
+                        return true;
+                    case "message" when cont.MessageRef.Length > 0 && cont.MessageScope.Length > 0 && cont.Cursor.Length > 0:
+                        args = new ReviewToolArgs(q, "message", cont.Query, Array.Empty<string>(), false,
+                            Message: new LogicalMessageReadOptions(cont.MessageRef, "", 0, 0),
+                            Traversal: new ExperienceTraversalOptions(cont.MessageScope, cont.Cursor, 16384));
+                        return true;
+                    case "message" when cont.MessageRef.Length > 0 && cont.Cursor.Length > 0:
+                        args = new ReviewToolArgs(q, "message", cont.Query, Array.Empty<string>(), false,
+                            Message: new LogicalMessageReadOptions(cont.MessageRef, cont.Cursor, cont.Offset, 0));
+                        return true;
+                    case "thought" or "artifact" or "history" when cont.Cursor.Length > 0 || cont.Offset > 0 || cont.BeforeRevision > 0:
+                        args = new ReviewToolArgs(q, cont.Mode, cont.Query, Array.Empty<string>(), false,
+                            Offset: cont.HistoryScope == "record" ? cont.Offset : 0,
+                            RootVersion: cont.RootVersion,
+                            HistoryOptions: new ChatHistoryReadOptions(
+                                cont.HistoryScope.Length > 0 ? cont.HistoryScope : "focus",
+                                cont.HistoryRef, cont.BeforeRevision,
+                                cont.HistoryScope == "record" ? cont.Offset : 0,
+                                cont.Cursor, cont.HistoryScope == "record" ? 1600 : 700, ""),
+                            ThoughtVersion: cont.ThoughtVersion,
+                            ThoughtDomain: cont.ThoughtDomain);
+                        return true;
+                    case "read" when cont.SourceRef.Length > 0 && cont.Offset > 0:
+                        args = new ReviewToolArgs(q, "read", cont.Query, new[] { cont.SourceRef }, false, Offset: cont.Offset);
+                        return true;
+                    case "archive" when cont.Cursor.Length > 0 || (cont.ArchiveId.Length > 0 && cont.Offset > 0):
+                        args = new ReviewToolArgs(q, "archive", cont.Query, Array.Empty<string>(), false,
+                            Archive: new LegacyArchiveQuery(cont.Query.Length > 0 ? cont.Query : q, "", "", cont.Cursor, 12, cont.ArchiveId, cont.Offset));
+                        return true;
+                    default:
+                        error = "previous review has no remaining pages";
+                        return false;
+                }
+            }
+            default:
+                error = "unsupported scope";
+                return false;
         }
     }
 

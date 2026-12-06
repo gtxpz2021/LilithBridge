@@ -51,7 +51,12 @@ internal static class NativeMemoContext
         var capture = NativeMemoCapture.Current.Value;
         bool explicitAnnotation = capture?.PreferredId != null;
         if (alwaysFull || explicitAnnotation || ShouldExpandForQuery(queryText))
-            return Build();
+        {
+            string full = Build();
+            if (full.Length == 0) return "";
+            return full + Environment.NewLine
+                + "[memo_confirmation_rule] 若输出 memo/scratch/annotation，普通正文与成功确认须分开：正文不预先宣称写入成功，确认放 <memo_confirmation>确认</memo_confirmation>（JSON 用 memo_confirmation 字段；无需确认则留空），切勿把动作标签放进确认槽；失败后程序会提供真实结果供你重新表达。";
+        }
 
         string result = BuildCompact(out bool hasUntrackedBodies);
         if (hasUntrackedBodies) MethodRuntimeEvidence.Untracked();

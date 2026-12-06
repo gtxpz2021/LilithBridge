@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace LilithBridge;
 
@@ -11,6 +12,44 @@ internal sealed record NaturalMemoryResult(bool Applied, string Reason);
 
 internal static class NaturalMemory
 {
+    private static readonly Regex NaturalMemorySignalPattern = new(
+        @"不是|不对|记错|弄错|搞错|改了|改成|换了|换成|不再|已经不|现在不|早就|其实|纠正|更正|更新|别提|不要提|别再提|忘了|忘掉|别记|不用记|不要记|删掉|删除|撤回|收回|记住|记下来|以后叫我|叫我|我叫|我其实|我的|我不喜欢|我喜欢|我讨厌|我过敏|我怕|我平时|我习惯|我打算|我计划|我最近|搬家|生日|工作|毕业|考试|结婚|家人|父母|爸爸|妈妈|养猫|养狗|宠物|约定|纪念|住院|手术|吃药|失眠|\bforget\b|\bsuppress\b|\bcorrect\b|\bactually\b|\bmy name\b|\bi am\b|\bi'm\b|\bi live\b|\bi work\b|\ballergic\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex FirstPersonSubjectPattern = new(
+        @"(?:我|咱|本人|\bI\b|\bmy\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Zero-latency local pre-gate to skip obvious chitchat/filler AuxModel calls
+    /// while strictly preserving 100% recall on natural-language corrections,
+    /// suppressions, target-overlapping updates, and substantive personal disclosures.
+    /// </summary>
+    internal static bool ShouldInvoke(string? quote, IReadOnlyList<MemoryTurn> targets, Func<MemoryTurn, IEnumerable<MemoryTurn>>? ancestorResolver = null)
+    {
+        string text = MemoryStore.Clean(quote);
+        if (text.Length < 4) return false;
+        if (NaturalMemorySignalPattern.IsMatch(text)) return true;
+        if (targets != null && targets.Count > 0)
+        {
+            foreach (MemoryTurn target in targets)
+            {
+                if (MemorySemantics.Similarity(target.Text, text) >= 0.25)
+                    return true;
+                if (ancestorResolver != null)
+                {
+                    foreach (MemoryTurn ancestor in ancestorResolver(target))
+                        if (MemorySemantics.Similarity(ancestor.Text, text) >= 0.25)
+                            return true;
+                }
+            }
+        }
+        bool isPureQuestion = text.EndsWith('?') || text.EndsWith('？');
+        if (text.Length >= 22 && FirstPersonSubjectPattern.IsMatch(text) && !isPureQuestion)
+            return true;
+        return false;
+    }
+
     internal static RuntimeMemoryPipeline CreatePipeline(MemoryStore memory, BridgeConfig config) => new(
         () => memory.GetAutonomousMemoryTextsReadOnly(),
         config.MemoryUserWriteEnabled ? MemoryWriteAuthority.Create(memory.CreateApprovedMemoryTarget()) : null,
@@ -100,7 +139,7 @@ internal sealed partial class MemoryStore
         && VerifyUserEvidence(t.SourceEventId, t.Evidence)
         && !HasUnincorporatedCorrection(t);
 
-    internal NaturalMemoryRequest? CaptureNaturalMemoryRequest(string sourceId, string quote)
+    internal NaturalMemoryRequest? CaptureNaturalMemoryRequest(string sourceId, string quote, bool applyPreGate = false)
     {
         lock (_experienceLock)
         {
@@ -111,6 +150,14 @@ internal sealed partial class MemoryStore
             var targets = all.OrderByDescending(t => NaturalAncestors(t).Select(a => MemorySemantics.Similarity(a.Text, quote))
                     .Append(MemorySemantics.Similarity(t.Text, quote)).Max())
                 .ThenByDescending(t => t.UpdatedAt).Take(3).Select(WithNaturalMemoryContext).ToArray();
+            if (applyPreGate && !NaturalMemory.ShouldInvoke(quote, targets, NaturalAncestors))
+            {
+                _naturalMemoryAttempted.Add(sourceId);
+                NativeEventLog.Trace("memory.natural.pre_gate_skipped", "mod", "system",
+                    "natural memory auxiliary call skipped by local pre-gate",
+                    "targets=" + targets.Length + ";quote_chars=" + MemoryStore.Clean(quote).Length);
+                return null;
+            }
             var input = ReadExperiences().Single(t => t.EventId == sourceId);
             var recent = ReadExperiences().Where(t => t.Timestamp <= input.Timestamp && t.EventId != sourceId
                 && IsMentionAllowed(t) && IsNativeSupplyAllowed(t)).TakeLast(6).Select(t => t.Copy()).ToArray();

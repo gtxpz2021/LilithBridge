@@ -184,6 +184,8 @@ internal sealed partial class DeepSeekClient
             &&owner.MethodSourcesPermitted(derived,request);
         request.ReviewBudget?.CaptureDerivedSources(derived);
         var outcome=await ExecuteReviewToolCoreAsync(config,request,call,owner,token,historyProjection,derived,offer).ConfigureAwait(false);
+        if (call.Review != null && !outcome.IsControlReceipt)
+            request.ReviewHandoff?.RememberContinuation(call.Review, outcome.Json);
         return outcome with {DerivedMethodSources=derived,MethodSourcesTracked=tracked&&call.Review?.Mode is not ("discover" or "history" or "archive" or "artifact" or "revisit" or "thought" or "message")
             &&call.Review?.SourceRefs.Any(r=>r.StartsWith("b1:",StringComparison.Ordinal))!=true};
     }

@@ -60,18 +60,11 @@ internal static class SelfPositionViewAssembler
         string? query = null, RelationshipMaterialSelection? relationship = null,
         string? storyIdentityCore = null)
     {
-        var chain = new List<MemoryTurn>();
-        MemoryTurn? current = memory.FilterMentionSupply(memory.GetReflectionNotes(1)).LastOrDefault();
-        if (current != null)
-            chain.Add(current);
-        MemoryTurn? retired = memory.FilterMentionSupply(memory.GetSettledNotes(1).Concat(memory.GetSupersededNotes(1)))
-            .OrderByDescending(t => t.SettledAt ?? t.Timestamp)
-            .FirstOrDefault();
-        if (retired != null)
-            chain.Add(retired);
+        string activeQuery = query ?? state.LastUserText ?? "";
+        var chain = SelectEvolutionChain(memory, activeQuery);
         MemoryTurn? reading = relationship != null
             ? relationship.Turn
-            : memory.SelectRelationshipReading(query ?? state.LastUserText);
+            : memory.SelectRelationshipReading(activeQuery);
         string storyCore = storyIdentityCore
             ?? (config.PreviousStoryEnabled ? PreviousStoryArchive.BuildIdentityCore() : "");
         return new SelfPositionInputs(
@@ -82,15 +75,131 @@ internal static class SelfPositionViewAssembler
             chain);
     }
 
+    private static List<MemoryTurn> SelectEvolutionChain(MemoryStore memory, string query)
+    {
+        var activeNotes = memory.FilterMentionSupply(memory.GetReflectionNotes(32))
+            .Where(t => !string.IsNullOrWhiteSpace(t.Text))
+            .ToList();
+        var retiredNotes = memory.FilterMentionSupply(memory.GetSettledNotes(32).Concat(memory.GetSupersededNotes(32)))
+            .Where(t => !string.IsNullOrWhiteSpace(t.Text))
+            .ToList();
+
+        // 1. Prefer a genuine same-lineage reflection revision pair (same RecallId, higher revision).
+        (MemoryTurn Old, MemoryTurn New, double Score)? bestReflection = null;
+        foreach (MemoryTurn current in activeNotes)
+        {
+            if (current.RecallId.Length == 0) continue;
+            MemoryTurn? prior = retiredNotes
+                .Where(r => r.RecallId == current.RecallId && r.EventId != current.EventId
+                    && !string.Equals(Flatten(r.Text), Flatten(current.Text), StringComparison.Ordinal))
+                .OrderByDescending(r => r.Revision)
+                .ThenByDescending(r => r.SettledAt ?? r.Timestamp)
+                .FirstOrDefault();
+            if (prior == null) continue;
+            double score = string.IsNullOrWhiteSpace(query)
+                ? 0.1
+                : Math.Max(MemorySemantics.Similarity(current.Text, query), MemorySemantics.Similarity(prior.Text, query));
+            if (bestReflection == null || score > bestReflection.Value.Score + 0.01
+                || (Math.Abs(score - bestReflection.Value.Score) <= 0.01 && current.Timestamp > bestReflection.Value.New.Timestamp))
+            {
+                bestReflection = (prior, current, score);
+            }
+        }
+
+        // 2. Also inspect visible B1 cross-turn evolution links (revises / qualify / compare).
+        (MemoryTurn Old, MemoryTurn New, double Score)? bestB1 = SelectB1EvolutionPair(memory, query);
+
+        if (bestReflection != null && (bestB1 == null || bestReflection.Value.Score >= bestB1.Value.Score))
+            return new List<MemoryTurn> { bestReflection.Value.Old, bestReflection.Value.New };
+        if (bestB1 != null)
+            return new List<MemoryTurn> { bestB1.Value.Old, bestB1.Value.New };
+
+        // 3. Fallback: latest retired + latest active note (only if distinct non-empty texts).
+        var fallback = new List<MemoryTurn>();
+        MemoryTurn? latestActive = activeNotes.LastOrDefault();
+        MemoryTurn? latestRetired = retiredNotes
+            .OrderByDescending(t => t.SettledAt ?? t.Timestamp)
+            .FirstOrDefault();
+        if (latestRetired != null) fallback.Add(latestRetired);
+        if (latestActive != null && (latestRetired == null || latestActive.EventId != latestRetired.EventId))
+            fallback.Add(latestActive);
+        return fallback;
+    }
+
+    private static (MemoryTurn Old, MemoryTurn New, double Score)? SelectB1EvolutionPair(MemoryStore memory, string query)
+    {
+        try
+        {
+            B1Document? doc = memory.ReadB1Snapshot();
+            if (doc == null || doc.Entries.Count < 2) return null;
+            var deleted = new HashSet<string>(doc.DeletedVersions, StringComparer.Ordinal);
+            bool Usable(B1Entry e, bool allowSettled)
+            {
+                if (e == null || string.IsNullOrWhiteSpace(e.Text) || deleted.Contains(e.Version))
+                    return false;
+                string mgmt = doc.Management.GetValueOrDefault(e.Version, "");
+                if (mgmt is "suppressed" or "withdrawn" or "deleting" or "deleted")
+                    return false;
+                if (!allowSettled && MemoryStore.IsB1SettledState(mgmt))
+                    return false;
+                if (!memory.IsMentionTextAllowed(e.Text))
+                    return false;
+                if (e.Sources.Any(s => s.Kind == "utterance" && memory.IsExperienceSuppressed(s.Version)))
+                    return false;
+                return true;
+            }
+            var byVersion = new Dictionary<string, B1Entry>(StringComparer.Ordinal);
+            foreach (B1Entry entry in doc.Entries)
+                if (Usable(entry, allowSettled: true)) byVersion[entry.Version] = entry;
+            if (byVersion.Count < 2) return null;
+
+            (B1Entry Old, B1Entry New, double Score)? best = null;
+            foreach (B1Entry entry in byVersion.Values)
+            {
+                if (!Usable(entry, allowSettled: false)) continue;
+                if (entry.Relation is not ("revises" or "qualify" or "compare") || string.IsNullOrWhiteSpace(entry.Target))
+                    continue;
+                string targetVer = entry.Target.StartsWith("b1:", StringComparison.Ordinal)
+                    ? entry.Target[3..]
+                    : entry.Target;
+                if (!byVersion.TryGetValue(targetVer, out B1Entry? prior) || prior.Version == entry.Version)
+                    continue;
+                if (string.Equals(Flatten(prior.Text), Flatten(entry.Text), StringComparison.Ordinal))
+                    continue;
+                double score = string.IsNullOrWhiteSpace(query)
+                    ? 0.08
+                    : Math.Max(MemorySemantics.Similarity(entry.Text, query), MemorySemantics.Similarity(prior.Text, query));
+                if (best == null || score > best.Value.Score + 0.01
+                    || (Math.Abs(score - best.Value.Score) <= 0.01 && entry.At > best.Value.New.At))
+                {
+                    best = (prior, entry, score);
+                }
+            }
+            if (best == null) return null;
+            MemoryTurn AsTurn(B1Entry e, string lifecycle) => new()
+            {
+                EventId = "b1:" + e.Version,
+                Revision = Math.Max(1, e.Revision),
+                LifecycleState = lifecycle,
+                Timestamp = e.At,
+                Text = e.Text
+            };
+            string oldState = best.Value.New.Relation == "revises" ? "superseded" : "settled";
+            return (AsTurn(best.Value.Old, oldState), AsTurn(best.Value.New, "active"), best.Value.Score);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static SelfPositionView Assemble(SelfPositionInputs inputs, DateTimeOffset assembledAt) =>
         new(new[]
         {
             Origin(inputs),
             CurrentWorld(inputs),
             SharedAuthorship(inputs),
-            Revisability(),
-            Continuity(inputs),
-            BoundaryAwareness()
+            Continuity(inputs)
         }, assembledAt);
 
     private static SelfPositionField Origin(SelfPositionInputs inputs)
@@ -120,31 +229,73 @@ internal static class SelfPositionViewAssembler
         var sources = new List<string> { "reading:" + reading.EventId };
         sources.AddRange(reading.SourceNoteIds.Select(id => "note:" + id));
         return new SelfPositionField("shared_authorship", SelfPositionStatus.Interpretation,
-            "你与玩家的共同经历以经历档与你自己的关系理解为限；最近那条理解："
-            + Flatten(reading.Text),
+            "你与玩家的共同经历以经历档与你自己的关系理解为限；最近理解："
+            + Truncate(Flatten(reading.Text), 160),
             sources);
     }
 
-    private static SelfPositionField Revisability() =>
-        new("revisability", SelfPositionStatus.Constraint,
-            "这轮材料都能被玩家的明确记忆操作更正、收起或撤回（active/settled/superseded，别提/删除/更正）；本视图不绕过其中任何一条。",
-            new[] { "memory_lifecycle", "persona:memory_operations" });
-
     private static SelfPositionField Continuity(SelfPositionInputs inputs)
     {
-        if (inputs.VersionChain.Count == 0)
+        var populated = inputs.VersionChain
+            .Where(t => t != null && Flatten(t.Text).Length > 0)
+            .ToList();
+        if (populated.Count == 0)
             return Absent("continuity");
-        string chain = string.Join(" -> ", inputs.VersionChain.Select(t =>
-            $"v{t.Revision}({State(t)})"));
-        return new SelfPositionField("continuity", SelfPositionStatus.Recorded,
-            "记录版本沿革：" + chain + "；旧版本仅代表记录轨迹，不代表现在仍然认同。",
-            inputs.VersionChain.Select(t => "note:" + t.EventId).ToList());
+
+        MemoryTurn? retired = populated
+            .Where(t => State(t) is "settled" or "superseded")
+            .OrderByDescending(t => t.SettledAt ?? t.Timestamp)
+            .FirstOrDefault();
+        MemoryTurn? current = populated
+            .Where(t => State(t) == "active" && (retired == null || t.EventId != retired.EventId))
+            .OrderByDescending(t => t.Timestamp)
+            .FirstOrDefault();
+
+        if (retired == null && current == null)
+            current = populated[^1];
+        else if (retired == null && populated.Count >= 2)
+        {
+            var ordered = populated.OrderBy(t => t.Timestamp).ToList();
+            retired = ordered[0];
+            current = ordered[^1];
+            if (retired.EventId == current.EventId) retired = null;
+        }
+
+        string text;
+        var sources = new List<string>();
+        if (retired != null && current != null)
+        {
+            string oldText = Truncate(Flatten(retired.Text), 120);
+            string newText = Truncate(Flatten(current.Text), 120);
+            if (!string.Equals(oldText, newText, StringComparison.Ordinal))
+            {
+                string oldDate = FormatShortDate(retired.Timestamp);
+                string newDate = FormatShortDate(current.Timestamp);
+                text = $"早先{oldDate}曾觉得「{oldText}」，后来{newDate}改看作「{newText}」（旧看法仅作来时路对照，不代表现在仍认同）";
+                sources.Add("note:" + retired.EventId);
+                sources.Add("note:" + current.EventId);
+                return new SelfPositionField("continuity", SelfPositionStatus.Recorded, text, sources);
+            }
+        }
+
+        MemoryTurn single = current ?? retired!;
+        string singleDate = FormatShortDate(single.Timestamp);
+        string singleLabel = State(single) is "settled" or "superseded" ? "早先收起过的旧看法" : "近期留存看法";
+        text = $"{singleLabel}{singleDate}：「{Truncate(Flatten(single.Text), 120)}」";
+        sources.Add("note:" + single.EventId);
+        return new SelfPositionField("continuity", SelfPositionStatus.Recorded, text, sources);
     }
 
-    private static SelfPositionField BoundaryAwareness() =>
-        new("boundary_awareness", SelfPositionStatus.Constraint,
-            "边界以本轮给出的能力契约、原生状态与现实边界为准；本视图不新增、不放宽，也不把边界升级成自我认知。",
-            new[] { "persona:reality_boundary", "capability:contract" });
+    private static string FormatShortDate(DateTimeOffset at) =>
+        at == default ? "" : "（" + at.ToLocalTime().ToString("MM-dd") + "）";
+
+    private static string Truncate(string text, int max)
+    {
+        if (text.Length <= max) return text;
+        int len = max;
+        if (len > 0 && char.IsHighSurrogate(text[len - 1])) len--;
+        return text[..len] + "…";
+    }
 
     private static SelfPositionField Absent(string name) =>
         new(name, SelfPositionStatus.Absent, "", Array.Empty<string>());
@@ -167,24 +318,30 @@ internal static class SelfPositionViewAssembler
 internal static class SelfPositionViewFormatter
 {
     public const string Header =
-        "[自我位置（本轮临时装配；每项都来自现有材料，可随时重算，不是新的记忆）]";
+        "[自我位置（本轮临时整理，非新记忆）]";
     public const string FooterPrefix = "assembled_at=";
 
     public static string Render(SelfPositionView view)
     {
+        var activeFields = view.Fields
+            .Where(f => f.Status != SelfPositionStatus.Absent && f.Text.Length > 0)
+            .ToList();
+        if (activeFields.Count == 0)
+            return "";
         var builder = new StringBuilder();
         builder.AppendLine(Header);
-        foreach (SelfPositionField field in view.Fields)
+        foreach (SelfPositionField field in activeFields)
         {
-            builder.Append("- ").Append(field.Name)
-                .Append("（status=").Append(field.Status)
-                .Append("）");
-            if (field.Text.Length > 0)
-                builder.Append("：").Append(field.Text);
-            builder.AppendLine();
+            string label = field.Name switch
+            {
+                "origin" => "来历",
+                "current_world" => "此刻桌面",
+                "shared_authorship" => "关系理解",
+                "continuity" => "想法变化轨迹",
+                _ => field.Name
+            };
+            builder.Append("- ").Append(label).Append("：").AppendLine(field.Text);
         }
-        builder.Append(FooterPrefix).Append(view.AssembledAt.ToString("O"))
-            .AppendLine("；没有来源的项标为 absent，不要替它补内容；本视图不是新的记忆，也不改变任何边界。");
         return builder.ToString();
     }
 }
