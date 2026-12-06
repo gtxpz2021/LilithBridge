@@ -297,13 +297,13 @@ internal sealed class PaperTraceStore
         }
         if (selected.Count == 0) return "";
         var builder = new StringBuilder();
-        builder.AppendLine("[你最近留在桌角的纸条]");
+        builder.AppendLine("[你最近留在桌角的纸条（搁在纸条箱里；是否已被打开见状态，未打开不代表他看过）]");
         foreach (DeliveredPaperRecord item in selected)
         {
             string stamp = item.DeliveredAt.ToLocalTime().ToString("MM-dd HH:mm");
             string status = item.ReadAt == null
-                ? "搁在纸条箱里，他还没点开看；绝不主动催问或当他已经看过"
-                : "他已打开纸条箱看过；他提不提都随他，不必追问";
+                ? "尚未被点开"
+                : "纸条箱已被打开过";
             string noteTag = item.RevisesPaperId.Length > 0 ? "·补记" : "";
             string body = item.Text.Length > 140 ? item.Text[..140] + "…" : item.Text;
             builder.AppendLine($"- [{stamp}{noteTag} | {status}] 「{body}」");

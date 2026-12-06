@@ -12,7 +12,6 @@ internal sealed partial class BridgeController
     {
         if (_attachmentPickerOpen || !_listening) return;
         _attachmentPickerOpen = true;
-        BridgeConfig cfg = _config;
         ChatAttachmentLoader.ShowFilePickerDialogAsync(selectedPath =>
         {
             _mainThread.Enqueue(() =>
@@ -20,7 +19,8 @@ internal sealed partial class BridgeController
                 _attachmentPickerOpen = false;
                 if (!string.IsNullOrWhiteSpace(selectedPath) && _listening)
                 {
-                    _inputField.TryAttachFilePath(selectedPath, cfg);
+                    _config = ConfigStore.Load();
+                    _inputField.TryAttachFilePath(selectedPath, _config);
                     _inputField.EnsureFocus();
                 }
             });
@@ -100,10 +100,10 @@ internal sealed partial class BridgeController
                     return;
                 }
                 attachedImage = attachment.Image;
+                string userCaption = text?.Trim() ?? "";
                 if (string.IsNullOrWhiteSpace(text))
                     text = $"[递过来一张图：{attachment.DisplayName}]";
-                _sessionState.WorkingDesk.SetImage(attachment.DisplayName, attachedImage?.Width ?? 0, attachedImage?.Height ?? 0, text);
-                extraContext = $"玩家刚在对话框顺手附带了一张图片（{attachment.DisplayName}）；请直接结合画面里确实看清的内容自然回应，不对看不清的细节凭空脑补。";
+                _sessionState.WorkingDesk.SetImage(attachment.DisplayName, attachedImage?.Width ?? 0, attachedImage?.Height ?? 0, userCaption);
                 NativeEventLog.Trace("chat.attachment.image", "mod", "player", attachment.DisplayName,
                     $"size={attachment.ByteSize};dims={attachedImage?.Width}x{attachedImage?.Height}");
             }

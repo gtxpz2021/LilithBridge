@@ -23,8 +23,8 @@ internal static class NativeNoteSupplement
         var builder = new StringBuilder();
         builder.AppendLine(baseContext);
         builder.AppendLine();
-        builder.AppendLine("[note_supplement_mode] 有些念头更适合顺手折成一张小纸条搁在桌角，不打断眼前正在忙的事，也不要求他立刻回复。如果刚才的交流、他手头在鼓捣的事、窗外动静或你自己的思绪里，真有一个值得留给他的小念头（比如事后回味想找补半句、冒出的怪问题、未完的观察或一点带刺的室友吐槽），就写一张；没有合适内容就什么也不要输出。");
-        builder.AppendLine("要求：用莉莉丝自己清亮直率的白话（1-2 句、25-90 字）；不要提及 AI、模型、程序、测试或代码；绝不写守窗傻等、数星星或练一百遍欢迎回来的温顺套话；只输出一个不可见的 <note>...内容...</note>，不要显示为气泡，也不要修改已有笔记。写完后你会记得这张纸条，但落进纸条箱不代表他已经看过。");
+        builder.AppendLine("[note_supplement_mode] 这是往桌角纸条箱里静默放一张小纸条的机会，不打断眼前正在忙的事。如果刚才的交流、他手头在鼓捣的事、窗外动静或你自己的思绪里，真有一个值得留给他的小念头，就写一张；没有合适内容就什么也不要输出。");
+        builder.AppendLine("要求：用莉莉丝自己清亮直率的白话（1-2 句、25-90 字）；不要提及 AI、模型、程序、测试或代码；只输出一个不可见的 <note>...内容...</note>，不显示为气泡，也不修改已有笔记。写完后你会记得这张纸条，但落进纸条箱不代表他已经看过。");
         builder.AppendLine("[original_note_style_examples] 以下仅为笔触尺度参照，不是发生过的事，严禁照抄字面：");
         foreach (string example in StyleExamples)
             builder.AppendLine("- " + example);

@@ -353,8 +353,22 @@ internal static class ChatAttachmentLoader
             Texture2D? scaled = null;
             try
             {
-                tex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave };
-                if (ImageConversion.LoadImage(tex, rawBytes, false) && tex.width > 0 && tex.height > 0)
+                bool loaded = false;
+                if (ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase)
+                    && TryDecodeBmpToRgba(rawBytes, out int bmpW, out int bmpH, out byte[]? bmpRgba)
+                    && bmpRgba != null)
+                {
+                    tex = new Texture2D(bmpW, bmpH, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave };
+                    tex.LoadRawTextureData(bmpRgba);
+                    tex.Apply(false);
+                    loaded = tex.width > 0 && tex.height > 0;
+                }
+                else
+                {
+                    tex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave };
+                    loaded = ImageConversion.LoadImage(tex, rawBytes, false) && tex.width > 0 && tex.height > 0;
+                }
+                if (loaded && tex != null)
                 {
                     int srcW = tex.width, srcH = tex.height;
                     int dstW = Math.Min(maxWidth, srcW);
@@ -490,6 +504,74 @@ internal static class ChatAttachmentLoader
         BitConverter.GetBytes(pixelOffset).CopyTo(bmp, 10);
         Buffer.BlockCopy(dib, 0, bmp, 14, dib.Length);
         return bmp;
+    }
+
+    /// <summary>
+    /// Decodes an uncompressed 24bpp or 32bpp BMP (14-byte BITMAPFILEHEADER + DIB)
+    /// into bottom-up RGBA32 bytes matching Unity Texture2D row order, since Unity's
+    /// ImageConversion.LoadImage only decodes PNG and JPEG.
+    /// </summary>
+    internal static bool TryDecodeBmpToRgba(byte[] bmp, out int width, out int height, out byte[]? rgba)
+    {
+        width = 0;
+        height = 0;
+        rgba = null;
+        if (bmp == null || bmp.Length < 54 || bmp[0] != (byte)'B' || bmp[1] != (byte)'M')
+            return false;
+        int pixelOffset = BitConverter.ToInt32(bmp, 10);
+        int headerSize = BitConverter.ToInt32(bmp, 14);
+        if (headerSize < 40 || 14 + headerSize > bmp.Length) return false;
+        int w = BitConverter.ToInt32(bmp, 18);
+        int rawH = BitConverter.ToInt32(bmp, 22);
+        short planes = BitConverter.ToInt16(bmp, 26);
+        short bitCount = BitConverter.ToInt16(bmp, 28);
+        int compression = BitConverter.ToInt32(bmp, 30);
+        if (planes != 1 || w <= 0 || w > 8192 || rawH == 0 || Math.Abs((long)rawH) > 8192)
+            return false;
+        if (bitCount is not (24 or 32)) return false;
+        if (compression is not (0 or 3)) return false; // BI_RGB or BI_BITFIELDS (standard 32bpp BGRA)
+
+        int h = Math.Abs(rawH);
+        bool topDown = rawH < 0;
+        int srcStride = bitCount == 32 ? w * 4 : ((w * 3 + 3) / 4) * 4;
+        if (pixelOffset < 14 + headerSize || (long)pixelOffset + (long)srcStride * h > bmp.Length)
+            return false;
+
+        byte[] output = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+        {
+            int dstY = topDown ? (h - 1 - y) : y;
+            int srcRow = pixelOffset + y * srcStride;
+            int dstRow = dstY * w * 4;
+            if (bitCount == 32)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int s = srcRow + x * 4;
+                    int d = dstRow + x * 4;
+                    output[d] = bmp[s + 2];     // R
+                    output[d + 1] = bmp[s + 1]; // G
+                    output[d + 2] = bmp[s];     // B
+                    output[d + 3] = 255;        // Opaque (Windows GDI BI_RGB often leaves alpha=0)
+                }
+            }
+            else
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int s = srcRow + x * 3;
+                    int d = dstRow + x * 4;
+                    output[d] = bmp[s + 2];     // R
+                    output[d + 1] = bmp[s + 1]; // G
+                    output[d + 2] = bmp[s];     // B
+                    output[d + 3] = 255;        // A
+                }
+            }
+        }
+        width = w;
+        height = h;
+        rgba = output;
+        return true;
     }
 
     /// <summary>

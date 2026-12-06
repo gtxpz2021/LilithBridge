@@ -441,7 +441,7 @@ internal static class ContextBuilder
             // Memo context is optional and must never break a request.
         }
         AppendPaperTracesBlock(builder, state, memory);
-        AppendWorkingDeskAndWidgetsBlock(builder, state, memory);
+        AppendWorkingDeskAndWidgetsBlock(builder, state, memory, imageAttached == true);
 
         if (includeVisionStatus) AppendVisionLine(builder, config, imageAttached);
 
@@ -757,7 +757,7 @@ internal static class ContextBuilder
             // Memo context is optional and must never break a request.
         }
         AppendPaperTracesBlock(builder, state, memory);
-        AppendWorkingDeskAndWidgetsBlock(builder, state, memory);
+        AppendWorkingDeskAndWidgetsBlock(builder, state, memory, imageAttached == true);
 
         if (includeVisionStatus) AppendVisionLine(builder, config, imageAttached);
 
@@ -1176,7 +1176,7 @@ internal static class ContextBuilder
                     ? field with { Text = "共同经历以本轮实际供给为限；你自己的关系理解正文见[你最近对这段关系的理解]" }
                     : field).ToArray() };
             bool hasSubstance = view.Fields.Any(f =>
-                f.Name is "shared_authorship" or "continuity"
+                f.Name is "origin" or "shared_authorship" or "continuity"
                 && f.Status != SelfPositionStatus.Absent && f.Text.Length > 0);
             if (!hasSubstance)
                 return;
@@ -1288,11 +1288,11 @@ internal static class ContextBuilder
         }
     }
 
-    private static void AppendWorkingDeskAndWidgetsBlock(StringBuilder builder, SessionState state, MemoryStore memory)
+    private static void AppendWorkingDeskAndWidgetsBlock(StringBuilder builder, SessionState state, MemoryStore memory, bool imageAttached)
     {
         try
         {
-            string desk = state.WorkingDesk.BuildContextBlock(memory);
+            string desk = state.WorkingDesk.BuildContextBlock(memory, imageAttached);
             if (desk.Length > 0)
             {
                 builder.AppendLine();

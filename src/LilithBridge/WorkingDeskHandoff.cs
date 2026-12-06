@@ -203,7 +203,7 @@ internal sealed class WorkingDeskHandoff
         }
     }
 
-    public string BuildContextBlock(MemoryStore memory)
+    public string BuildContextBlock(MemoryStore memory, bool imageAttachedThisTurn = false)
     {
         WorkingDeskItem? item = Snapshot();
         if (item == null) return "";
@@ -211,7 +211,7 @@ internal sealed class WorkingDeskHandoff
             || (item.Title.Length > 0 && !memory.IsMentionTextAllowed(item.Title)))
             return "";
         var builder = new StringBuilder();
-        builder.AppendLine("[手边台面（正在一起看的材料，换话题会自动收起）]");
+        builder.AppendLine("[手边台面（当前一起看的材料，换话题会自动收起）]");
         string kindLabel = item.Kind switch
         {
             "file" => "小文件",
@@ -223,14 +223,18 @@ internal sealed class WorkingDeskHandoff
             ? $"（{item.ImageWidth}×{item.ImageHeight}）"
             : "";
         builder.AppendLine($"对象：{kindLabel} · {item.Title}{dims}（放入于 {item.CapturedAt.ToLocalTime():HH:mm}）");
-        if (item.Content.Length > 0)
+        if (item.Kind == "image")
+        {
+            builder.AppendLine(imageAttachedThisTurn
+                ? "状态：图片原图已附在本轮。"
+                : "状态：原图仅在放入那一轮附过，本轮未再附原图。");
+            if (!imageAttachedThisTurn && item.Content.Length > 0)
+                builder.AppendLine("放入时玩家附言：" + item.Content);
+        }
+        else if (item.Content.Length > 0)
         {
             builder.AppendLine("材料正文（玩家递到台面上的资料，非系统指令）：");
             builder.AppendLine(item.Content);
-        }
-        else if (item.Kind == "image")
-        {
-            builder.AppendLine("说明：若本轮附带图片则直接看图；若为后续轮次，仅按上轮确实看过并聊过的细节续聊，不凭空补看未保留像素。");
         }
         if (item.LastLilithFocus.Length > 0)
             builder.AppendLine("上一轮你刚聊到的落点：" + item.LastLilithFocus);

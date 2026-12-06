@@ -91,7 +91,7 @@ internal static class RuntimeProtocol
 
         if (allowMemoryCommands && config.AfterbeatEnabled)
         {
-            builder.AppendLine("Afterbeat：若主回复顺嘴胡扯、嘴硬顶完或说快了之后，隔两三秒自己回过味来愣一下、小声破功拆台或补半句嘀咕，可在末尾附 <afterbeat delay=\"3\" action=\"可选动作\" emotion=\"可选表情\">简短后话</afterbeat>；程序在主气泡播完且安静片刻后弹出，玩家先开口则自动收起，平时无需使用。");
+            builder.AppendLine("Afterbeat：仅当主回复说完后隔几秒才冒出补一句的后话（如突然回过味来拆自己台、或补个没说完的小念头）时，可在末尾附 <afterbeat delay=\"3\" action=\"可选动作\" emotion=\"可选表情\">简短后话</afterbeat>；主气泡播完且安静片刻后弹出，玩家先开口则自动收起，平时无需使用。");
         }
 
         if (allowMemoryCommands)

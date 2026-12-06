@@ -318,7 +318,7 @@ internal sealed partial class BridgeController : MonoBehaviour
                 {
                     // Recording ended into the input box for manual review; never auto-submit.
                 }
-                else if (_inputField.Text.Trim().Length > 0)
+                else if (_inputField.Text.Trim().Length > 0 || _inputField.HasPendingAttachment)
                 {
                     _inputField.SubmitCurrent();
                 }
