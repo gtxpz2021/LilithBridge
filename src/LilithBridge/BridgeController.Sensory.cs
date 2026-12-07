@@ -16,6 +16,7 @@ internal sealed partial class BridgeController
     private long _lastHwndLookupTicks;
     private long _lastSensoryActionTicks;
     private long _lastSensoryBeatTicks;
+    private readonly Dictionary<string, long> _lastSensoryReasonTicks = new(StringComparer.OrdinalIgnoreCase);
     private int _sensoryBeatStep;
     private IntPtr _activeBeatTrackPtr;
     private string _pendingSilentNoticeAction = "";
@@ -197,9 +198,22 @@ internal sealed partial class BridgeController
             if (_lastSensoryActionTicks > 0 && (double)(nowTicks - _lastSensoryActionTicks) / Stopwatch.Frequency < 4.5)
                 return;
         }
-        else if (_lastSensoryActionTicks > 0 && (double)(nowTicks - _lastSensoryActionTicks) / Stopwatch.Frequency < 4.5)
+        else
         {
-            return;
+            string normalizedReason = (pending.Reason ?? "").Trim();
+            double globalElapsed = _lastSensoryActionTicks <= 0
+                ? double.PositiveInfinity
+                : (double)(nowTicks - _lastSensoryActionTicks) / Stopwatch.Frequency;
+            double reasonElapsed = _lastSensoryReasonTicks.TryGetValue(normalizedReason, out long prevReasonTicks) && prevReasonTicks > 0
+                ? (double)(nowTicks - prevReasonTicks) / Stopwatch.Frequency
+                : double.PositiveInfinity;
+            bool cursorNearLilith = IsCursorNearLilithForSilentAction();
+            if (!SensoryActionPacing.AllowsSilentAction(normalizedReason, globalElapsed, reasonElapsed, cursorNearLilith))
+            {
+                // Acknowledge throttled/far-cursor ambient nudges so they do not stay queued and burst 4.5s later.
+                _sensoryClient.AcknowledgeConsumed(_config, 0, consumedAction: pending.Action);
+                return;
+            }
         }
 
         bool beatAccent = isBeatCue && ((_sensoryBeatStep % 4) == 3);
@@ -259,8 +273,11 @@ internal sealed partial class BridgeController
             else
             {
                 _lastSensoryActionTicks = nowTicks;
-                _pendingSilentNoticeAction = pending.Action;
-                _pendingSilentNoticeReason = pending.Reason;
+                string normalizedReason = (pending.Reason ?? "").Trim();
+                if (normalizedReason.Length > 0)
+                    _lastSensoryReasonTicks[normalizedReason] = nowTicks;
+                _pendingSilentNoticeAction = pending.Action ?? "";
+                _pendingSilentNoticeReason = normalizedReason;
             }
 
             // Always acknowledge with the exact original sidecar string so PendingAction clears cleanly.
@@ -322,6 +339,39 @@ internal sealed partial class BridgeController
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out Win32Point lpPoint);
+
+    private bool IsCursorNearLilithForSilentAction()
+    {
+        try
+        {
+            if (TransparentWindowNew.IsCursorOverCharacter)
+                return true;
+        }
+        catch { }
+
+        try
+        {
+            if (!OperatingSystem.IsWindows())
+                return true;
+            int[]? rect = _cachedLilithRect;
+            if (rect is not { Length: 4 })
+                return true;
+            if (!GetCursorPos(out Win32Point pt))
+                return true;
+            const int marginPx = 220;
+            return pt.X >= rect[0] - marginPx
+                && pt.Y >= rect[1] - marginPx
+                && pt.X <= rect[2] + marginPx
+                && pt.Y <= rect[3] + marginPx;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
     private Win32Point TryGetWindowClientOrigin()
     {
         try
@@ -357,6 +407,38 @@ internal sealed partial class BridgeController
 
 internal static class SensoryActionPacing
 {
+    internal const double GlobalSilentActionCooldownSeconds = 35.0;
+
+    public static double GetReasonCooldownSeconds(string? reason)
+    {
+        string key = (reason ?? "").Trim().ToLowerInvariant();
+        return key switch
+        {
+            "window_occluded" => 150.0,
+            "cursor_wiggle_play" => 95.0,
+            "cursor_circle_fidget" => 90.0,
+            "cursor_flick_swipe" => 45.0,
+            "voice_dictation_rework" => 60.0,
+            _ => 45.0
+        };
+    }
+
+    public static bool AllowsSilentAction(
+        string? reason,
+        double secondsSinceAnySilentAction,
+        double secondsSinceSameReason,
+        bool cursorNearLilith)
+    {
+        if (secondsSinceAnySilentAction < GlobalSilentActionCooldownSeconds)
+            return false;
+        string key = (reason ?? "").Trim().ToLowerInvariant();
+        if (!cursorNearLilith && key is "cursor_wiggle_play" or "cursor_circle_fidget")
+            return false;
+        if (secondsSinceSameReason < GetReasonCooldownSeconds(key))
+            return false;
+        return true;
+    }
+
     public static float ComputeBeatTimeScale(double beatBpm)
     {
         if (beatBpm < 60.0 || double.IsNaN(beatBpm) || double.IsInfinity(beatBpm))

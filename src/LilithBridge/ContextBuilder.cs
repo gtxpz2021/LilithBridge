@@ -370,20 +370,17 @@ internal static class ContextBuilder
             }
         }
 
-        if (state.ForegroundApp != null)
+        string belief = config.WorldBeliefEnabled ? state.Belief.Describe() : "";
+        if (belief.Length > 0)
+        {
+            builder.AppendLine();
+            builder.AppendLine("[眼前环境（程序观察，非你的记忆）] " + belief);
+        }
+        else if (state.ForegroundApp != null)
         {
             builder.AppendLine();
             builder.AppendLine("[桌面观察，只保留少量，不要压过玩家动作]");
             builder.AppendLine("foreground=" + state.ForegroundApp.DescribeRedacted());
-        }
-        if (config.WorldBeliefEnabled)
-        {
-            string belief = state.Belief.Describe();
-            if (belief.Length > 0)
-            {
-                builder.AppendLine();
-                builder.AppendLine("[眼前环境（程序观察，非你的记忆）] " + belief);
-            }
         }
 
         try
@@ -685,21 +682,17 @@ internal static class ContextBuilder
             }
         }
 
-        if (state.ForegroundApp != null)
+        string belief = config.WorldBeliefEnabled ? state.Belief.Describe() : "";
+        if (belief.Length > 0)
+        {
+            builder.AppendLine();
+            builder.AppendLine("[眼前环境（程序观察，非你的记忆）] " + belief);
+        }
+        else if (state.ForegroundApp != null)
         {
             builder.AppendLine();
             builder.AppendLine("[桌面观察，只保留少量，不要压过玩家动作]");
             builder.AppendLine("foreground=" + state.ForegroundApp.DescribeRedacted());
-        }
-
-        if (config.WorldBeliefEnabled)
-        {
-            string belief = state.Belief.Describe();
-            if (belief.Length > 0)
-            {
-                builder.AppendLine();
-                builder.AppendLine("[眼前环境（程序观察，非你的记忆）] " + belief);
-            }
         }
 
         try

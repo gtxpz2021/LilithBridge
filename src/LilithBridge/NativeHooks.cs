@@ -121,6 +121,73 @@ internal static class NativeHooks
         }
     }
 
+    [HarmonyPatch(typeof(CharacterInteractionHandler), "HandleMouseDown")]
+    private static class CharacterClickFocusPatch
+    {
+        private static void Postfix(CharacterInteractionHandler __instance)
+        {
+            try
+            {
+                if (__instance != null && (__instance._isPressed || __instance._pressHit))
+                    BridgeController.Instance?.NotifyDirectCharacterInteraction();
+            }
+            catch
+            {
+                // Optional focus lease tracking must never affect native clicks.
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(FileStashRunner), "OnDropped")]
+    private static class FileDropToChatPatch
+    {
+        private static bool Prefix(FileDropReceiver.DropEvent __0)
+        {
+            try
+            {
+                var bridge = BridgeController.Instance;
+                if (bridge == null || __0 == null)
+                    return true;
+                if (!bridge.IsInputListening && StashWindow.IsOpen)
+                    return true;
+
+                var extracted = new List<string>();
+                var rawPaths = __0.Paths;
+                if (rawPaths != null)
+                {
+                    int count = TryGetCount(rawPaths);
+                    if (count > 0)
+                    {
+                        for (int i = 0; i < count; i++)
+                        {
+                            string? item = TryGetListItem(rawPaths, i) as string
+                                ?? TryGetListItem(rawPaths, i)?.ToString();
+                            if (!string.IsNullOrWhiteSpace(item))
+                                extracted.Add(item.Trim());
+                        }
+                    }
+                    else if (rawPaths is System.Collections.IEnumerable enumerable)
+                    {
+                        foreach (object? obj in enumerable)
+                        {
+                            string? item = obj as string ?? obj?.ToString();
+                            if (!string.IsNullOrWhiteSpace(item))
+                                extracted.Add(item.Trim());
+                        }
+                    }
+                }
+
+                if (extracted.Count > 0 && bridge.TryHandleWindowFileDrop(extracted))
+                    return false;
+            }
+            catch (Exception error)
+            {
+                NativeEventLog.Trace("chat.attachment.drop_hook_error", "mod", "system", error.Message);
+            }
+            return true;
+        }
+    }
+
     [HarmonyPatch(typeof(PlayerLineController), nameof(PlayerLineController.Show))]
     private static class RootMenuPatch
     {

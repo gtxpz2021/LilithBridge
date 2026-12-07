@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using Il2CppInterop.Runtime.Attributes;
 namespace LilithBridge;
@@ -7,6 +8,119 @@ internal sealed partial class BridgeController
     private readonly ReviewTurnAuthorization _reviewAuthorization = new();
     private readonly SubmitEnterGate _submitEnter = new();
     private bool _attachmentPickerOpen;
+    private float _characterFocusLeaseUntil = -1f;
+    private float _swallowEnterReleaseUntil = -1f;
+    private IntPtr _leaseExternalForegroundHwnd;
+
+    internal bool IsInputListening => _listening;
+
+    internal void NotifyDirectCharacterInteraction(float leaseSeconds = 5.0f)
+    {
+        float now = Time.unscaledTime;
+        _characterFocusLeaseUntil = Math.Max(_characterFocusLeaseUntil, now + Math.Max(1.0f, leaseSeconds));
+        _leaseExternalForegroundHwnd = NativeInput.IsGameForeground()
+            ? IntPtr.Zero
+            : NativeInput.GetForegroundWindowHandle();
+    }
+
+    private bool HasActiveCharacterFocusLease(float now) =>
+        _characterFocusLeaseUntil > 0f && now <= _characterFocusLeaseUntil;
+
+    private void UpdateCharacterFocusLease(bool isGameForeground, bool overlayActive)
+    {
+        if (_characterFocusLeaseUntil <= 0f)
+            return;
+        float now = Time.unscaledTime;
+        if (now > _characterFocusLeaseUntil)
+        {
+            _characterFocusLeaseUntil = -1f;
+            return;
+        }
+        if (isGameForeground)
+        {
+            _leaseExternalForegroundHwnd = IntPtr.Zero;
+            return;
+        }
+        bool pointerOutsideLilithAndUi = !overlayActive && !BlocksNativePointerInput;
+        if (pointerOutsideLilithAndUi
+            && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)
+                || NativeInput.IsKeyDown(KeyCode.Mouse0) || NativeInput.IsKeyDown(KeyCode.Mouse1)))
+        {
+            _characterFocusLeaseUntil = -1f;
+            return;
+        }
+        IntPtr currentFg = NativeInput.GetForegroundWindowHandle();
+        if (pointerOutsideLilithAndUi
+            && currentFg != IntPtr.Zero
+            && _leaseExternalForegroundHwnd != IntPtr.Zero
+            && currentFg != _leaseExternalForegroundHwnd)
+        {
+            _characterFocusLeaseUntil = -1f;
+        }
+    }
+
+    [HideFromIl2Cpp]
+    internal bool TryHandleWindowFileDrop(IReadOnlyList<string>? droppedPaths)
+    {
+        if (!_systemReady || _b1SelectionWindow.IsOpen || NativeStateInspector.IsSleeping)
+            return false;
+        if (droppedPaths == null || droppedPaths.Count == 0)
+            return false;
+
+        _config = ConfigStore.Load();
+        PendingChatAttachment? chosenAttachment = null;
+        string firstRejectReason = "";
+        string chosenPath = "";
+
+        foreach (string rawPath in droppedPaths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) continue;
+            DropHandlingKind kind = ChatAttachmentLoader.ClassifyDroppedPath(
+                rawPath, _config, _listening, out PendingChatAttachment? candidate, out string rejectReason);
+            if (kind == DropHandlingKind.AttachToChat && candidate != null)
+            {
+                chosenAttachment = candidate;
+                chosenPath = rawPath;
+                break;
+            }
+            if (kind == DropHandlingKind.RejectInChat && firstRejectReason.Length == 0)
+            {
+                firstRejectReason = rejectReason;
+                chosenPath = rawPath;
+            }
+        }
+
+        if (chosenAttachment != null)
+        {
+            if (!_listening)
+                OpenInput();
+            if (!_listening)
+                return false;
+            NotifyDirectCharacterInteraction(120f);
+            _inputField.SetPendingAttachment(chosenAttachment);
+            _inputField.EnsureFocus();
+            NativeEventLog.Trace("chat.attachment.drop", "mod", "player",
+                chosenAttachment.DisplayName,
+                $"kind={chosenAttachment.Kind};size={chosenAttachment.ByteSize}");
+            return true;
+        }
+
+        if (firstRejectReason.Length > 0)
+        {
+            if (!_listening)
+                OpenInput();
+            if (_listening)
+            {
+                NotifyDirectCharacterInteraction(60f);
+                _inputField.SetPendingAttachment(_inputField.PendingAttachment, firstRejectReason);
+                _inputField.EnsureFocus();
+            }
+            NativeEventLog.Trace("chat.attachment.drop_rejected", "mod", "player", firstRejectReason, chosenPath);
+            return true;
+        }
+
+        return false;
+    }
 
     private void PickChatAttachmentFromDialog()
     {
@@ -47,6 +161,8 @@ internal sealed partial class BridgeController
     {
         using var preparationObservation=BeginPreparationObservation();
         _submitEnter.Submitted(Time.unscaledTime);
+        _swallowEnterReleaseUntil = Time.unscaledTime + 0.25f;
+        NotifyDirectCharacterInteraction(8.0f);
         // The authorization belongs to the submitted input even when a local
         // memory command or an empty input ends the turn without a model call.
         bool reviewAuthorized = ConsumeReviewAuthorization();
@@ -136,8 +252,10 @@ internal sealed partial class BridgeController
         _sessionState.LastUserText=text;_sessionState.LastUserEventId=userTurn?.EventId??"";
         if (!reusedUserTurn)
         {
-            _sessionState.AddSceneEvent(new LilithSceneEvent{EventId=userTurn?.EventId??Guid.NewGuid().ToString("N"),Kind=SceneEventKind.UserInput,Actor="player",Details=text});
-            _memory.AddInteractionMemory("玩家说："+text,"","user_input");
+            string cleanInteractionSummary = StructuredInputHygiene.SummarizeForInteractionLog(text);
+            _sessionState.AddSceneEvent(new LilithSceneEvent{EventId=userTurn?.EventId??Guid.NewGuid().ToString("N"),Kind=SceneEventKind.UserInput,Actor="player",Details=cleanInteractionSummary});
+            if (!StructuredInputHygiene.IsSyntheticAttachmentPlaceholder(text))
+                _memory.AddInteractionMemory("玩家说："+cleanInteractionSummary,"","user_input");
         }
         NativeEventLog.Trace("chat.send","mod","player",text);
         SubmitRequest(text, extraContext: extraContext, userEventId: userTurn?.EventId ?? "",

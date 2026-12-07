@@ -273,8 +273,12 @@ internal sealed partial class BridgeController
         try
         {
             GeneratedReplyWriteResult result = write();
-            if (!result.Succeeded)
+            if (!result.Succeeded
+                && !(string.Equals(operation, "capture", StringComparison.Ordinal)
+                    && string.Equals(result.Reason, "no_received_public_text", StringComparison.Ordinal)))
+            {
                 TraceGeneratedReceiptFailure(operation, reply, result.Reason);
+            }
         }
         catch (Exception error)
         {

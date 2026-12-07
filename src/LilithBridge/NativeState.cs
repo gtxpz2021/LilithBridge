@@ -1734,7 +1734,10 @@ internal sealed partial class MemoryStore
             || !_profileCaptureEnabled
             || string.IsNullOrWhiteSpace(text))
             return;
-        text = Clean(text);
+        string naturalProse = StructuredInputHygiene.ExtractNaturalPlayerProse(text);
+        if (string.IsNullOrWhiteSpace(naturalProse))
+            return;
+        text = Clean(naturalProse);
 
         Match name = Regex.Match(
             text,

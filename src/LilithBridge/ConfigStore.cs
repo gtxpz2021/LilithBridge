@@ -267,7 +267,7 @@ internal sealed partial class BridgeConfig
     public int MemoAnnotationIntervalSeconds { get; set; } = 1800;
     public bool NoteSupplementEnabled { get; set; } = true;
     public bool NoteSupplementTestTrigger { get; set; }
-    public int NoteSupplementCooldownSeconds { get; set; } = 1800;
+    public int NoteSupplementCooldownSeconds { get; set; } = 180;
     public int NoteSupplementMinIdleSeconds { get; set; } = 300;
     // 0 means no hard unread ceiling (1, 2, or 3+ notes allowed naturally under cooldown);
     // positive values enforce a strict unread AI paper cap.

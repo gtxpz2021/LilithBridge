@@ -1,24 +1,62 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
 using UnityEngine;
 
 namespace LilithBridge;
 
 /// <summary>
-/// Windows keyboard polling for the transparent desktop window. Unity's legacy
-/// Input API stops reporting keys when another application owns the foreground,
-/// so this reads Win32 state directly and never consumes the key.
+/// Windows keyboard polling and surgical Enter-key interception for the transparent
+/// desktop window. Prevents Enter from bleeding into background windows when focus
+/// or pointer interaction belongs to Lilith, while never stealing keys when the user
+/// is working in another application.
 /// </summary>
 internal static class NativeInput
 {
     private static readonly Dictionary<KeyCode, bool> LastDown = new();
+    private static readonly LowLevelKeyboardProc KeyboardHookCallback = OnLowLevelKeyboard;
+    private static readonly object HookGate = new();
+    private static IntPtr _keyboardHookHandle;
+    private static bool _hookAttempted;
+    private static int _claimEnterActive;
+    private static long _claimHeartbeatTicks;
+    private static int _swallowedEnterHeld;
+    private static long _swallowedEnterAtTicks;
+
+    private const int WhKeyboardLl = 13;
+    private const int WmKeyDown = 0x0100;
+    private const int WmKeyUp = 0x0101;
+    private const int WmSysKeyDown = 0x0104;
+    private const int WmSysKeyUp = 0x0105;
+    private const int VkReturn = 0x0D;
+    private const int VkMenu = 0x12;
+    private const int VkLWin = 0x5B;
+    private const int VkRWin = 0x5C;
+
+    private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int virtualKey);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr window);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookExW(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr GetModuleHandleW(string? lpModuleName);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
@@ -54,12 +92,17 @@ internal static class NativeInput
 
     public static bool IsKeyDown(KeyCode key)
     {
-        if (OperatingSystem.IsWindows() && TryGetVirtualKey(key, out int virtualKey))
+        if (OperatingSystem.IsWindows())
         {
-            // Win32 state is authoritative even when the transparent desktop
-            // window is receiving keyboard input without owning the focus.
-            if ((GetAsyncKeyState(virtualKey) & 0x8000) != 0)
+            if (key is KeyCode.Return or KeyCode.KeypadEnter && IsSwallowedEnterDown())
                 return true;
+            if (TryGetVirtualKey(key, out int virtualKey))
+            {
+                // Win32 state is authoritative even when the transparent desktop
+                // window is receiving keyboard input without owning the focus.
+                if ((GetAsyncKeyState(virtualKey) & 0x8000) != 0)
+                    return true;
+            }
         }
         try
         {
@@ -70,6 +113,103 @@ internal static class NativeInput
             return false;
         }
     }
+
+    internal static bool IsSwallowedEnterDown()
+    {
+        if (Volatile.Read(ref _swallowedEnterHeld) == 0)
+            return false;
+        long heldAt = Interlocked.Read(ref _swallowedEnterAtTicks);
+        if (Stopwatch.GetTimestamp() - heldAt <= Stopwatch.Frequency * 2)
+            return true;
+        Interlocked.Exchange(ref _swallowedEnterHeld, 0);
+        return false;
+    }
+
+    /// <summary>
+    /// Updates the frame-accurate heartbeat for low-level Enter consumption.
+    /// If Unity ever pauses or stops ticking for >250ms, the hook automatically
+    /// passes every key through untouched.
+    /// </summary>
+    public static void UpdateEnterInterception(bool shouldConsumeEnter)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        if (shouldConsumeEnter && !_hookAttempted)
+            EnsureKeyboardHookInstalled();
+        Interlocked.Exchange(ref _claimHeartbeatTicks, Stopwatch.GetTimestamp());
+        Volatile.Write(ref _claimEnterActive, shouldConsumeEnter ? 1 : 0);
+    }
+
+    public static void UninstallKeyboardHook()
+    {
+        Volatile.Write(ref _claimEnterActive, 0);
+        Interlocked.Exchange(ref _swallowedEnterHeld, 0);
+        if (!OperatingSystem.IsWindows())
+            return;
+        lock (HookGate)
+        {
+            if (_keyboardHookHandle != IntPtr.Zero)
+            {
+                try { UnhookWindowsHookEx(_keyboardHookHandle); } catch { }
+                _keyboardHookHandle = IntPtr.Zero;
+            }
+            _hookAttempted = false;
+        }
+    }
+
+    private static void EnsureKeyboardHookInstalled()
+    {
+        lock (HookGate)
+        {
+            if (_hookAttempted) return;
+            _hookAttempted = true;
+            try
+            {
+                IntPtr moduleHandle = GetModuleHandleW(null);
+                _keyboardHookHandle = SetWindowsHookExW(WhKeyboardLl, KeyboardHookCallback, moduleHandle, 0);
+            }
+            catch
+            {
+                _keyboardHookHandle = IntPtr.Zero;
+            }
+        }
+    }
+
+    private static IntPtr OnLowLevelKeyboard(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && lParam != IntPtr.Zero)
+        {
+            int vkCode = Marshal.ReadInt32(lParam);
+            if (vkCode == VkReturn)
+            {
+                int msg = wParam.ToInt32();
+                if (msg is WmKeyUp or WmSysKeyUp)
+                {
+                    if (Interlocked.Exchange(ref _swallowedEnterHeld, 0) == 1)
+                        return (IntPtr)1;
+                }
+                else if (msg is WmKeyDown or WmSysKeyDown)
+                {
+                    if (Volatile.Read(ref _claimEnterActive) == 1)
+                    {
+                        long ageTicks = Stopwatch.GetTimestamp() - Interlocked.Read(ref _claimHeartbeatTicks);
+                        if (ageTicks >= 0 && ageTicks <= Stopwatch.Frequency / 4 && !HasSystemBypassModifier())
+                        {
+                            Interlocked.Exchange(ref _swallowedEnterAtTicks, Stopwatch.GetTimestamp());
+                            Interlocked.Exchange(ref _swallowedEnterHeld, 1);
+                            return (IntPtr)1;
+                        }
+                    }
+                }
+            }
+        }
+        return CallNextHookEx(_keyboardHookHandle, nCode, wParam, lParam);
+    }
+
+    private static bool HasSystemBypassModifier() =>
+        (GetAsyncKeyState(VkMenu) & 0x8000) != 0
+        || (GetAsyncKeyState(VkLWin) & 0x8000) != 0
+        || (GetAsyncKeyState(VkRWin) & 0x8000) != 0;
 
     public static string DescribeFocus()
     {
@@ -92,6 +232,39 @@ internal static class NativeInput
         return IsPressed(KeyCode.Escape);
     }
 
+    public static IntPtr GetForegroundWindowHandle()
+    {
+        if (!OperatingSystem.IsWindows())
+            return IntPtr.Zero;
+        try { return GetForegroundWindow(); }
+        catch { return IntPtr.Zero; }
+    }
+
+    /// <summary>
+    /// In transparent WS_EX_NOACTIVATE desktop-pet mode, Unity's Application.isFocused
+    /// remains sticky true even when another OS window owns the foreground. When Win32
+    /// reports an active external foreground HWND, trust Win32 over sticky Unity focus.
+    /// </summary>
+    public static bool HasEffectiveUnityFocus(bool unityFocused)
+    {
+        if (!unityFocused)
+            return false;
+        if (!OperatingSystem.IsWindows())
+            return true;
+        try
+        {
+            IntPtr foreground = GetForegroundWindow();
+            if (foreground == IntPtr.Zero)
+                return unityFocused;
+            GetWindowThreadProcessId(foreground, out uint processId);
+            return processId == (uint)Environment.ProcessId;
+        }
+        catch
+        {
+            return unityFocused;
+        }
+    }
+
     public static bool IsGameForeground()
     {
         try
@@ -100,7 +273,7 @@ internal static class NativeInput
             if (foreground == IntPtr.Zero)
                 return false;
             GetWindowThreadProcessId(foreground, out uint processId);
-            return processId == System.Diagnostics.Process.GetCurrentProcess().Id;
+            return processId == (uint)Environment.ProcessId;
         }
         catch
         {
@@ -110,8 +283,8 @@ internal static class NativeInput
 
     /// <summary>
     /// Used only when the user has already chosen to open the in-game input
-    /// box. It asks the native window to accept keyboard input, but does not
-    /// steal focus during normal right-click / Enter interaction.
+    /// box. Prefers TransparentWindowNew.Hwnd directly and avoids SW_RESTORE on
+    /// non-minimized frameless overlay windows.
     /// </summary>
     public static bool BringGameToForeground()
     {
@@ -119,15 +292,20 @@ internal static class NativeInput
             return false;
         try
         {
-            IntPtr window = System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle;
+            IntPtr window = IntPtr.Zero;
+            try { window = TransparentWindowNew.Hwnd; } catch { }
             if (window == IntPtr.Zero)
-                window = TransparentWindowNew.Hwnd;
+                window = Process.GetCurrentProcess().MainWindowHandle;
             if (window == IntPtr.Zero)
                 return false;
 
-            ShowWindow(window, 9);
+            if (IsIconic(window))
+                ShowWindow(window, 9);
             if (SetForegroundWindow(window))
-                return true;
+            {
+                SetFocus(window);
+                return IsGameForeground();
+            }
 
             IntPtr foreground = GetForegroundWindow();
             uint foregroundThread = foreground == IntPtr.Zero
@@ -148,7 +326,7 @@ internal static class NativeInput
                 if (attached)
                     AttachThreadInput(currentThread, foregroundThread, false);
             }
-            return true;
+            return IsGameForeground();
         }
         catch
         {

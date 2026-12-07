@@ -21,7 +21,8 @@ internal static class MicroReactionDirector
             if (!config.MicroGesturesEnabled)
                 return;
             if (BridgeController.Instance?.IsNativeBusyForActions() == true
-                || BridgeController.Instance?.HasRecentSensoryAction(6.0) == true)
+                || BridgeController.Instance?.HasRecentSensoryAction(38.0) == true
+                || ActionExecutor.HasRecentAction(now, 32.0f))
                 return;
             if (state.MomentListening
                 || state.MomentAboutToSpeak
@@ -39,10 +40,15 @@ internal static class MicroReactionDirector
                 return;
             if (NativeWindowPeekDirector.IsSuppressed)
                 return;
-            if (HasRecentEvent(state, SceneEventKind.DialogueEnd, TimeSpan.FromSeconds(8)))
+            if (HasRecentEvent(state, SceneEventKind.DialogueEnd, TimeSpan.FromSeconds(20)))
                 return;
             if (Rng.NextDouble() > config.MicroReactionRandomChance)
+            {
+                // Advance _nextAllowedAt on a missed roll so 60fps Update() does not turn
+                // a small per-window probability into a guaranteed 1-second trigger.
+                _nextAllowedAt = now + Math.Max(14f, config.MicroGestureCooldownSeconds * 0.50f);
                 return;
+            }
 
             if (!TryPickAction(state, out LilithActionType? action, out string reason))
             {
@@ -85,7 +91,10 @@ internal static class MicroReactionDirector
             }
             NativeEventLog.Trace("micro.reaction", "mod", "lilith",
                 action.Value.ToString(), reason);
-            _nextAllowedAt = now + NextCooldown(config);
+            float cooldown = NextCooldown(config);
+            if (string.Equals(reason, "idle_attention", StringComparison.Ordinal))
+                cooldown = Math.Max(48f, cooldown * 1.35f);
+            _nextAllowedAt = now + cooldown;
         }
         catch (Exception error)
         {

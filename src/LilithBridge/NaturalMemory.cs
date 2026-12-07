@@ -27,7 +27,10 @@ internal static class NaturalMemory
     /// </summary>
     internal static bool ShouldInvoke(string? quote, IReadOnlyList<MemoryTurn> targets, Func<MemoryTurn, IEnumerable<MemoryTurn>>? ancestorResolver = null)
     {
-        string text = MemoryStore.Clean(quote);
+        if (StructuredInputHygiene.IsSyntheticAttachmentPlaceholder(quote))
+            return false;
+        string prose = StructuredInputHygiene.ExtractNaturalPlayerProse(quote);
+        string text = MemoryStore.Clean(prose);
         if (text.Length < 4) return false;
         if (NaturalMemorySignalPattern.IsMatch(text)) return true;
         if (targets != null && targets.Count > 0)

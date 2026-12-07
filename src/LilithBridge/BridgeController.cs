@@ -172,6 +172,7 @@ internal sealed partial class BridgeController : MonoBehaviour
         ActionExecutor.Clear();
         NativeWindowPeekDirector.Clear();
         NativePoseGate.Clear();
+        NativeInput.UninstallKeyboardHook();
         _client.Dispose();
         try
         {
@@ -254,11 +255,26 @@ internal sealed partial class BridgeController : MonoBehaviour
         if (!ActionDirector.NativeBusy(_sessionState))
             ActionExecutor.Tick(Time.unscaledTime);
 
+        bool isGameForeground = NativeInput.IsGameForeground();
+        bool effectiveUnityFocus = NativeInput.HasEffectiveUnityFocus(Application.isFocused);
+        bool overlayActive = IsOverlayActive();
+        bool anyModalOrInputUiOpen = _b1SelectionWindow.IsOpen || _historyWindow.IsOpen || _sharedWindow.IsOpen || _inputField.IsOpen;
+        UpdateCharacterFocusLease(isGameForeground, overlayActive);
+        bool hasCharacterFocusLease = HasActiveCharacterFocusLease(Time.unscaledTime);
+        bool gameHasInputFocus = DialogueUiFocus.AllowsKeyboard(
+            isGameForeground,
+            effectiveUnityFocus || (anyModalOrInputUiOpen && hasCharacterFocusLease),
+            overlayActive,
+            anyModalOrInputUiOpen,
+            hasCharacterFocusLease);
+        bool shouldInterceptEnter = Time.unscaledTime < _swallowEnterReleaseUntil
+            || (anyModalOrInputUiOpen && gameHasInputFocus)
+            || (!anyModalOrInputUiOpen && gameHasInputFocus && CanOpenReplyWindow());
+        NativeInput.UpdateEnterInterception(shouldInterceptEnter);
+
         bool enterDown = NativeInput.IsKeyDown(KeyCode.Return)
             || NativeInput.IsKeyDown(KeyCode.KeypadEnter);
         bool escapeDown = NativeInput.IsKeyDown(KeyCode.Escape);
-        bool gameHasInputFocus = DialogueUiFocus.AllowsKeyboard(NativeInput.IsGameForeground(),Application.isFocused,
-            IsOverlayActive(),_b1SelectionWindow.IsOpen || _historyWindow.IsOpen || _sharedWindow.IsOpen || _inputField.IsOpen);
         bool enter = ReadEnterKey(enterDown, gameHasInputFocus);
         bool escape = escapeDown && !_escapeDown && gameHasInputFocus;
         _escapeDown = escapeDown;
@@ -410,6 +426,7 @@ internal sealed partial class BridgeController : MonoBehaviour
             _memory.RegisterCurrentNativeSource(eventId);
         }
         _memory.AddEvent("player.option", "selected native option: " + value, "index=" + index);
+        NotifyDirectCharacterInteraction();
         if (_snackSessionActive)
         {
             _memory.AddMemory(
@@ -454,6 +471,7 @@ internal sealed partial class BridgeController : MonoBehaviour
 
     internal void OnNativeMenuAction(string kind, string text, string details = "")
     {
+        NotifyDirectCharacterInteraction();
         // Opening a menu is an event, not evidence that snack-time began.
         _memory.AddEvent("native.menu." + kind, text, details, "player");
         _sessionState.AddSceneEvent(new LilithSceneEvent
@@ -1653,15 +1671,19 @@ internal sealed partial class BridgeController : MonoBehaviour
         _listening = true;
         NativeBubblePresenter.PauseForEditing();
         _ignoreEnterUntil = Time.unscaledTime + 0.35f;
-        NativeInput.BringGameToForeground();
+        NotifyDirectCharacterInteraction(120f);
         try
         {
+            // Enable native keyboard mode first so WS_EX_NOACTIVATE / click-through styles
+            // are lifted before Win32 requests foreground keyboard focus.
             TransparentWindowNew.BeginKeyboardInput();
         }
         catch
         {
             // The native window may already be handling keyboard input.
         }
+        NativeInput.BringGameToForeground();
+        _inputField.EnsureFocus();
         NativeEventLog.Trace("input.open", "mod", "player",
             "in-game input opened; Enter sends, Esc cancels");
     }

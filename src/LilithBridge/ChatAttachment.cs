@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using UnityEngine;
 
@@ -14,6 +15,13 @@ internal enum ChatAttachmentKind
 {
     Image,
     TextFile
+}
+
+internal enum DropHandlingKind
+{
+    PassToNativeStash,
+    AttachToChat,
+    RejectInChat
 }
 
 internal sealed class PendingChatAttachment
@@ -66,11 +74,102 @@ internal static class ChatAttachmentLoader
 
     private static readonly HashSet<string> BlockedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".dpapi", ".exe", ".dll", ".sys", ".msi", ".zip", ".7z", ".rar", ".tar", ".gz", ".pfx", ".p12", ".key"
+        ".dpapi", ".exe", ".dll", ".sys", ".msi", ".zip", ".7z", ".rar", ".tar", ".gz",
+        ".pfx", ".p12", ".key", ".pem", ".crt", ".cer", ".der",
+        ".pdb", ".bin", ".dat", ".db", ".sqlite", ".sqlite3", ".wal", ".shm",
+        ".lock", ".map", ".nupkg", ".so", ".dylib", ".class", ".jar", ".pyc"
     };
+
+    private static readonly HashSet<string> UnsuitableExactFileNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "cargo.lock", "poetry.lock",
+        "composer.lock", "gemfile.lock", "bun.lock", "bun.lockb", ".env", ".env.local",
+        ".env.production", ".env.development"
+    };
+
+    private static readonly Regex SecretContentPattern = new(
+        @"(?:""api_key""\s*:\s*""[^""]{12,}""|\bsk-[A-Za-z0-9_-]{20,}\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|""access_token""\s*:\s*""[^""]{16,}"")",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static bool IsSupportedImageExtension(string ext) => ImageExtensions.Contains(ext ?? "");
     public static bool IsSupportedTextExtension(string ext) => TextExtensions.Contains(ext ?? "");
+
+    /// <summary>
+    /// Classifies a file/folder dropped onto Lilith's window so readable images and
+    /// small clean text/code files auto-open the chat attachment chip without moving
+    /// the original file, unsuitable/noisy config or oversized logs are safely rejected
+    /// in-place, and folders/archives pass through to native FileStashRunner when idle.
+    /// </summary>
+    public static DropHandlingKind ClassifyDroppedPath(
+        string? rawPath,
+        BridgeConfig config,
+        bool isChatInputOpen,
+        out PendingChatAttachment? attachment,
+        out string rejectReason)
+    {
+        attachment = null;
+        rejectReason = "";
+        if (string.IsNullOrWhiteSpace(rawPath))
+            return DropHandlingKind.PassToNativeStash;
+
+        string fullPath;
+        try { fullPath = Path.GetFullPath(rawPath.Trim()); }
+        catch { return DropHandlingKind.PassToNativeStash; }
+
+        if (Directory.Exists(fullPath))
+        {
+            if (isChatInputOpen)
+            {
+                rejectReason = "暂不支持把整个文件夹作为聊天附件，请挑单个图片或小文本文件";
+                return DropHandlingKind.RejectInChat;
+            }
+            return DropHandlingKind.PassToNativeStash;
+        }
+
+        if (!File.Exists(fullPath))
+            return DropHandlingKind.PassToNativeStash;
+
+        string fileName = Path.GetFileName(fullPath);
+        string ext = Path.GetExtension(fullPath);
+        bool looksLikeChatCandidate = ImageExtensions.Contains(ext)
+            || TextExtensions.Contains(ext)
+            || IsUnsuitableTextLikeName(fileName, ext)
+            || ext.Equals(".jsonl", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".ndjson", StringComparison.OrdinalIgnoreCase);
+
+        if (looksLikeChatCandidate)
+        {
+            if (TryLoadFile(fullPath, config, out attachment, out string loadError) && attachment != null)
+                return DropHandlingKind.AttachToChat;
+            rejectReason = loadError.Length > 0 ? loadError : "该文件结构不适合直接给莉莉丝阅读";
+            return DropHandlingKind.RejectInChat;
+        }
+
+        if (isChatInputOpen)
+        {
+            rejectReason = "这个文件格式暂不适合直接给莉莉丝读（支持图片与 64KB 内可读文本/代码）";
+            return DropHandlingKind.RejectInChat;
+        }
+
+        return DropHandlingKind.PassToNativeStash;
+    }
+
+    private static bool IsUnsuitableTextLikeName(string fileName, string ext)
+    {
+        if (string.IsNullOrEmpty(fileName)) return false;
+        if (UnsuitableExactFileNames.Contains(fileName)) return true;
+        if (fileName.StartsWith(".env.", StringComparison.OrdinalIgnoreCase)) return true;
+        if (fileName.EndsWith(".min.js", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".min.css", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".bundle.js", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (ext.Equals(".lock", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".map", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return false;
+    }
 
     /// <summary>
     /// Detects when the player pasted/dropped a local file path directly into the chat box
@@ -160,6 +259,11 @@ internal static class ChatAttachmentLoader
             error = "不支持附带此类型的敏感或二进制文件";
             return false;
         }
+        if (IsUnsuitableTextLikeName(fileName, ext))
+        {
+            error = "该文件属于锁文件、压缩打包或环境密钥配置，不适合直接给莉莉丝阅读";
+            return false;
+        }
 
         FileInfo info;
         try { info = new FileInfo(fullPath); }
@@ -214,15 +318,20 @@ internal static class ChatAttachmentLoader
             try
             {
                 byte[] raw = File.ReadAllBytes(fullPath);
-                if (LooksBinary(raw))
+                if (!TryDecodeReadableText(raw, out string decoded, out string decodeError))
                 {
-                    error = "该文件似乎是二进制格式，无法直接当文本读取";
+                    error = decodeError;
                     return false;
                 }
-                string text = DecodeUtf8Text(raw).Replace("\r\n", "\n").Trim();
+                string text = decoded.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
                 if (text.Length == 0)
                 {
                     error = "文件内容为空";
+                    return false;
+                }
+                if (!AssessTextSuitability(text, fileName, out string structureError))
+                {
+                    error = structureError;
                     return false;
                 }
                 if (text.Length > MaxTextChars)
@@ -453,11 +562,135 @@ internal static class ChatAttachmentLoader
         return nulls > 0;
     }
 
-    private static string DecodeUtf8Text(byte[] bytes)
+    internal static bool TryDecodeReadableText(byte[] raw, out string text, out string error)
     {
-        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
-            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
-        return Encoding.UTF8.GetString(bytes);
+        text = "";
+        error = "";
+        if (raw == null || raw.Length == 0)
+        {
+            error = "文件内容为空";
+            return false;
+        }
+        // Handle UTF-16 BOM before NUL-byte binary heuristic so Windows Notepad UTF-16 notes decode cleanly.
+        if (raw.Length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE)
+        {
+            text = Encoding.Unicode.GetString(raw, 2, raw.Length - 2);
+            return true;
+        }
+        if (raw.Length >= 2 && raw[0] == 0xFE && raw[1] == 0xFF)
+        {
+            text = Encoding.BigEndianUnicode.GetString(raw, 2, raw.Length - 2);
+            return true;
+        }
+        if (LooksBinary(raw))
+        {
+            error = "该文件似乎是二进制格式，无法直接当文本读取";
+            return false;
+        }
+        int offset = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF ? 3 : 0;
+        try
+        {
+            var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            text = strictUtf8.GetString(raw, offset, raw.Length - offset);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            if (OperatingSystem.IsWindows() && TryDecodeWindowsAnsi(raw, offset, out string ansiText))
+            {
+                text = ansiText;
+                return true;
+            }
+            error = "文件编码含乱码或非标准文本，不适合直接给莉莉丝阅读";
+            return false;
+        }
+    }
+
+    private static bool TryDecodeWindowsAnsi(byte[] raw, int offset, out string decoded)
+    {
+        decoded = "";
+        int byteCount = raw.Length - offset;
+        if (byteCount <= 0) return false;
+        unsafe
+        {
+            fixed (byte* pBytes = &raw[offset])
+            {
+                const uint cpAcp = 0;
+                const uint mbErrInvalidChars = 0x00000008;
+                int charLen = MultiByteToWideChar(cpAcp, mbErrInvalidChars, (IntPtr)pBytes, byteCount, IntPtr.Zero, 0);
+                if (charLen <= 0) return false;
+                char[] chars = new char[charLen];
+                fixed (char* pChars = chars)
+                {
+                    int written = MultiByteToWideChar(cpAcp, mbErrInvalidChars, (IntPtr)pBytes, byteCount, (IntPtr)pChars, charLen);
+                    if (written <= 0) return false;
+                    decoded = new string(chars, 0, written);
+                    return true;
+                }
+            }
+        }
+    }
+
+    internal static bool AssessTextSuitability(string text, string fileName, out string error)
+    {
+        error = "";
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            error = "文件内容为空";
+            return false;
+        }
+        if (SecretContentPattern.IsMatch(text))
+        {
+            error = "文件中疑似包含密钥或凭据字段，已自动拦截以避免发送";
+            return false;
+        }
+
+        int inspectLen = Math.Min(text.Length, 8192);
+        int replacementCount = 0;
+        int controlCount = 0;
+        int lineCount = 1;
+        int longestNonSpaceRun = 0;
+        int currentNonSpaceRun = 0;
+        for (int i = 0; i < inspectLen; i++)
+        {
+            char c = text[i];
+            if (c == '\n')
+            {
+                lineCount++;
+                currentNonSpaceRun = 0;
+                continue;
+            }
+            if (c == '\uFFFD') replacementCount++;
+            else if (char.IsControl(c) && c is not ('\r' or '\t')) controlCount++;
+
+            if (char.IsWhiteSpace(c))
+            {
+                currentNonSpaceRun = 0;
+            }
+            else
+            {
+                currentNonSpaceRun++;
+                if (currentNonSpaceRun > longestNonSpaceRun)
+                    longestNonSpaceRun = currentNonSpaceRun;
+            }
+        }
+
+        if (replacementCount > 2 || controlCount > Math.Max(2, inspectLen / 100))
+        {
+            error = "文件包含不可读控制字符或乱码碎片，不适合直接给莉莉丝阅读";
+            return false;
+        }
+        if (longestNonSpaceRun > 420)
+        {
+            error = "文件包含超长编码串或单行压缩数据（如 Base64/Minified），不适合直接阅读";
+            return false;
+        }
+        if (inspectLen >= 600 && (double)inspectLen / lineCount > 520.0)
+        {
+            error = "文件是单行压缩/序列化机器数据，不适合直接摊开阅读";
+            return false;
+        }
+        return true;
     }
 
     private static byte[]? ReadClipboardGlobalBytes(uint format)
@@ -686,4 +919,100 @@ internal static class ChatAttachmentLoader
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern uint DragQueryFileW(IntPtr hDrop, uint iFile, StringBuilder? lpszFile, uint cch);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern int MultiByteToWideChar(
+        uint codePage,
+        uint dwFlags,
+        IntPtr lpMultiByteStr,
+        int cbMultiByte,
+        IntPtr lpWideCharStr,
+        int cchWideChar);
+}
+
+/// <summary>
+/// Keeps noisy machine dumps, pasted code/JSON/stack-traces, and synthetic attachment
+/// placeholders from polluting interpersonal long-term memory extractors (Profile,
+/// NaturalMemory, and interaction summaries) while preserving exact raw user turn
+/// identity for the current conversation and B1/review provenance checks.
+/// </summary>
+internal static class StructuredInputHygiene
+{
+    private static readonly Regex SyntheticAttachmentPattern = new(
+        @"^\[递过来一(?:张图|个小文件)：[^\]]+\]$",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex FencedCodeBlockPattern = new(
+        @"```[\s\S]*?```",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex StackOrMachineLinePattern = new(
+        @"^(?:at\s+[\w.<>$`]+\s*\(|in\s+[A-Za-z]:\\|Traceback \(most recent call last\):|File ""[^""]+"",\s*line\s+\d+|\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}|[\{\}\[\]],?$|\s*""[\w.\-\$]+""\s*:|[A-Za-z0-9+/=]{64,}$|(?:0x)?[0-9a-fA-F]{32,}$|(?:public|private|internal|protected|static|class|struct|interface|namespace|using|import|from|def|function|const|let|var|return|#include)\s+)",
+        RegexOptions.CultureInvariant);
+
+    public static bool IsSyntheticAttachmentPlaceholder(string? text) =>
+        !string.IsNullOrWhiteSpace(text) && SyntheticAttachmentPattern.IsMatch(text.Trim());
+
+    public static string ExtractNaturalPlayerProse(string? rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText)) return "";
+        string trimmed = rawText.Trim();
+        if (IsSyntheticAttachmentPlaceholder(trimmed)) return "";
+
+        string withoutFences = FencedCodeBlockPattern.Replace(trimmed, " ");
+        string[] lines = withoutFences.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        var kept = new List<string>(lines.Length);
+        foreach (string rawLine in lines)
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0) continue;
+            if (IsMachineOrCodeLine(line)) continue;
+            kept.Add(line);
+        }
+        return string.Join(" ", kept).Trim();
+    }
+
+    public static bool IsMachineOrCodeLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return true;
+        if (StackOrMachineLinePattern.IsMatch(line)) return true;
+        if (line.Length >= 180 && !line.Contains(' ') && !ContainsCjk(line)) return true;
+
+        int syntaxSymbols = 0;
+        int cjkOrLetters = 0;
+        foreach (char c in line)
+        {
+            if (c is '{' or '}' or '[' or ']' or ';' or '=' or '<' or '>' or '\\' or '|' or '$')
+                syntaxSymbols++;
+            else if (char.IsLetter(c))
+                cjkOrLetters++;
+        }
+        if (line.Length >= 16 && syntaxSymbols >= 5 && syntaxSymbols * 3 >= Math.Max(1, cjkOrLetters))
+            return true;
+        return false;
+    }
+
+    public static string SummarizeForInteractionLog(string? rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText)) return "";
+        string trimmed = rawText.Trim();
+        if (IsSyntheticAttachmentPlaceholder(trimmed))
+            return trimmed;
+
+        string prose = ExtractNaturalPlayerProse(trimmed);
+        bool strippedNoise = prose.Length + 24 < MemoryStore.Clean(trimmed).Length;
+        string summary = prose.Length > 0 ? prose : "[结构化代码或日志片段]";
+        if (summary.Length > 140)
+            summary = summary[..140] + "…";
+        if (strippedNoise && prose.Length > 0)
+            summary += " [附结构化片段]";
+        return summary;
+    }
+
+    private static bool ContainsCjk(string s)
+    {
+        foreach (char c in s)
+            if (c >= 0x4E00 && c <= 0x9FFF) return true;
+        return false;
+    }
 }

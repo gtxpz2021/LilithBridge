@@ -103,6 +103,8 @@ internal static partial class ActionExecutor
     private static float _nextStepAt;
     private static LilithActionType _lastReplayAction;
     private static float _lastReplayActionAt;
+    public static bool HasRecentAction(float now, float withinSeconds) =>
+        _lastReplayActionAt > 0f && now >= _lastReplayActionAt && (now - _lastReplayActionAt) < withinSeconds;
     private static readonly System.Random WaitingRng = new();
     private static float _nextWaitingAt;
     private static bool _waitingRequested;
