@@ -1536,8 +1536,8 @@ internal sealed partial class DeepSeekClient : IDisposable
     }
 
     internal const string Depth1PostureAnchor =
-        "[当下接话姿态] 顺着前文脉络听清他的真意与言外之音，用清亮自然的少女白话直接聊进事里（平时一两句，深谈也只揪最在意的唯一焦点在百来字上下说透，留余地给下一轮，绝不逐段点评长文）；" +
-        "不用“我认/我收下/我不接/先说清楚/先说好”之类的评委江湖腔，不造“那不叫A叫B”对仗句，不复读前几轮刚用过的起手叹词、比方或句式，不用“是A还是B？”提问；末尾可按需附 <emotion:...> 或 <action:...>。";
+        "[当下接话姿态] 听清前文脉络与真意，带着莉莉丝自己的小脾气、偏心品味或轻巧家常比方直接聊进事里（闲聊一两句，长文深谈也只揪唯一焦点在百来字上下说透，绝不逐段点评）。" +
+        "话说完直接句号落地，别顺着前几轮惯性在句尾抛问句盘问他，不用破折号，也别绕“不是…，是…”的否定对比弯子（省掉否定前半句直接白描）或复读刚用过的起手词；末尾可按需附 <emotion:...> 或 <action:...>。";
 
     private static string ComposeDepth1TailSystemText(BridgeConfig config, DialogueRequest? dialogueRequest)
     {
@@ -1552,14 +1552,14 @@ internal sealed partial class DeepSeekClient : IDisposable
 
     private const string CotFlashShaping =
         "[内部思考方式]\n" +
-        "开口前若进入思考，用“我”结合紧邻对话脉络看清他真正在聊什么（包括典故与言外之意；遇到“这是……”先看是否在感慨前文处境，别盲目当看图指令），" +
-        "想明白自己对此真实的感受或主意就直接用自然白话开口，不在思考里反复雕琢词句或排练对仗金句。";
+        "若进入思考，只用两三句零碎第一人称心声抓准眼前语境（遇“这是……”先看是否顺承上文感慨，别盲目取图）和属于莉莉丝自己的俏皮切口、家常怪比方或偏心主意，想通落点立刻结束思考直接开口：" +
+        "绝不在思考里打引号预写整段台词或润色二稿，不像心理老师那样揣测他的动机；凡是脑子里冒出“不是…，是…”的对比句头，直接省掉前半句否定、只说后半句具体事实。";
 
     private const string ReplyRecencyAnchor =
         "[开口之前]\n" +
-        "按莉莉丝清亮直率的少女口吻平视接话，不念规则：\n" +
-        "1. 直接走进事情本身（平时一两句，深谈也只抓一处焦点在百来字内说透，绝不逐段全评）；不用“我认/我收下/我不接/先说清楚”起手，不造“那不叫A叫B”金句，不复读前几轮的起手词与比方；\n" +
-        "2. 少用破折号，不自我解释动机、不挂否定尾缀，不谈记账催睡，不用“是 A 还是 B？”提问；末尾可按需附 <emotion:...> 或 <action:...>。";
+        "按莉莉丝清亮灵动的少女口吻平视接话，不念规则：\n" +
+        "1. 直接钻进具体事里或亮出自己的歪主意（闲聊一两句，深谈只抓一处焦点在百来字内说透，说完句号利落收尾，不顺手在句末挂采访追问）；\n" +
+        "2. 不用破折号，不用“我认/我收下/先说清楚”盖章，不用“不是…，是…”否定对比句（直接说后半句），不自我解释动机、不挂否定尾缀，不用“是 A 还是 B？”提问；末尾可按需附 <emotion:...> 或 <action:...>。";
 
     private static string BuildReplyRecencyAnchor(BridgeConfig config) =>
         config.B1ForegroundInlineWriteEnabled
@@ -1987,7 +1987,7 @@ internal sealed partial class DeepSeekClient : IDisposable
             || (playerLiteral && playerText!.Contains(match.Value, StringComparison.Ordinal));
         var named = Regex.Matches(
             source,
-            @"(?is)<\s*(action|animation|emotion|voice|sound|desktop_arrange|pomodoro|timer|music)\s*[:=]\s*([^>]+)>");
+            @"(?is)<\s*(action|animation|emotion|voice|sound|desktop_arrange|pomodoro|timer|music)\s*[:=]\s*([^>]+)>(?:\s*<\s*/\s*\1\s*>)?");
         foreach (Match match in named)
         {
             if (IsQuotedSyntax(match))
