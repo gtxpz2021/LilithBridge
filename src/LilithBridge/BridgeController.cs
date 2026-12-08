@@ -168,7 +168,7 @@ internal sealed partial class BridgeController : MonoBehaviour
         _saveStatus.Destroy();
         _historyWindow.Destroy();
         _b1SelectionWindow.Destroy();
-        _choiceDirector.Destroy();
+        DisposeEmbodiedResources();
         NativeUiViewport.Clear();
         ActionExecutor.Clear();
         NativeWindowPeekDirector.Clear();

@@ -47,6 +47,7 @@ internal static class NativeWidgetBridge
                 parts.Add($"番茄钟运行中（阶段={phase}，剩余 {rem}，已完成 {completed} 轮）");
             }
         }
+        catch (TypeInitializationException) { return ""; }
         catch { /* Offline or native singleton not ready. */ }
 
         try

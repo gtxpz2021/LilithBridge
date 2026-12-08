@@ -18,7 +18,37 @@ internal sealed partial class BridgeController
     private bool _midSessionLingerFiredSincePlayerActivity;
     private float _nextAmbushPollAt;
     private float _nextPlacementSampleAt;
+    private float _nextRoomScanAt;
+    private float _nextStageEventPollAt;
+    private bool _stageEventPollInFlight;
     private float _lastIconNudgeSucceededAt = float.NegativeInfinity;
+    private LilithRoomSandbox? _roomSandbox;
+    private LilithStageClient? _stageClient;
+    private WorkbenchExoskeletonClient? _workbenchClient;
+    private bool _workbenchProbeInFlight;
+
+    [HideFromIl2Cpp]
+    private LilithRoomSandbox EnsureRoomSandbox()
+    {
+        if (_roomSandbox == null)
+        {
+            string root = DataPaths.Root();
+            _roomSandbox = new LilithRoomSandbox(root);
+            _stageClient = new LilithStageClient(root, _roomSandbox.RootPath);
+            _workbenchClient = new WorkbenchExoskeletonClient(root);
+        }
+        return _roomSandbox;
+    }
+
+    [HideFromIl2Cpp]
+    internal void DisposeEmbodiedResources()
+    {
+        _choiceDirector.Destroy();
+        try { _stageClient?.Dispose(); } catch { }
+        try { _workbenchClient?.Dispose(); } catch { }
+        _stageClient = null;
+        _workbenchClient = null;
+    }
 
     [HideFromIl2Cpp]
     internal LilithChoiceDirector ChoiceDirector => _choiceDirector;
@@ -43,6 +73,13 @@ internal sealed partial class BridgeController
             owner.ScheduleAmbushHandler = (delay, note, fromImpulse) => HandleScheduleAmbushToolCall(delay, note, fromImpulse);
         owner.WebForageHandler = (args, ct) => _client.ExecuteWebForageAsync(owner.RequestConfig, args, ct);
         owner.StageActHandler = (args, ct) => ExecuteStageActOnMainThreadAsync(owner, args, ct);
+        LilithRoomSandbox room = EnsureRoomSandbox();
+        owner.RoomReadHandler = path => HandleRoomReadToolCall(room, path);
+        owner.RoomWriteHandler = (path, content) => HandleRoomWriteToolCall(room, path, content);
+        owner.RoomPreviewHandler = (path, ct) => HandleRoomStageToolCallAsync(room, path, "", 380, 320, present: false, ct);
+        owner.RoomPresentHandler = (path, title, w, h, ct) => HandleRoomStageToolCallAsync(room, path, title, w, h, present: true, ct);
+        if (_config.WorkbenchEnabled && _workbenchClient?.IsHealthyOnline == true)
+            owner.WorkbenchDelegateHandler = (args, ct) => HandleWorkbenchDelegateAsync(args, ct);
     }
 
     [HideFromIl2Cpp]
@@ -306,6 +343,63 @@ internal sealed partial class BridgeController
             _nextPlacementSampleAt = now + 2.0f;
             _sessionState.ScreenPlacementLine = SpatialStageDirector.CaptureLivePlacementLine(_sessionState.ForegroundApp);
         }
+        if (_systemReady && _config.EmbodiedVerbsEnabled && now >= _nextRoomScanAt)
+        {
+            _nextRoomScanAt = now + 15.0f;
+            try
+            {
+                LilithRoomSandbox room = EnsureRoomSandbox();
+                RoomDiffResult diff = room.ScanForPlayerChanges();
+                if (diff.HasChanges)
+                {
+                    _sessionState.RoomDynamicNotice = diff.SingleLineSummary;
+                    NativeEventLog.Trace("room.diff_detected", "mod", "player", diff.SingleLineSummary);
+                }
+            }
+            catch { }
+        }
+        if (_systemReady && _stageClient != null && !_stageEventPollInFlight && now >= _nextStageEventPollAt)
+        {
+            _nextStageEventPollAt = now + 2.5f;
+            _stageEventPollInFlight = true;
+            LilithStageClient clientRef = _stageClient;
+            Task.Run(async () =>
+            {
+                try
+                {
+                    var events = await clientRef.PollEventsAsync(CancellationToken.None).ConfigureAwait(false);
+                    if (events.Count > 0)
+                    {
+                        var latest = events[^1];
+                        string line = $"[微舞台互动] 玩家在你桌角小舞台里触发了「{latest.Event}」"
+                            + (latest.Detail.Length > 0 ? $"：{latest.Detail}" : "");
+                        _mainThread.Enqueue(() =>
+                        {
+                            _sessionState.RoomDynamicNotice = line;
+                            NativeEventLog.Trace("room.stage_interaction", "mod", "player", line);
+                        });
+                    }
+                }
+                catch { }
+                finally { _stageEventPollInFlight = false; }
+            });
+        }
+        if (_systemReady && _config.WorkbenchEnabled && !_workbenchProbeInFlight)
+        {
+            EnsureRoomSandbox();
+            if (_workbenchClient != null && _workbenchClient.ShouldProbeNow(DateTimeOffset.UtcNow))
+            {
+                _workbenchProbeInFlight = true;
+                BridgeConfig cfgSnap = _config;
+                WorkbenchExoskeletonClient wbRef = _workbenchClient;
+                Task.Run(async () =>
+                {
+                    try { await wbRef.ProbeHealthAsync(cfgSnap, CancellationToken.None).ConfigureAwait(false); }
+                    catch { }
+                    finally { _workbenchProbeInFlight = false; }
+                });
+            }
+        }
 
         if (!_systemReady || !_config.EmbodiedVerbsEnabled || !_config.ProactiveEnabled)
             return;
@@ -425,6 +519,141 @@ internal sealed partial class BridgeController
                 _lastDismissedChoiceNote = resolution.StageContextNote;
                 break;
         }
+    }
+
+    [HideFromIl2Cpp]
+    private static string HandleRoomReadToolCall(LilithRoomSandbox room, string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            var files = room.ListFiles();
+            return ReviewContext.Serialize(new
+            {
+                source = "lilith_room_airlock",
+                status = "listed",
+                files,
+                meaning = "以上是你小房间 LilithRoom/ 当前的文件清单。"
+            });
+        }
+        RoomReadResult res = room.ReadFile(path, markDraftReviewed: true);
+        if (!res.Ok)
+        {
+            return ReviewContext.Serialize(new
+            {
+                source = "lilith_room_airlock",
+                status = res.Status,
+                path = res.RelativePath,
+                error = res.Error
+            });
+        }
+        return ReviewContext.Serialize(new
+        {
+            source = "lilith_room_airlock",
+            status = "ok",
+            path = res.RelativePath,
+            is_image = res.IsImage,
+            bytes = res.ByteSize,
+            sha256 = res.Sha256,
+            content = res.TextContent,
+            meaning = "读取完毕（仅限本轮工具上下文参考，不会污染长期用户画像）。"
+        });
+    }
+
+    [HideFromIl2Cpp]
+    private static string HandleRoomWriteToolCall(LilithRoomSandbox room, string path, string content)
+    {
+        RoomWriteResult res = room.WriteText(path, content, author: "lilith");
+        if (res.Ok)
+            NativeEventLog.Trace("room.write", "mod", "lilith", res.RelativePath, $"bytes={res.ByteSize}");
+        return ReviewContext.Serialize(new
+        {
+            source = "lilith_room_airlock",
+            status = res.Status,
+            path = res.RelativePath,
+            bytes = res.ByteSize,
+            error = res.Error,
+            meaning = res.Ok
+                ? "已写入你的 LilithRoom 沙盒；若是 .html/.svg，可先调 room_preview 离屏看渲染效果，或直接调 room_present 端上桌角。"
+                : "写入被沙盒拒绝：" + res.Error
+        });
+    }
+
+    [HideFromIl2Cpp]
+    private async Task<(string Receipt, VisionImage? Preview)> HandleRoomStageToolCallAsync(
+        LilithRoomSandbox room, string path, string title, int width, int height, bool present, CancellationToken token)
+    {
+        if (present)
+        {
+            if (!room.CanPresentFile(path, out string normRel, out _, out string rejectReason))
+            {
+                string msg = rejectReason == "draft_must_be_reviewed_before_present"
+                    ? "这是外部工坊放在 drafts/ 的草稿，请先自己调用 room_read 或 room_preview 过目/改写后再端上桌面。"
+                    : "无法展示该文件：" + rejectReason;
+                return (ReviewContext.Serialize(new
+                {
+                    source = "lilith_room_airlock",
+                    status = rejectReason == "draft_must_be_reviewed_before_present" ? "review_required" : "rejected",
+                    reason = rejectReason,
+                    path = normRel,
+                    meaning = msg
+                }), null);
+            }
+            path = normRel;
+        }
+        else
+        {
+            if (!room.ResolveSafePath(path, forWrite: false, out string fullPath, out string normRel, out string pathErr))
+                return (ReviewContext.Serialize(new { source = "lilith_room_airlock", status = "rejected", reason = pathErr }), null);
+            if (!LilithRoomSandbox.IsPresentablePath(normRel) || !File.Exists(fullPath))
+                return (ReviewContext.Serialize(new { source = "lilith_room_airlock", status = "rejected", reason = "html_or_svg_file_not_found" }), null);
+            room.MarkDraftReviewed(normRel);
+            path = normRel;
+        }
+
+        if (_stageClient == null)
+            return (ReviewContext.Serialize(new { source = "lilith_room_airlock", status = "webview2_runtime_missing", meaning = "微舞台不可用，仅保留文件读写。" }), null);
+
+        StageRenderResult render = present
+            ? await _stageClient.PresentAsync(path, title, width, height, token).ConfigureAwait(false)
+            : await _stageClient.PreviewAsync(path, token).ConfigureAwait(false);
+
+        NativeEventLog.Trace(present ? "room.present" : "room.preview", "mod", "lilith",
+            path, $"status={render.Status};js_errors={render.JsErrors.Length};preview={render.PreviewCaptured}");
+
+        string receipt = ReviewContext.Serialize(new
+        {
+            source = "lilith_room_airlock",
+            status = render.Status,
+            reason = render.Reason,
+            path,
+            js_errors = render.JsErrors,
+            preview_captured = render.PreviewCaptured,
+            meaning = render.Ok
+                ? (render.JsErrors.Length > 0
+                    ? "已渲染，但检测到 JS 运行时报错（见 js_errors），请结合预览图自己修好或拿来调侃。"
+                    : (present ? "已端上桌角微舞台（无抢焦点），玩家现在可以点着玩了。" : "离屏渲染自检完毕，无 JS 报错。"))
+                : "微舞台当前不可用（" + render.Status + "），你的文件仍完好保存在 LilithRoom/ 里，请勿假装已经弹窗展示。"
+        });
+        return (receipt, render.PreviewImage);
+    }
+
+    [HideFromIl2Cpp]
+    private async Task<string> HandleWorkbenchDelegateAsync(WorkbenchDelegateArgs args, CancellationToken token)
+    {
+        EnsureRoomSandbox();
+        if (_workbenchClient == null)
+            return ReviewContext.Serialize(new { status = "offline", reason = "workbench_unavailable" });
+        WorkbenchJobResult job = await _workbenchClient.SubmitJobAsync(_config, args, token).ConfigureAwait(false);
+        return ReviewContext.Serialize(new
+        {
+            status = job.Status,
+            job_id = job.JobId,
+            draft_path = job.DraftRelativePath,
+            reason = job.Reason,
+            meaning = job.Ok
+                ? $"已委托本地工坊在 {job.DraftRelativePath} 起草；完成后记得先调 room_read 或 room_preview 自己过目改写，再决定要不要 room_present。"
+                : "本地工坊离线或拒绝，未委派任务；你可以自己用 room_write 直接写。"
+        });
     }
 
     private static float SafeUnscaledTime()

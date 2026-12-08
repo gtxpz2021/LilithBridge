@@ -112,6 +112,8 @@ internal sealed partial class BridgeConfig
     public bool ProactiveEnabled { get; set; } = true;
     public bool EmbodiedVerbsEnabled { get; set; } = true;
     public int ChoiceTimeoutSeconds { get; set; } = 35;
+    public bool WorkbenchEnabled { get; set; } = false;
+    public string WorkbenchEndpoint { get; set; } = "http://127.0.0.1:6189";
     public string PacingPreset { get; set; } = "balanced";
     public bool AfterbeatEnabled { get; set; } = true;
     public int AfterbeatMinTurnGap { get; set; } = 5;
@@ -1235,6 +1237,7 @@ internal static partial class ConfigStore
             ReadSensoryConfig(config, root);
             ReadSttConfig(config, root);
             ReadTtsConfig(config, root);
+            ReadWorkbenchConfig(config, root);
         }
         catch
         {
@@ -1283,6 +1286,16 @@ internal static partial class ConfigStore
         {
             config.ThinkingEnabled = thinkingMode.GetString() is "enabled" or "on" or "true";
         }
+    }
+
+    internal static void ReadWorkbenchConfig(BridgeConfig config, JsonElement root)
+    {
+        if (!root.TryGetProperty("workbench", out JsonElement wb) || wb.ValueKind != JsonValueKind.Object)
+            return;
+        config.WorkbenchEnabled = ReadBoolean(wb, "enabled", config.WorkbenchEnabled);
+        string? ep = ReadString(wb, "endpoint");
+        if (!string.IsNullOrWhiteSpace(ep) && WorkbenchExoskeletonClient.IsLoopbackEndpoint(ep))
+            config.WorkbenchEndpoint = ep.Trim();
     }
 
     internal static void ReadAfterbeatConfig(BridgeConfig config, JsonElement dialogue)

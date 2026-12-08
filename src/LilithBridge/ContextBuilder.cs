@@ -401,6 +401,10 @@ internal static class ContextBuilder
                 placement = placement[..SpatialStageDirector.MaxPlacementLineChars];
             builder.AppendLine(placement);
         }
+        if (!string.IsNullOrWhiteSpace(state.RoomDynamicNotice))
+        {
+            builder.AppendLine(state.RoomDynamicNotice.Trim());
+        }
         if (ShouldIncludeDesktopIconCount(config, retrievalQuery))
         {
             try
@@ -719,6 +723,10 @@ internal static class ContextBuilder
             if (placement.Length > SpatialStageDirector.MaxPlacementLineChars)
                 placement = placement[..SpatialStageDirector.MaxPlacementLineChars];
             builder.AppendLine(placement);
+        }
+        if (!string.IsNullOrWhiteSpace(state.RoomDynamicNotice))
+        {
+            builder.AppendLine(state.RoomDynamicNotice.Trim());
         }
         if (ShouldIncludeDesktopIconCount(config, retrievalQuery))
         {

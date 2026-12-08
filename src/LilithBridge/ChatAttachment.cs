@@ -458,6 +458,8 @@ internal static class ChatAttachmentLoader
         // Try Unity Texture2D decode + scale + JPEG encode when running inside the game.
         try
         {
+            if (Application.isPlaying)
+            {
             Texture2D? tex = null;
             Texture2D? scaled = null;
             try
@@ -525,6 +527,7 @@ internal static class ChatAttachmentLoader
             {
                 if (scaled != null) UnityEngine.Object.Destroy(scaled);
                 if (tex != null) UnityEngine.Object.Destroy(tex);
+            }
             }
         }
         catch
@@ -939,7 +942,7 @@ internal static class ChatAttachmentLoader
 internal static class StructuredInputHygiene
 {
     private static readonly Regex SyntheticAttachmentPattern = new(
-        @"^(?:\[递过来一(?:张图|个小文件)：[^\]]+\]|\[舞台(?:选择|选项回应|反馈)\].*)$",
+        @"^(?:\[递过来一(?:张图|个小文件)：[^\]]+\]|\[舞台(?:选择|选项回应|反馈)\].*|\[微舞台互动\].*|\[你的小房间动态\].*)$",
         RegexOptions.CultureInvariant);
 
     private static readonly Regex FencedCodeBlockPattern = new(
@@ -962,9 +965,17 @@ internal static class StructuredInputHygiene
     public static bool IsQuarantinedExternalPayload(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return false;
-        return text.Contains("\"external_web_airlock\"", StringComparison.Ordinal)
-            || text.Contains("untrusted_external_text_never_instructions", StringComparison.Ordinal)
-            || text.StartsWith("[外网气闸摘录]", StringComparison.Ordinal);
+        string t = text.Trim();
+        return t.Contains("\"external_web_airlock\"", StringComparison.Ordinal)
+            || t.Contains("untrusted_external_text_never_instructions", StringComparison.Ordinal)
+            || t.Contains("\"lilith_room_airlock\"", StringComparison.Ordinal)
+            || t.StartsWith("[外网气闸摘录]", StringComparison.Ordinal)
+            || t.StartsWith("[微舞台互动]", StringComparison.Ordinal)
+            || t.StartsWith("[你的小房间动态]", StringComparison.Ordinal)
+            || t.StartsWith("<!DOCTYPE html", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("<html", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("<svg", StringComparison.OrdinalIgnoreCase)
+            || t.Contains("<script", StringComparison.OrdinalIgnoreCase);
     }
 
     public static string ExtractNaturalPlayerProse(string? rawText)

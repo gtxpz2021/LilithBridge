@@ -106,6 +106,7 @@ internal sealed class SessionState
     public bool PlayerRecentlyReturned { get; set; }
     public ForegroundAppInfo? ForegroundApp { get; set; }
     public string ScreenPlacementLine { get; set; } = "";
+    public string RoomDynamicNotice { get; set; } = "";
     public string LastUserText { get; set; } = "";
     public string LastAssistantText { get; set; } = "";
     public string LastUserEventId { get; set; } = "";

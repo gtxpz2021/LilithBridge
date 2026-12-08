@@ -7,13 +7,14 @@ using System.Threading.Tasks;
 namespace LilithBridge;
 
 // Kept only inside a completion transaction; never persisted as character state.
-internal enum NativeToolKind { Screen, Review, RejectAll, MethodManage, MethodRead, WorkReference, ExpressionYield, RevisitAction, PresentChoices, ScheduleAmbush, WebForage, StageAct }
+internal enum NativeToolKind { Screen, Review, RejectAll, MethodManage, MethodRead, WorkReference, ExpressionYield, RevisitAction, PresentChoices, ScheduleAmbush, WebForage, StageAct, RoomRead, RoomWrite, RoomPreview, RoomPresent, WorkbenchDelegate }
 
 // Actual declarations of this single HTTP, never copied into another completion.
 internal sealed record NativeToolOffer(bool Screen, bool Review, ReviewProcess? StopTarget,
     ReviewProcess? Budget, bool SelectionAllowed, MethodOffer? Methods = null, bool WorkReference = false,bool Reconsider = false, bool Archive = false,
     bool ExpressionYield = false, ThoughtRevisitTarget[]? RevisitTargets = null,
-    bool PresentChoices = false, bool ScheduleAmbush = false, bool WebForage = false, bool StageAct = false);
+    bool PresentChoices = false, bool ScheduleAmbush = false, bool WebForage = false, bool StageAct = false,
+    bool RoomRead = false, bool RoomWrite = false, bool RoomPreview = false, bool RoomPresent = false, bool WorkbenchDelegate = false);
 internal sealed record RejectedToolCall(string Id, string Message, string Reason = "");
 
 internal sealed record PendingNativeCall(NativeToolKind Kind, string Id, JsonElement AssistantMessage,
@@ -21,7 +22,9 @@ internal sealed record PendingNativeCall(NativeToolKind Kind, string Id, JsonEle
     IReadOnlyList<RejectedToolCall>? RejectedExtras = null, ReviewProcess? DeclaredStopTarget = null,
     MethodAction? Method = null, MethodOffer? MethodSnapshot = null, string WorkQuery = "", ExpressionYieldArgs? Expression = null, ThoughtRevisitChoice? Revisit = null,
     LilithChoicePlan? ChoicePlan = null, int AmbushDelaySeconds = 0, string AmbushNote = "",
-    WebForageArgs? WebForage = null, StageActArgs? StageAct = null);
+    WebForageArgs? WebForage = null, StageActArgs? StageAct = null,
+    string RoomPath = "", string RoomContent = "", string RoomTitle = "", int RoomWidth = 380, int RoomHeight = 320,
+    WorkbenchDelegateArgs? Workbench = null);
 
 internal sealed partial class DeepSeekClient
 {
@@ -31,6 +34,93 @@ internal sealed partial class DeepSeekClient
     internal const string ScreenToolName = "capture_current_screen";
     internal const string PresentChoicesToolName = "present_choices";
     internal const string ScheduleAmbushToolName = "schedule_ambush";
+    internal const string RoomReadToolName = "room_read";
+    internal const string RoomWriteToolName = "room_write";
+    internal const string RoomPreviewToolName = "room_preview";
+    internal const string RoomPresentToolName = "room_present";
+
+    private static object RoomReadToolDefinition() => new
+    {
+        type = "function",
+        function = new
+        {
+            name = RoomReadToolName,
+            description = "查看你的沙盒小房间 LilithRoom/ 里的文件列表（不传 path）或读取某个文件的正文/改动（支持 creations/、clippings/、notes/、drafts/ 下的相对路径）。",
+            parameters = new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "可选，相对路径；留空则列出房间内所有文件" }
+                },
+                additionalProperties = false
+            }
+        }
+    };
+
+    private static object RoomWriteToolDefinition() => new
+    {
+        type = "function",
+        function = new
+        {
+            name = RoomWriteToolName,
+            description = "在你的沙盒小房间 LilithRoom/ 内创建或修改自包含小创作（支持 .html/.svg/.css/.js/.md/.txt/.json/.canvas，单文件<=256KB；HTML里可用 window.lilithStage.emit(event, detail) 回传玩家互动，严禁引用外部CDN网址）。",
+            parameters = new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "相对路径，如 creations/toy.html 或 notes/idea.md" },
+                    content = new { type = "string", description = "完整文件正文" }
+                },
+                required = new[] { "path", "content" },
+                additionalProperties = false
+            }
+        }
+    };
+
+    private static object RoomPreviewToolDefinition() => new
+    {
+        type = "function",
+        function = new
+        {
+            name = RoomPreviewToolName,
+            description = "在进程外断网沙盒浏览器中无窗口离屏渲染自检 LilithRoom 里的 .html/.svg，返回 JS 运行报错与渲染预览图，方便你先看有没有做歪再端出来。",
+            parameters = new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "相对路径，如 creations/toy.html 或 drafts/proto.html" }
+                },
+                required = new[] { "path" },
+                additionalProperties = false
+            }
+        }
+    };
+
+    private static object RoomPresentToolDefinition() => new
+    {
+        type = "function",
+        function = new
+        {
+            name = RoomPresentToolName,
+            description = "把你在 LilithRoom/ 做好的单文件 .html/.svg 小玩具放到桌角断网微舞台浮窗给玩家把玩（不抢焦点、可随时关掉，并返回 JS 报错与渲染缩略图）。drafts/ 中的外部草稿须先 room_read 或 room_preview 过目。",
+            parameters = new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "相对路径，如 creations/clock.html" },
+                    title = new { type = "string", description = "可选，浮窗小标题（<=32字）" },
+                    width = new { type = "integer", description = "可选，宽度 240..560（默认 380）" },
+                    height = new { type = "integer", description = "可选，高度 180..480（默认 320）" }
+                },
+                required = new[] { "path" },
+                additionalProperties = false
+            }
+        }
+    };
 
     private static object PresentChoicesToolDefinition() => new
     {
@@ -147,7 +237,17 @@ internal sealed partial class DeepSeekClient
         if (webForage) tools.Add(DeepSeekWebForage.ToolDefinition());
         bool stageAct = request.StageActHandler != null && !request.IsCancelled;
         if (stageAct) tools.Add(SpatialStageDirector.ToolDefinition());
-        offer = new NativeToolOffer(screen, review && (newReviewRead || retainedResult.Length > 0 || stop != null), stop, request.ReviewBudget, request.CanChooseNativeTool, autonomous ? null : request.MethodHttpOffer, workReference, Reconsider: review && request.CanStartReviewReconsider, Archive: newReviewRead && request.ReviewStore?.HasLegacyArchive == true, ExpressionYield: expressionYield, RevisitTargets: revisitTargets, PresentChoices: presentChoices, ScheduleAmbush: scheduleAmbush, WebForage: webForage, StageAct: stageAct);
+        bool roomRead = request.RoomReadHandler != null && !request.IsCancelled;
+        if (roomRead) tools.Add(RoomReadToolDefinition());
+        bool roomWrite = request.RoomWriteHandler != null && !request.IsCancelled;
+        if (roomWrite) tools.Add(RoomWriteToolDefinition());
+        bool roomPreview = request.RoomPreviewHandler != null && !request.IsCancelled;
+        if (roomPreview) tools.Add(RoomPreviewToolDefinition());
+        bool roomPresent = request.RoomPresentHandler != null && !request.IsCancelled;
+        if (roomPresent) tools.Add(RoomPresentToolDefinition());
+        bool workbench = request.WorkbenchDelegateHandler != null && !request.IsCancelled;
+        if (workbench) tools.Add(WorkbenchExoskeletonClient.ToolDefinition());
+        offer = new NativeToolOffer(screen, review && (newReviewRead || retainedResult.Length > 0 || stop != null), stop, request.ReviewBudget, request.CanChooseNativeTool, autonomous ? null : request.MethodHttpOffer, workReference, Reconsider: review && request.CanStartReviewReconsider, Archive: newReviewRead && request.ReviewStore?.HasLegacyArchive == true, ExpressionYield: expressionYield, RevisitTargets: revisitTargets, PresentChoices: presentChoices, ScheduleAmbush: scheduleAmbush, WebForage: webForage, StageAct: stageAct, RoomRead: roomRead, RoomWrite: roomWrite, RoomPreview: roomPreview, RoomPresent: roomPresent, WorkbenchDelegate: workbench);
         return tools.ToArray();
     }
 
@@ -753,6 +853,121 @@ internal sealed partial class DeepSeekClient
             envelope.Response.Outcome = "accepted_tool_call";
             return "";
         }
+        if (toolName == RoomReadToolName)
+        {
+            if (!offer.RoomRead || request.RoomReadHandler == null)
+                return RejectCompletion(envelope, "rejected_tool_request", "room_read was not declared for this HTTP");
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            string rPath = "";
+            string rErr = "";
+            try
+            {
+                using var doc = JsonDocument.Parse(args.GetString()!);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) rErr = "arguments must be an object";
+                else if (doc.RootElement.TryGetProperty("path", out var pe) && pe.ValueKind != JsonValueKind.Null)
+                {
+                    if (pe.ValueKind != JsonValueKind.String) rErr = "path must be a string";
+                    else rPath = pe.GetString() ?? "";
+                }
+            }
+            catch (JsonException) { rErr = "arguments were not valid JSON"; }
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.RoomRead, id.GetString()!, message.Clone(),
+                Error: rErr.Length > 0 ? "invalid_arguments:" + rErr : "", RejectedExtras: extras, RoomPath: rPath);
+            envelope.Response.Outcome = rErr.Length > 0 ? "accepted_tool_call_invalid" : "accepted_tool_call";
+            return "";
+        }
+        if (toolName == RoomWriteToolName)
+        {
+            if (!offer.RoomWrite || request.RoomWriteHandler == null)
+                return RejectCompletion(envelope, "rejected_tool_request", "room_write was not declared for this HTTP");
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            string wPath = "", wContent = "", wErr = "";
+            try
+            {
+                using var doc = JsonDocument.Parse(args.GetString()!);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) wErr = "arguments must be an object";
+                else if (!doc.RootElement.TryGetProperty("path", out var pe) || pe.ValueKind != JsonValueKind.String) wErr = "path is required";
+                else if (!doc.RootElement.TryGetProperty("content", out var ce) || ce.ValueKind != JsonValueKind.String) wErr = "content is required";
+                else { wPath = pe.GetString() ?? ""; wContent = ce.GetString() ?? ""; }
+            }
+            catch (JsonException) { wErr = "arguments were not valid JSON"; }
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.RoomWrite, id.GetString()!, message.Clone(),
+                Error: wErr.Length > 0 ? "invalid_arguments:" + wErr : "", RejectedExtras: extras, RoomPath: wPath, RoomContent: wContent);
+            envelope.Response.Outcome = wErr.Length > 0 ? "accepted_tool_call_invalid" : "accepted_tool_call";
+            return "";
+        }
+        if (toolName == RoomPreviewToolName)
+        {
+            if (!offer.RoomPreview || request.RoomPreviewHandler == null)
+                return RejectCompletion(envelope, "rejected_tool_request", "room_preview was not declared for this HTTP");
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            string pPath = "", pErr = "";
+            try
+            {
+                using var doc = JsonDocument.Parse(args.GetString()!);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) pErr = "arguments must be an object";
+                else if (!doc.RootElement.TryGetProperty("path", out var pe) || pe.ValueKind != JsonValueKind.String) pErr = "path is required";
+                else pPath = pe.GetString() ?? "";
+            }
+            catch (JsonException) { pErr = "arguments were not valid JSON"; }
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.RoomPreview, id.GetString()!, message.Clone(),
+                Error: pErr.Length > 0 ? "invalid_arguments:" + pErr : "", RejectedExtras: extras, RoomPath: pPath);
+            envelope.Response.Outcome = pErr.Length > 0 ? "accepted_tool_call_invalid" : "accepted_tool_call";
+            return "";
+        }
+        if (toolName == RoomPresentToolName)
+        {
+            if (!offer.RoomPresent || request.RoomPresentHandler == null)
+                return RejectCompletion(envelope, "rejected_tool_request", "room_present was not declared for this HTTP");
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            string prPath = "", prTitle = "", prErr = "";
+            int prW = 380, prH = 320;
+            try
+            {
+                using var doc = JsonDocument.Parse(args.GetString()!);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) prErr = "arguments must be an object";
+                else if (!doc.RootElement.TryGetProperty("path", out var pe) || pe.ValueKind != JsonValueKind.String) prErr = "path is required";
+                else
+                {
+                    prPath = pe.GetString() ?? "";
+                    if (doc.RootElement.TryGetProperty("title", out var te) && te.ValueKind == JsonValueKind.String) prTitle = te.GetString() ?? "";
+                    if (doc.RootElement.TryGetProperty("width", out var we) && we.TryGetInt32(out int wi)) prW = Math.Clamp(wi, 240, 560);
+                    if (doc.RootElement.TryGetProperty("height", out var he) && he.TryGetInt32(out int hi)) prH = Math.Clamp(hi, 180, 480);
+                }
+            }
+            catch (JsonException) { prErr = "arguments were not valid JSON"; }
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.RoomPresent, id.GetString()!, message.Clone(),
+                Error: prErr.Length > 0 ? "invalid_arguments:" + prErr : "", RejectedExtras: extras, RoomPath: prPath, RoomTitle: prTitle, RoomWidth: prW, RoomHeight: prH);
+            envelope.Response.Outcome = prErr.Length > 0 ? "accepted_tool_call_invalid" : "accepted_tool_call";
+            return "";
+        }
+        if (toolName == WorkbenchExoskeletonClient.ToolName)
+        {
+            if (!offer.WorkbenchDelegate || request.WorkbenchDelegateHandler == null)
+                return RejectCompletion(envelope, "rejected_tool_request", "workbench_delegate was not declared for this HTTP");
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            if (!WorkbenchExoskeletonClient.TryParseArguments(args.GetString()!, out WorkbenchDelegateArgs? wbArgs, out string wbErr))
+            {
+                envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.WorkbenchDelegate, id.GetString()!, message.Clone(),
+                    Error: "invalid_arguments:" + wbErr, RejectedExtras: extras);
+                envelope.Response.Outcome = "accepted_tool_call_invalid";
+                return "";
+            }
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.WorkbenchDelegate, id.GetString()!, message.Clone(),
+                RejectedExtras: extras, Workbench: wbArgs);
+            envelope.Response.Outcome = "accepted_tool_call";
+            return "";
+        }
         if (toolName == ScreenToolName)
         {
             if (!offer.Screen || !request.ScreenshotNative || !request.CanRequestScreen)
@@ -1089,6 +1304,59 @@ internal sealed partial class DeepSeekClient
                     {
                         request.StageActCalledThisTurn = true;
                         receipt = await request.StageActHandler!(call.StageAct, token).ConfigureAwait(false);
+                    }
+                    messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
+                    continue;
+                }
+                if (call.Kind is NativeToolKind.RoomRead or NativeToolKind.RoomWrite or NativeToolKind.RoomPreview or NativeToolKind.RoomPresent)
+                {
+                    if (call.Error.Length > 0)
+                    {
+                        messages.Add(new { role = "tool", tool_call_id = call.Id, content = ReviewContext.Serialize(new { status = "invalid_arguments", reason = ReviewErrorReason(call.Error) }) });
+                        continue;
+                    }
+                    if (request.RoomCallsThisTurn >= 4)
+                    {
+                        messages.Add(new { role = "tool", tool_call_id = call.Id, content = ReviewContext.Serialize(new { status = "limit_reached", reason = "max_room_calls_per_turn" }) });
+                        continue;
+                    }
+                    request.RoomCallsThisTurn++;
+                    if (call.Kind == NativeToolKind.RoomRead)
+                    {
+                        string receipt = request.RoomReadHandler!(call.RoomPath);
+                        messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
+                        continue;
+                    }
+                    if (call.Kind == NativeToolKind.RoomWrite)
+                    {
+                        string receipt = request.RoomWriteHandler!(call.RoomPath, call.RoomContent);
+                        messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
+                        continue;
+                    }
+                    (string stageReceipt, VisionImage? previewImg) = call.Kind == NativeToolKind.RoomPreview
+                        ? await request.RoomPreviewHandler!(call.RoomPath, token).ConfigureAwait(false)
+                        : await request.RoomPresentHandler!(call.RoomPath, call.RoomTitle, call.RoomWidth, call.RoomHeight, token).ConfigureAwait(false);
+                    bool attachPreview = previewImg is { DataUrl.Length: > 0 } && DeepSeekModels.AllowsImages(config);
+                    messages.Add(new
+                    {
+                        role = "tool",
+                        tool_call_id = call.Id,
+                        content = attachPreview ? (object)BuildImageContent(stageReceipt, new[] { previewImg! }) : stageReceipt
+                    });
+                    if (attachPreview) imageAttached = true;
+                    continue;
+                }
+                if (call.Kind == NativeToolKind.WorkbenchDelegate)
+                {
+                    string receipt;
+                    if (call.Error.Length > 0 || call.Workbench == null)
+                        receipt = ReviewContext.Serialize(new { status = "invalid_arguments", reason = ReviewErrorReason(call.Error) });
+                    else if (request.WorkbenchCalledThisTurn)
+                        receipt = ReviewContext.Serialize(new { status = "limit_reached", reason = "one_workbench_job_per_turn" });
+                    else
+                    {
+                        request.WorkbenchCalledThisTurn = true;
+                        receipt = await request.WorkbenchDelegateHandler!(call.Workbench, token).ConfigureAwait(false);
                     }
                     messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
                     continue;

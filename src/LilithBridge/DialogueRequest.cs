@@ -159,13 +159,23 @@ internal sealed partial class DialogueRequest : IDisposable
     internal Func<int, string, bool, string>? ScheduleAmbushHandler { get; set; }
     internal Func<WebForageArgs, CancellationToken, Task<string>>? WebForageHandler { get; set; }
     internal Func<StageActArgs, CancellationToken, Task<string>>? StageActHandler { get; set; }
+    internal Func<string?, string>? RoomReadHandler { get; set; }
+    internal Func<string, string, string>? RoomWriteHandler { get; set; }
+    internal Func<string, CancellationToken, Task<(string Receipt, VisionImage? Preview)>>? RoomPreviewHandler { get; set; }
+    internal Func<string, string, int, int, CancellationToken, Task<(string Receipt, VisionImage? Preview)>>? RoomPresentHandler { get; set; }
+    internal Func<WorkbenchDelegateArgs, CancellationToken, Task<string>>? WorkbenchDelegateHandler { get; set; }
     internal LilithChoicePlan? StagedChoicePlan { get; set; }
     internal bool PresentChoicesCalledThisTurn { get; set; }
     internal bool ScheduleAmbushCalledThisTurn { get; set; }
     internal int WebForageCallsThisTurn { get; set; }
     internal bool StageActCalledThisTurn { get; set; }
+    internal int RoomCallsThisTurn { get; set; }
+    internal bool WorkbenchCalledThisTurn { get; set; }
     internal bool HasEmbodiedVerbHandlers => PresentChoicesHandler != null || ScheduleAmbushHandler != null
-        || WebForageHandler != null || StageActHandler != null;
+        || WebForageHandler != null || StageActHandler != null
+        || RoomReadHandler != null || RoomWriteHandler != null
+        || RoomPreviewHandler != null || RoomPresentHandler != null
+        || WorkbenchDelegateHandler != null;
     internal bool DeliveryCompleted { get; set; }
     internal NativeMemoTarget? MemoAnnotationTarget { get; set; }
     internal B1Packet? B1Packet { get; set; }

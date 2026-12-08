@@ -140,6 +140,7 @@ internal sealed partial class BridgeController
                 dialogueRequest.BindGeneratedReplyMaterial(_memory,material,recallQuery,requestConfig));
         context += Environment.NewLine + _sessionState.VisualSupply.Describe(
             _memory.GetRequestHistorySelection(requestConfig, finalRequestHistory));
+        _sessionState.RoomDynamicNotice = "";
         try
         {
             ReflectionProjectionTrace.Write(

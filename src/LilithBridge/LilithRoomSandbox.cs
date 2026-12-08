@@ -1,0 +1,655 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace LilithBridge;
+
+internal sealed class RoomManifestEntry
+{
+    public string Sha256 { get; set; } = "";
+    public DateTimeOffset LastModifiedUtc { get; set; }
+    public string LastAuthor { get; set; } = "lilith";
+    public string ReportedSha256 { get; set; } = "";
+}
+
+internal sealed class RoomManifest
+{
+    public Dictionary<string, RoomManifestEntry> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+internal sealed record RoomWriteResult(bool Ok, string Status, string RelativePath, string Sha256, long ByteSize, string Error);
+
+internal sealed record RoomReadResult(bool Ok, string Status, string RelativePath, bool IsImage, string TextContent, long ByteSize, string Sha256, string Error);
+
+internal sealed record RoomDiffResult(bool HasChanges, string SingleLineSummary, IReadOnlyList<string> ModifiedByPlayer, IReadOnlyList<string> AddedByPlayer);
+
+/// <summary>
+/// Shared 7-layer WebView2 micro-stage airlock policy mirrored 1:1 with out-of-process LilithStageHost.
+/// </summary>
+internal static class StageAirlockPolicy
+{
+    public const string VirtualHost = "lilith.room";
+    public const int MaxWebMessageBytes = 1024;
+    public const string StrictCsp =
+        "default-src 'self' https://lilith.room 'unsafe-inline' data: blob:; " +
+        "connect-src https://lilith.room; frame-src 'none'; object-src 'none';";
+
+    /// <summary>
+    /// Layer 2 Airlock: Strictly allows ONLY https://lilith.room/...
+    /// Rejects external domains, 127.0.0.1 / localhost, LAN IPs, file://, ws://, wss://, http://, and spoofed hosts.
+    /// </summary>
+    public static bool IsAllowedResourceUri(string? rawUri)
+    {
+        if (string.IsNullOrWhiteSpace(rawUri))
+            return false;
+        if (!Uri.TryCreate(rawUri.Trim(), UriKind.Absolute, out Uri? uri))
+            return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!string.Equals(uri.Host, VirtualHost, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+            return false;
+        if (uri.Port != 443)
+            return false;
+        return true;
+    }
+
+    public static bool TrySanitizeWebMessage(string? rawJson, out string eventName, out string detail)
+    {
+        eventName = "";
+        detail = "";
+        if (string.IsNullOrWhiteSpace(rawJson))
+            return false;
+        if (Encoding.UTF8.GetByteCount(rawJson) > MaxWebMessageBytes)
+            return false;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(rawJson);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            if (!root.TryGetProperty("event", out JsonElement evEl) || evEl.ValueKind != JsonValueKind.String)
+                return false;
+            eventName = StripControlAndBrackets(evEl.GetString() ?? "", 64);
+            if (eventName.Length == 0) return false;
+            if (root.TryGetProperty("detail", out JsonElement detEl) && detEl.ValueKind == JsonValueKind.String)
+                detail = StripControlAndBrackets(detEl.GetString() ?? "", 240);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string StripControlAndBrackets(string raw, int maxLen)
+    {
+        var sb = new StringBuilder(Math.Min(raw.Length, maxLen));
+        foreach (char c in raw)
+        {
+            if (c < 0x20 || c == 0x7F) continue;
+            if (c == '<' || c == '>') continue;
+            sb.Append(c);
+            if (sb.Length >= maxLen) break;
+        }
+        return sb.ToString().Trim();
+    }
+}
+
+/// <summary>
+/// Canonical physical sandbox cage for LilithRoom/ plus tangible-continuity SHA-256 manifest diffing
+/// and drafts/ sovereignty review tracking.
+/// </summary>
+internal sealed class LilithRoomSandbox
+{
+    public const int MaxFileBytes = 256 * 1024;          // 256 KB per file
+    public const long MaxTotalRoomBytes = 32L * 1024 * 1024; // 32 MB total quota
+    public const int MaxReadTextChars = 24000;
+
+    private static readonly HashSet<string> WritableExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".html", ".svg", ".css", ".js", ".md", ".txt", ".json", ".canvas"
+    };
+
+    private static readonly HashSet<string> ReadOnlyImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp"
+    };
+
+    private static readonly HashSet<string> PresentableExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".html", ".svg"
+    };
+
+    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    private readonly object _lock = new();
+    private readonly string _canonicalRoot;
+    private readonly string _canonicalRootWithSep;
+    private readonly string _manifestPath;
+    private readonly Dictionary<string, string> _reviewedDraftHashes = new(StringComparer.OrdinalIgnoreCase);
+
+    public string RootPath => _canonicalRoot;
+    public string ManifestPath => _manifestPath;
+
+    public LilithRoomSandbox(string dataRoot)
+    {
+        if (string.IsNullOrWhiteSpace(dataRoot))
+            throw new ArgumentException("dataRoot is required", nameof(dataRoot));
+        string rawRoom = Path.Combine(dataRoot, "LilithRoom");
+        Directory.CreateDirectory(rawRoom);
+        _canonicalRoot = Path.GetFullPath(rawRoom).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        _canonicalRootWithSep = _canonicalRoot + Path.DirectorySeparatorChar;
+        _manifestPath = Path.Combine(Path.GetFullPath(dataRoot), "state", "lilith-room-manifest.json");
+        EnsureInitialLayout();
+    }
+
+    private void EnsureInitialLayout()
+    {
+        try
+        {
+            foreach (string sub in new[] { "creations", "clippings", "notes", "drafts" })
+                Directory.CreateDirectory(Path.Combine(_canonicalRoot, sub));
+            string readme = Path.Combine(_canonicalRoot, "notes", "README.txt");
+            if (!File.Exists(readme))
+            {
+                string text = "LilithRoom — 莉莉丝的小房间。\n你可以直接编辑这里的文件，或者丢一张小图片进来，她下次留意到变动时会发现。";
+                File.WriteAllText(readme, text, new UTF8Encoding(false));
+                lock (_lock)
+                {
+                    RoomManifest m = LoadManifestLocked();
+                    string hash = ComputeSha256(Encoding.UTF8.GetBytes(text));
+                    m.Files["notes/README.txt"] = new RoomManifestEntry
+                    {
+                        Sha256 = hash,
+                        ReportedSha256 = hash,
+                        LastModifiedUtc = DateTimeOffset.UtcNow,
+                        LastAuthor = "lilith"
+                    };
+                    SaveManifestLocked(m);
+                }
+            }
+        }
+        catch { }
+    }
+
+    public bool ResolveSafePath(string? relativePath, bool forWrite, out string fullPath, out string normalizedRel, out string error)
+    {
+        fullPath = "";
+        normalizedRel = "";
+        error = "";
+
+        if (string.IsNullOrWhiteSpace(relativePath))
+        {
+            error = "path_empty";
+            return false;
+        }
+        string raw = relativePath.Trim();
+        foreach (char c in raw)
+        {
+            if (c < 0x20 || c == 0x7F)
+            {
+                error = "control_char_blocked";
+                return false;
+            }
+        }
+        if (raw.StartsWith("\\\\", StringComparison.Ordinal) || raw.StartsWith("//", StringComparison.Ordinal))
+        {
+            error = "unc_path_blocked";
+            return false;
+        }
+        if (raw.Contains(':'))
+        {
+            error = "drive_or_stream_blocked";
+            return false;
+        }
+        if (Path.IsPathRooted(raw) || raw.StartsWith('\\') || raw.StartsWith('/'))
+        {
+            error = "absolute_path_blocked";
+            return false;
+        }
+
+        string[] segments = raw.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0 || segments.Length > 8)
+        {
+            error = "invalid_path_depth";
+            return false;
+        }
+
+        foreach (string seg in segments)
+        {
+            if (seg == "." || seg == ".." || seg.Contains("..", StringComparison.Ordinal))
+            {
+                error = "path_traversal_blocked";
+                return false;
+            }
+            string baseName = Path.GetFileNameWithoutExtension(seg);
+            if (ReservedDeviceNames.Contains(baseName))
+            {
+                error = "reserved_device_name_blocked";
+                return false;
+            }
+        }
+
+        normalizedRel = string.Join("/", segments);
+        string ext = Path.GetExtension(normalizedRel);
+        if (forWrite)
+        {
+            if (!WritableExtensions.Contains(ext))
+            {
+                error = "extension_not_allowed";
+                return false;
+            }
+        }
+        else
+        {
+            if (!WritableExtensions.Contains(ext) && !ReadOnlyImageExtensions.Contains(ext))
+            {
+                error = "extension_not_allowed";
+                return false;
+            }
+        }
+
+        string candidate;
+        try
+        {
+            candidate = Path.GetFullPath(Path.Combine(_canonicalRoot, normalizedRel.Replace('/', Path.DirectorySeparatorChar)));
+        }
+        catch
+        {
+            error = "invalid_path";
+            return false;
+        }
+
+        if (!candidate.StartsWith(_canonicalRootWithSep, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "escaped_root_blocked";
+            return false;
+        }
+
+        // Reject symlinks / junctions / reparse points along EVERY path segment from root to target!
+        if (HasReparsePointOnPath(candidate))
+        {
+            error = "reparse_point_blocked";
+            return false;
+        }
+
+        fullPath = candidate;
+        return true;
+    }
+
+    private bool HasReparsePointOnPath(string targetFullPath)
+    {
+        try
+        {
+            if (Directory.Exists(_canonicalRoot) && (File.GetAttributes(_canonicalRoot) & FileAttributes.ReparsePoint) != 0)
+                return true;
+
+            string trimmedTarget = targetFullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(trimmedTarget, _canonicalRoot, StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (!targetFullPath.StartsWith(_canonicalRootWithSep, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            string relative = targetFullPath[_canonicalRootWithSep.Length..];
+            string[] parts = relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+            string cursor = _canonicalRoot;
+            foreach (string part in parts)
+            {
+                cursor = Path.Combine(cursor, part);
+                if (File.Exists(cursor) || Directory.Exists(cursor))
+                {
+                    FileAttributes attrs = File.GetAttributes(cursor);
+                    if ((attrs & FileAttributes.ReparsePoint) != 0)
+                        return true;
+                }
+            }
+            return false;
+        }
+        catch
+        {
+            return true; // Fail closed.
+        }
+    }
+
+    public static bool IsPresentablePath(string normalizedRel) =>
+        PresentableExtensions.Contains(Path.GetExtension(normalizedRel));
+
+    public static bool IsDraftPath(string normalizedRel) =>
+        normalizedRel.StartsWith("drafts/", StringComparison.OrdinalIgnoreCase);
+
+    public RoomWriteResult WriteText(string relativePath, string content, string author = "lilith")
+    {
+        if (!ResolveSafePath(relativePath, forWrite: true, out string fullPath, out string normRel, out string error))
+            return new RoomWriteResult(false, "rejected", relativePath ?? "", "", 0, error);
+
+        byte[] bytes = new UTF8Encoding(false).GetBytes(content ?? "");
+        if (bytes.Length > MaxFileBytes)
+            return new RoomWriteResult(false, "quota_exceeded", normRel, "", bytes.Length, "file_exceeds_256kb_limit");
+
+        lock (_lock)
+        {
+            long existingSize = File.Exists(fullPath) ? new FileInfo(fullPath).Length : 0;
+            long currentTotal = ComputeTotalRoomBytesLocked();
+            if (currentTotal - existingSize + bytes.Length > MaxTotalRoomBytes)
+                return new RoomWriteResult(false, "quota_exceeded", normRel, "", bytes.Length, "room_exceeds_32mb_quota_please_clean_old_files");
+
+            string? parentDir = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(parentDir))
+                Directory.CreateDirectory(parentDir);
+
+            // Re-verify reparse points after directory creation.
+            if (HasReparsePointOnPath(fullPath))
+                return new RoomWriteResult(false, "rejected", normRel, "", 0, "reparse_point_blocked");
+
+            string tmp = fullPath + ".tmp";
+            File.WriteAllBytes(tmp, bytes);
+            File.Move(tmp, fullPath, overwrite: true);
+
+            string hash = ComputeSha256(bytes);
+            RoomManifest manifest = LoadManifestLocked();
+            manifest.Files[normRel] = new RoomManifestEntry
+            {
+                Sha256 = hash,
+                ReportedSha256 = string.Equals(author, "lilith", StringComparison.OrdinalIgnoreCase) ? hash : "",
+                LastModifiedUtc = DateTimeOffset.UtcNow,
+                LastAuthor = author
+            };
+            SaveManifestLocked(manifest);
+
+            if (IsDraftPath(normRel) && string.Equals(author, "lilith", StringComparison.OrdinalIgnoreCase))
+                _reviewedDraftHashes[normRel] = hash;
+
+            return new RoomWriteResult(true, "written", normRel, hash, bytes.Length, "");
+        }
+    }
+
+    public RoomReadResult ReadFile(string relativePath, bool markDraftReviewed = true)
+    {
+        if (!ResolveSafePath(relativePath, forWrite: false, out string fullPath, out string normRel, out string error))
+            return new RoomReadResult(false, "rejected", relativePath ?? "", false, "", 0, "", error);
+
+        if (!File.Exists(fullPath))
+            return new RoomReadResult(false, "not_found", normRel, false, "", 0, "", "file_not_found");
+
+        var fi = new FileInfo(fullPath);
+        string ext = Path.GetExtension(normRel);
+        bool isImage = ReadOnlyImageExtensions.Contains(ext);
+        if (!isImage && fi.Length > MaxFileBytes)
+            return new RoomReadResult(false, "too_large", normRel, false, "", fi.Length, "", "file_exceeds_256kb_limit");
+
+        byte[] bytes = File.ReadAllBytes(fullPath);
+        string hash = ComputeSha256(bytes);
+
+        lock (_lock)
+        {
+            if (markDraftReviewed && IsDraftPath(normRel))
+                _reviewedDraftHashes[normRel] = hash;
+        }
+
+        if (isImage)
+            return new RoomReadResult(true, "ok", normRel, true, $"[图片文件：{normRel}，大小 {bytes.Length} 字节]", bytes.Length, hash, "");
+
+        string text = Encoding.UTF8.GetString(bytes);
+        if (text.Length > MaxReadTextChars)
+            text = text[..MaxReadTextChars] + "\n...[已截断]";
+        return new RoomReadResult(true, "ok", normRel, false, text, bytes.Length, hash, "");
+    }
+
+    public bool MarkDraftReviewed(string relativePath)
+    {
+        if (!ResolveSafePath(relativePath, forWrite: false, out string fullPath, out string normRel, out _))
+            return false;
+        if (!File.Exists(fullPath))
+            return false;
+        string hash = ComputeSha256(File.ReadAllBytes(fullPath));
+        lock (_lock)
+        {
+            _reviewedDraftHashes[normRel] = hash;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Sovereignty gate: external workbench outputs land in drafts/. Lilith MUST personally read
+    /// (room_read) or preview (room_preview) the current hash before room_present allows showing it.
+    /// </summary>
+    public bool CanPresentFile(string relativePath, out string normRel, out string fullPath, out string rejectReason)
+    {
+        rejectReason = "";
+        if (!ResolveSafePath(relativePath, forWrite: false, out fullPath, out normRel, out string pathErr))
+        {
+            rejectReason = pathErr;
+            return false;
+        }
+        if (!IsPresentablePath(normRel))
+        {
+            rejectReason = "only_html_or_svg_can_be_presented";
+            return false;
+        }
+        if (!File.Exists(fullPath))
+        {
+            rejectReason = "file_not_found";
+            return false;
+        }
+        if (IsDraftPath(normRel))
+        {
+            string currentHash = ComputeSha256(File.ReadAllBytes(fullPath));
+            lock (_lock)
+            {
+                if (!_reviewedDraftHashes.TryGetValue(normRel, out string? reviewedHash)
+                    || !string.Equals(reviewedHash, currentHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    rejectReason = "draft_must_be_reviewed_before_present";
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    public IReadOnlyList<object> ListFiles(string? subFolder = null)
+    {
+        var results = new List<object>();
+        string baseDir = _canonicalRoot;
+        if (!string.IsNullOrWhiteSpace(subFolder))
+        {
+            string cleanSub = subFolder.Trim().Replace('\\', '/').Trim('/');
+            if (cleanSub.Contains("..") || cleanSub.Contains(':'))
+                return results;
+            string cand = Path.GetFullPath(Path.Combine(_canonicalRoot, cleanSub));
+            if (!cand.StartsWith(_canonicalRootWithSep, StringComparison.OrdinalIgnoreCase) || HasReparsePointOnPath(cand) || !Directory.Exists(cand))
+                return results;
+            baseDir = cand;
+        }
+
+        lock (_lock)
+        {
+            RoomManifest manifest = LoadManifestLocked();
+            foreach (string file in EnumerateSafeFiles(baseDir))
+            {
+                string rel = file[_canonicalRootWithSep.Length..].Replace('\\', '/');
+                var fi = new FileInfo(file);
+                manifest.Files.TryGetValue(rel, out RoomManifestEntry? entry);
+                results.Add(new
+                {
+                    path = rel,
+                    bytes = fi.Length,
+                    last_author = entry?.LastAuthor ?? "player",
+                    modified_utc = fi.LastWriteTimeUtc.ToString("O")
+                });
+                if (results.Count >= 64) break;
+            }
+        }
+        return results;
+    }
+
+    /// <summary>
+    /// Scans LilithRoom/ against lilith-room-manifest.json to detect player-modified or player-added files.
+    /// Updates ReportedSha256 immediately so the exact same edit is never reported twice.
+    /// </summary>
+    public RoomDiffResult ScanForPlayerChanges(DateTimeOffset? nowUtc = null)
+    {
+        DateTimeOffset now = nowUtc ?? DateTimeOffset.UtcNow;
+        var modified = new List<string>();
+        var added = new List<string>();
+        var summaryBits = new List<string>();
+
+        lock (_lock)
+        {
+            RoomManifest manifest = LoadManifestLocked();
+            bool dirty = false;
+
+            foreach (string file in EnumerateSafeFiles(_canonicalRoot))
+            {
+                string rel = file[_canonicalRootWithSep.Length..].Replace('\\', '/');
+                string ext = Path.GetExtension(rel);
+                if (!WritableExtensions.Contains(ext) && !ReadOnlyImageExtensions.Contains(ext))
+                    continue;
+                var fi = new FileInfo(file);
+                if (fi.Length > 4L * 1024 * 1024) continue;
+
+                string hash = ComputeSha256(File.ReadAllBytes(file));
+                DateTimeOffset mtimeUtc = new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero);
+
+                if (manifest.Files.TryGetValue(rel, out RoomManifestEntry? entry))
+                {
+                    if (!string.Equals(entry.Sha256, hash, StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(entry.ReportedSha256, hash, StringComparison.OrdinalIgnoreCase))
+                    {
+                        bool wasLilithFile = string.Equals(entry.LastAuthor, "lilith", StringComparison.OrdinalIgnoreCase);
+                        modified.Add(rel);
+                        string ago = FormatRelativeMinutes(now - mtimeUtc);
+                        summaryBits.Add(wasLilithFile
+                            ? $"你上次留下的 {rel} 被他改动过了（{ago}）"
+                            : $"{rel} 刚被改动过（{ago}）");
+                        entry.Sha256 = hash;
+                        entry.ReportedSha256 = hash;
+                        entry.LastModifiedUtc = mtimeUtc;
+                        entry.LastAuthor = "player";
+                        dirty = true;
+                    }
+                }
+                else
+                {
+                    added.Add(rel);
+                    bool isImg = ReadOnlyImageExtensions.Contains(ext);
+                    summaryBits.Add(isImg ? $"新多了一张图片 {rel}" : $"新多了一个文件 {rel}");
+                    manifest.Files[rel] = new RoomManifestEntry
+                    {
+                        Sha256 = hash,
+                        ReportedSha256 = hash,
+                        LastModifiedUtc = mtimeUtc,
+                        LastAuthor = "player"
+                    };
+                    dirty = true;
+                }
+            }
+
+            if (dirty)
+                SaveManifestLocked(manifest);
+        }
+
+        if (summaryBits.Count == 0)
+            return new RoomDiffResult(false, "", modified, added);
+
+        string joined = string.Join("；另外", summaryBits.Take(3));
+        if (summaryBits.Count > 3)
+            joined += $"（共 {summaryBits.Count} 处变动）";
+        string line = $"[你的小房间动态] 发现 LilithRoom 里有变动：{joined}。需要看具体内容可调 room_read。";
+        return new RoomDiffResult(true, line, modified, added);
+    }
+
+    private static string FormatRelativeMinutes(TimeSpan delta)
+    {
+        if (delta.TotalSeconds < 90) return "刚刚";
+        if (delta.TotalMinutes < 60) return $"{(int)Math.Round(delta.TotalMinutes)} 分钟前";
+        if (delta.TotalHours < 24) return $"{(int)Math.Round(delta.TotalHours)} 小时前";
+        return $"{(int)Math.Round(delta.TotalDays)} 天前";
+    }
+
+    private IEnumerable<string> EnumerateSafeFiles(string dir)
+    {
+        var stack = new Stack<string>();
+        stack.Push(dir);
+        while (stack.Count > 0)
+        {
+            string cur = stack.Pop();
+            if (HasReparsePointOnPath(cur)) continue;
+            string[] files;
+            try { files = Directory.GetFiles(cur); }
+            catch { continue; }
+            foreach (string f in files)
+            {
+                if (f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                if (HasReparsePointOnPath(f)) continue;
+                yield return f;
+            }
+            string[] subDirs;
+            try { subDirs = Directory.GetDirectories(cur); }
+            catch { continue; }
+            foreach (string sd in subDirs)
+            {
+                if (!HasReparsePointOnPath(sd))
+                    stack.Push(sd);
+            }
+        }
+    }
+
+    private long ComputeTotalRoomBytesLocked()
+    {
+        long total = 0;
+        foreach (string f in EnumerateSafeFiles(_canonicalRoot))
+        {
+            try { total += new FileInfo(f).Length; }
+            catch { }
+        }
+        return total;
+    }
+
+    private RoomManifest LoadManifestLocked()
+    {
+        try
+        {
+            if (File.Exists(_manifestPath))
+            {
+                RoomManifest? m = JsonSerializer.Deserialize<RoomManifest>(File.ReadAllText(_manifestPath, Encoding.UTF8));
+                if (m != null)
+                {
+                    if (m.Files == null) m.Files = new(StringComparer.OrdinalIgnoreCase);
+                    return m;
+                }
+            }
+        }
+        catch { }
+        return new RoomManifest();
+    }
+
+    private void SaveManifestLocked(RoomManifest manifest)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(_manifestPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string tmp = _manifestPath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(manifest, DialogueMaterialEnvelope.DataJson), new UTF8Encoding(false));
+            File.Move(tmp, _manifestPath, overwrite: true);
+        }
+        catch { }
+    }
+
+    private static string ComputeSha256(byte[] data)
+    {
+        byte[] hash = SHA256.HashData(data);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+}
