@@ -461,6 +461,11 @@ internal sealed partial class BridgeController
             reply.DialogueRequest.DeliveryCompleted = true;
             ObserveSemanticTelemetry(reply);
         }
+        if (!reply.IsAfterbeat && !reply.IsLocalFallback && reply.Error.Length == 0
+            && (outcome == "completed" || reply.DeliveredText.Length > 0))
+        {
+            CommitDeliveredRoomChanges(reply);
+        }
         FinishNativeLinkage(reply, reply.DeliveredText.Length > 0 ? "shown_" + outcome : "unshown_" + outcome);
         SettleAiDelivery(reply);
         // Only a fully delivered completed turn may become a past-thought source.
@@ -530,7 +535,7 @@ internal sealed partial class BridgeController
             + ";delivered_chars=" + reply.DeliveredText.Length
             + ";shown_chunks=" + (delivery?.ShownChunks.Count ?? 0)
             + ";abandoned_chunks=" + (delivery?.AbandonedChunks ?? 0));
-        if (!reply.IsMemoryOperation)
+        if (!reply.IsMemoryOperation && !reply.SkipNaturalMemory)
             TryScheduleAutonomousMemoryExtraction(reply);
         if (!reply.IsMemoryOperation && !reply.IsLocalFallback && reply.Error.Length == 0
             && reply.DialogueRequest is { } deliveredRequest)

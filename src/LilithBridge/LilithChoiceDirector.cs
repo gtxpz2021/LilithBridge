@@ -355,9 +355,34 @@ internal sealed class LilithChoiceSession
         string stageNote = rewritten
             ? $"[舞台选项回应] 玩家在你给出的选项「{allLabels}」中点选了：「{eff}」（鼠标移上去被你划掉原项「{orig}」改成「{eff}」后，对方还是点了它）"
             : $"[舞台选项回应] 玩家在你给出的选项「{allLabels}」中点选了：「{eff}」";
-        string submission = $"[舞台选择] {eff}";
+        // Clean natural player utterance without synthetic machine brackets.
+        string submission = eff;
         return new LilithChoiceResolution(
             ChoiceOutcomeKind.Clicked, index, orig, eff, rewritten, allLabels, stageNote, submission);
+    }
+
+    public static LilithSceneEvent? BuildSceneEvent(LilithChoiceResolution? resolution)
+    {
+        if (resolution == null)
+            return null;
+        string? details = resolution.Outcome switch
+        {
+            ChoiceOutcomeKind.Clicked when resolution.WasRewrittenOnHover =>
+                $"选项原为『{resolution.OriginalLabel}』，鼠标移上去被划掉改成『{resolution.EffectiveLabel}』后对方还是点了",
+            ChoiceOutcomeKind.Clicked =>
+                $"在选项（{resolution.AllOriginalLabels}）里点了『{resolution.EffectiveLabel}』",
+            ChoiceOutcomeKind.TableFlipped =>
+                $"刚才弹出的选项（{resolution.AllOriginalLabels}）被对方直接按回车掀掉没选",
+            _ => null
+        };
+        if (string.IsNullOrEmpty(details))
+            return null;
+        return new LilithSceneEvent
+        {
+            Kind = SceneEventKind.StageChoiceInteraction,
+            Actor = "player",
+            Details = details
+        };
     }
 
     public LilithChoiceResolution? ResolveTableFlip()
@@ -396,6 +421,9 @@ internal sealed class LilithChoiceGateState
     public const float RespondedCooldownSeconds = 240f;
     public const float UnansweredTimeoutCooldownSeconds = 600f;
 
+    private int _minPlayerTurnGap = MinPlayerTurnGap;
+    private float _respondedCooldownSeconds = RespondedCooldownSeconds;
+    private float _unansweredTimeoutCooldownSeconds = UnansweredTimeoutCooldownSeconds;
     private bool _hasToken = true;
     private int _turnsSinceConsumed;
     private float _lastConsumedAt = float.NegativeInfinity;
@@ -404,6 +432,19 @@ internal sealed class LilithChoiceGateState
     public bool HasToken => _hasToken;
     public int TurnsSinceConsumed => _turnsSinceConsumed;
     public bool LastTimedOutUnanswered => _lastTimedOutUnanswered;
+    public int ConfiguredMinTurnGap => _minPlayerTurnGap;
+    public float ConfiguredCooldownSeconds => _respondedCooldownSeconds;
+    public float ConfiguredTimeoutBackoffSeconds => _unansweredTimeoutCooldownSeconds;
+
+    public void Configure(int minTurns, float cooldownSeconds, float timeoutBackoffSeconds)
+    {
+        _minPlayerTurnGap = Math.Clamp(minTurns, 1, 30);
+        _respondedCooldownSeconds = Math.Clamp(cooldownSeconds, 30f, 3600f);
+        _unansweredTimeoutCooldownSeconds = Math.Clamp(timeoutBackoffSeconds, _respondedCooldownSeconds, 7200f);
+    }
+
+    public void ApplyConfig(int minTurns, float cooldownSeconds, float timeoutBackoffSeconds)
+        => Configure(minTurns, cooldownSeconds, timeoutBackoffSeconds);
 
     public bool CanPresent(float now)
     {
@@ -411,12 +452,12 @@ internal sealed class LilithChoiceGateState
         return _hasToken;
     }
 
-    public int RemainingTurns => _hasToken ? 0 : Math.Max(0, MinPlayerTurnGap - _turnsSinceConsumed);
+    public int RemainingTurns => _hasToken ? 0 : Math.Max(0, _minPlayerTurnGap - _turnsSinceConsumed);
 
     public float RemainingCooldownSeconds(float now)
     {
         if (_hasToken) return 0f;
-        float required = _lastTimedOutUnanswered ? UnansweredTimeoutCooldownSeconds : RespondedCooldownSeconds;
+        float required = _lastTimedOutUnanswered ? _unansweredTimeoutCooldownSeconds : _respondedCooldownSeconds;
         return Math.Max(0f, required - (now - _lastConsumedAt));
     }
 
@@ -449,9 +490,9 @@ internal sealed class LilithChoiceGateState
     {
         if (_hasToken)
             return;
-        if (_turnsSinceConsumed < MinPlayerTurnGap)
+        if (_turnsSinceConsumed < _minPlayerTurnGap)
             return;
-        float required = _lastTimedOutUnanswered ? UnansweredTimeoutCooldownSeconds : RespondedCooldownSeconds;
+        float required = _lastTimedOutUnanswered ? _unansweredTimeoutCooldownSeconds : _respondedCooldownSeconds;
         if (now - _lastConsumedAt >= required)
             _hasToken = true;
     }

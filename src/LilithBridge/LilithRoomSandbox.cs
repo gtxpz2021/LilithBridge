@@ -27,78 +27,9 @@ internal sealed record RoomReadResult(bool Ok, string Status, string RelativePat
 
 internal sealed record RoomDiffResult(bool HasChanges, string SingleLineSummary, IReadOnlyList<string> ModifiedByPlayer, IReadOnlyList<string> AddedByPlayer);
 
-/// <summary>
-/// Shared 7-layer WebView2 micro-stage airlock policy mirrored 1:1 with out-of-process LilithStageHost.
-/// </summary>
-internal static class StageAirlockPolicy
-{
-    public const string VirtualHost = "lilith.room";
-    public const int MaxWebMessageBytes = 1024;
-    public const string StrictCsp =
-        "default-src 'self' https://lilith.room 'unsafe-inline' data: blob:; " +
-        "connect-src https://lilith.room; frame-src 'none'; object-src 'none';";
+internal sealed record PendingRoomFileCommit(string RelativePath, string Sha256, DateTimeOffset LastModifiedUtc, string LastAuthor);
 
-    /// <summary>
-    /// Layer 2 Airlock: Strictly allows ONLY https://lilith.room/...
-    /// Rejects external domains, 127.0.0.1 / localhost, LAN IPs, file://, ws://, wss://, http://, and spoofed hosts.
-    /// </summary>
-    public static bool IsAllowedResourceUri(string? rawUri)
-    {
-        if (string.IsNullOrWhiteSpace(rawUri))
-            return false;
-        if (!Uri.TryCreate(rawUri.Trim(), UriKind.Absolute, out Uri? uri))
-            return false;
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (!string.Equals(uri.Host, VirtualHost, StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (!string.IsNullOrEmpty(uri.UserInfo))
-            return false;
-        if (uri.Port != 443)
-            return false;
-        return true;
-    }
-
-    public static bool TrySanitizeWebMessage(string? rawJson, out string eventName, out string detail)
-    {
-        eventName = "";
-        detail = "";
-        if (string.IsNullOrWhiteSpace(rawJson))
-            return false;
-        if (Encoding.UTF8.GetByteCount(rawJson) > MaxWebMessageBytes)
-            return false;
-        try
-        {
-            using JsonDocument doc = JsonDocument.Parse(rawJson);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return false;
-            if (!root.TryGetProperty("event", out JsonElement evEl) || evEl.ValueKind != JsonValueKind.String)
-                return false;
-            eventName = StripControlAndBrackets(evEl.GetString() ?? "", 64);
-            if (eventName.Length == 0) return false;
-            if (root.TryGetProperty("detail", out JsonElement detEl) && detEl.ValueKind == JsonValueKind.String)
-                detail = StripControlAndBrackets(detEl.GetString() ?? "", 240);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static string StripControlAndBrackets(string raw, int maxLen)
-    {
-        var sb = new StringBuilder(Math.Min(raw.Length, maxLen));
-        foreach (char c in raw)
-        {
-            if (c < 0x20 || c == 0x7F) continue;
-            if (c == '<' || c == '>') continue;
-            sb.Append(c);
-            if (sb.Length >= maxLen) break;
-        }
-        return sb.ToString().Trim();
-    }
-}
+internal sealed record PendingRoomChangeBatch(RoomDiffResult Diff, IReadOnlyList<PendingRoomFileCommit> Commits);
 
 /// <summary>
 /// Canonical physical sandbox cage for LilithRoom/ plus tangible-continuity SHA-256 manifest diffing
@@ -494,20 +425,21 @@ internal sealed class LilithRoomSandbox
     }
 
     /// <summary>
-    /// Scans LilithRoom/ against lilith-room-manifest.json to detect player-modified or player-added files.
-    /// Updates ReportedSha256 immediately so the exact same edit is never reported twice.
+    /// Phase 1 (Peek): Scans LilithRoom/ against lilith-room-manifest.json to detect unreported
+    /// player-modified or player-added files WITHOUT mutating or persisting manifest.ReportedSha256.
+    /// Call CommitPlayerChanges(batch) ONLY once the dialogue turn is confirmed delivered.
     /// </summary>
-    public RoomDiffResult ScanForPlayerChanges(DateTimeOffset? nowUtc = null)
+    public PendingRoomChangeBatch PeekPlayerChanges(DateTimeOffset? nowUtc = null)
     {
         DateTimeOffset now = nowUtc ?? DateTimeOffset.UtcNow;
         var modified = new List<string>();
         var added = new List<string>();
         var summaryBits = new List<string>();
+        var commits = new List<PendingRoomFileCommit>();
 
         lock (_lock)
         {
             RoomManifest manifest = LoadManifestLocked();
-            bool dirty = false;
 
             foreach (string file in EnumerateSafeFiles(_canonicalRoot))
             {
@@ -523,8 +455,9 @@ internal sealed class LilithRoomSandbox
 
                 if (manifest.Files.TryGetValue(rel, out RoomManifestEntry? entry))
                 {
-                    if (!string.Equals(entry.Sha256, hash, StringComparison.OrdinalIgnoreCase)
-                        && !string.Equals(entry.ReportedSha256, hash, StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(entry.ReportedSha256, hash, StringComparison.OrdinalIgnoreCase)
+                        && (!string.Equals(entry.Sha256, hash, StringComparison.OrdinalIgnoreCase)
+                            || !string.Equals(entry.LastAuthor, "lilith", StringComparison.OrdinalIgnoreCase)))
                     {
                         bool wasLilithFile = string.Equals(entry.LastAuthor, "lilith", StringComparison.OrdinalIgnoreCase);
                         modified.Add(rel);
@@ -532,11 +465,7 @@ internal sealed class LilithRoomSandbox
                         summaryBits.Add(wasLilithFile
                             ? $"你上次留下的 {rel} 被他改动过了（{ago}）"
                             : $"{rel} 刚被改动过（{ago}）");
-                        entry.Sha256 = hash;
-                        entry.ReportedSha256 = hash;
-                        entry.LastModifiedUtc = mtimeUtc;
-                        entry.LastAuthor = "player";
-                        dirty = true;
+                        commits.Add(new PendingRoomFileCommit(rel, hash, mtimeUtc, "player"));
                     }
                 }
                 else
@@ -544,29 +473,81 @@ internal sealed class LilithRoomSandbox
                     added.Add(rel);
                     bool isImg = ReadOnlyImageExtensions.Contains(ext);
                     summaryBits.Add(isImg ? $"新多了一张图片 {rel}" : $"新多了一个文件 {rel}");
-                    manifest.Files[rel] = new RoomManifestEntry
-                    {
-                        Sha256 = hash,
-                        ReportedSha256 = hash,
-                        LastModifiedUtc = mtimeUtc,
-                        LastAuthor = "player"
-                    };
-                    dirty = true;
+                    commits.Add(new PendingRoomFileCommit(rel, hash, mtimeUtc, "player"));
                 }
             }
-
-            if (dirty)
-                SaveManifestLocked(manifest);
         }
 
         if (summaryBits.Count == 0)
-            return new RoomDiffResult(false, "", modified, added);
+            return new PendingRoomChangeBatch(new RoomDiffResult(false, "", modified, added), Array.Empty<PendingRoomFileCommit>());
 
         string joined = string.Join("；另外", summaryBits.Take(3));
         if (summaryBits.Count > 3)
             joined += $"（共 {summaryBits.Count} 处变动）";
         string line = $"[你的小房间动态] 发现 LilithRoom 里有变动：{joined}。需要看具体内容可调 room_read。";
-        return new RoomDiffResult(true, line, modified, added);
+        return new PendingRoomChangeBatch(new RoomDiffResult(true, line, modified, added), commits);
+    }
+
+    /// <summary>
+    /// Phase 2 (Commit): Persists ReportedSha256 for a previously peeked change batch once the turn
+    /// actually reaches confirmed delivery or accepted proactive silence.
+    /// </summary>
+    public void CommitPlayerChanges(PendingRoomChangeBatch? batch)
+    {
+        if (batch == null || batch.Commits.Count == 0)
+            return;
+
+        lock (_lock)
+        {
+            RoomManifest manifest = LoadManifestLocked();
+            bool dirty = false;
+            foreach (PendingRoomFileCommit commit in batch.Commits)
+            {
+                if (manifest.Files.TryGetValue(commit.RelativePath, out RoomManifestEntry? existing))
+                {
+                    // If Lilith herself wrote a newer version after this peek, do not clobber her manifest entry.
+                    if (string.Equals(existing.LastAuthor, "lilith", StringComparison.OrdinalIgnoreCase)
+                        && existing.LastModifiedUtc > commit.LastModifiedUtc
+                        && string.Equals(existing.Sha256, existing.ReportedSha256, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (!string.Equals(existing.ReportedSha256, commit.Sha256, StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(existing.Sha256, commit.Sha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        existing.Sha256 = commit.Sha256;
+                        existing.ReportedSha256 = commit.Sha256;
+                        existing.LastModifiedUtc = commit.LastModifiedUtc;
+                        existing.LastAuthor = commit.LastAuthor;
+                        dirty = true;
+                    }
+                }
+                else
+                {
+                    manifest.Files[commit.RelativePath] = new RoomManifestEntry
+                    {
+                        Sha256 = commit.Sha256,
+                        ReportedSha256 = commit.Sha256,
+                        LastModifiedUtc = commit.LastModifiedUtc,
+                        LastAuthor = commit.LastAuthor
+                    };
+                    dirty = true;
+                }
+            }
+            if (dirty)
+                SaveManifestLocked(manifest);
+        }
+    }
+
+    /// <summary>
+    /// Legacy one-shot scan preserved for W3.2 compatibility: peeks and immediately commits ReportedSha256.
+    /// Live runtime uses two-phase PeekPlayerChanges -> delivery confirmation -> CommitPlayerChanges.
+    /// </summary>
+    public RoomDiffResult ScanForPlayerChanges(DateTimeOffset? nowUtc = null)
+    {
+        PendingRoomChangeBatch batch = PeekPlayerChanges(nowUtc);
+        if (batch.Diff.HasChanges)
+            CommitPlayerChanges(batch);
+        return batch.Diff;
     }
 
     private static string FormatRelativeMinutes(TimeSpan delta)

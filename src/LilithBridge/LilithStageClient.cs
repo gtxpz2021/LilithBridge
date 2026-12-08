@@ -121,6 +121,8 @@ internal sealed class LilithStageClient : IDisposable
             psi.ArgumentList.Add(_port.ToString());
             psi.ArgumentList.Add("--token");
             psi.ArgumentList.Add(_token);
+            psi.ArgumentList.Add("--idle-timeout-sec");
+            psi.ArgumentList.Add("300");
 
             _hostProcess = Process.Start(psi);
             if (_hostProcess == null)

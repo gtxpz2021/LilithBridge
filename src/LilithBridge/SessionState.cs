@@ -226,6 +226,7 @@ internal sealed class SessionState
 
         var playerTexts = new List<string>();
         var selectedOptions = new List<string>();
+        var stageChoiceEvents = new List<string>();
         var touchCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var touchOrder = new List<string>();
         int touchCount = 0;
@@ -280,6 +281,9 @@ internal sealed class SessionState
                 case SceneEventKind.DialogueStart:
                     playerTexts.Add(sceneEvent.Details);
                     break;
+                case SceneEventKind.StageChoiceInteraction:
+                    stageChoiceEvents.Add(sceneEvent.Details);
+                    break;
             }
         }
 
@@ -287,6 +291,8 @@ internal sealed class SessionState
             builder.AppendLine("- 玩家说：" + text);
         foreach (string option in selectedOptions)
             builder.AppendLine("- 玩家选择：" + option);
+        for (int i = Math.Max(0, stageChoiceEvents.Count - 2); i < stageChoiceEvents.Count; i++)
+            builder.AppendLine("- 舞台选项互动：" + stageChoiceEvents[i]);
         if (touchCount > 0)
         {
             var touchParts = new List<string>();
@@ -401,6 +407,9 @@ internal sealed class SessionState
                     break;
                 case SceneEventKind.NoteWritten:
                     lines.Add("我记得我刚刚留了一张小纸条，没有当面说。");
+                    break;
+                case SceneEventKind.StageChoiceInteraction:
+                    lines.Add("我记得刚才舞台选项里：" + sceneEvent.Details);
                     break;
             }
         }
@@ -605,6 +614,7 @@ internal sealed class SessionState
             or SceneEventKind.RightClick
             or SceneEventKind.OptionShown
             or SceneEventKind.OptionSelected
+            or SceneEventKind.StageChoiceInteraction
             or SceneEventKind.AppForeground;
     }
 
@@ -632,6 +642,7 @@ internal sealed class SessionState
             SceneEventKind.Proactive => "莉莉丝（AI）注意到：" + sceneEvent.Details,
             SceneEventKind.PaperIntent => "莉莉丝写了一段话（还未留成纸条）",
             SceneEventKind.NoteWritten => "莉莉丝写了一张小纸条",
+            SceneEventKind.StageChoiceInteraction => "舞台选项互动：" + sceneEvent.Details,
             _ => sceneEvent.Describe()
         };
     }

@@ -8,7 +8,8 @@ internal sealed partial class BridgeController
 {
     private void SubmitRequest(string text, string extraContext = "",
         string userEventId = "", UserMemoryOperationResult? memoryOperation = null,
-        bool reviewAuthorized = false, VisionImage? attachedImage = null, bool autonomousImpulse = false)
+        bool reviewAuthorized = false, VisionImage? attachedImage = null, bool autonomousImpulse = false,
+        bool skipNaturalMemory = false)
     {
         if (_requestPending || _storyRecallInProgress)
         {
@@ -63,6 +64,8 @@ internal sealed partial class BridgeController
         DialogueRequest? dialogueRequest = !_proactiveRequest
             ? BeginDialogueRequest(requestConfig, userEventId, text, reviewAuthorized: reviewAuthorized, sensoryHint: sensoryHint)
             : autonomousImpulse ? BeginAutonomousImpulseRequest(requestConfig, text) : null;
+        if (dialogueRequest != null && skipNaturalMemory)
+            dialogueRequest.SkipNaturalMemory = true;
         if (dialogueRequest != null && sensorySnapshot.Available && sensorySnapshot.TailText.Length > 0)
         {
             dialogueRequest.SensoryTailText = sensorySnapshot.TailText;
@@ -120,6 +123,14 @@ internal sealed partial class BridgeController
         using var methodRuntime = MethodRuntimeEvidence.Begin(true);
         using var memoCapture = new NativeMemoCapture(enabled: requestConfig.MemoWriteEnabled && requestConfig.MemoAnnotationEnabled);
         dialogueRequest?.BeginInitialExperiencePreparation();
+        PreparePlacementForDialogueTurn();
+        RefreshRoomDynamicNotice();
+        CapturePendingRoomDeliverySnapshot(out PendingRoomChangeBatch? pendingRoomBatch, out string consumedStageLine);
+        if (dialogueRequest != null)
+        {
+            dialogueRequest.PendingRoomChanges = pendingRoomBatch;
+            dialogueRequest.ConsumedStageInteractionLine = consumedStageLine;
+        }
         string context = ContextBuilder.Build(
             _memory,
             _sessionState,
@@ -140,7 +151,7 @@ internal sealed partial class BridgeController
                 dialogueRequest.BindGeneratedReplyMaterial(_memory,material,recallQuery,requestConfig));
         context += Environment.NewLine + _sessionState.VisualSupply.Describe(
             _memory.GetRequestHistorySelection(requestConfig, finalRequestHistory));
-        _sessionState.RoomDynamicNotice = "";
+        RefreshPlacementAfterDialogueTurn();
         try
         {
             ReflectionProjectionTrace.Write(
@@ -242,6 +253,9 @@ internal sealed partial class BridgeController
             SubmittedMaterialBinding.Apply(result, dialogueRequest, paperSources, memoTarget);
             result.IsProactiveTurn = isProactiveSubmission;
             result.ProactiveCandidateKind = proactiveSubmissionKind;
+            result.SkipNaturalMemory = dialogueRequest?.SkipNaturalMemory == true;
+            result.PendingRoomChanges = pendingRoomBatch;
+            result.ConsumedStageInteractionLine = consumedStageLine;
             result.NativeLinkage = nativeAttempt;
             result.ConversationGeneration = conversationGeneration;
             _mainThread.Enqueue(() =>

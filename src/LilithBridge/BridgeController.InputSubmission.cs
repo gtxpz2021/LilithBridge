@@ -180,7 +180,7 @@ internal sealed partial class BridgeController
         SubmitPlayerText(text, reviewAuthorized, attachment);
     }
     [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
-    internal void SubmitPlayerText(string text, bool reviewAuthorized = false, PendingChatAttachment? attachment = null, bool skipProfileCapture = false)
+    internal void SubmitPlayerText(string text, bool reviewAuthorized = false, PendingChatAttachment? attachment = null, bool skipProfileCapture = false, bool isStageChoiceClick = false)
     {
         // Settings UI changes must apply to the very next submission, not a later reload tick.
         _config = ConfigStore.Load();
@@ -246,7 +246,7 @@ internal sealed partial class BridgeController
         ValidPlayerSubmission();
         CancelAiSpeech("input_submit");
         _proactiveRequest=false;_pendingProactiveReason=null;
-        if (!skipProfileCapture)
+        if (!skipProfileCapture && !isStageChoiceClick)
             _memory.CaptureProfile(text);
         MemoryTurn? userTurn;
         using(PreparationTiming.Measure("input.archive"))userTurn=_memory.AddHistory("user",text);
@@ -259,12 +259,13 @@ internal sealed partial class BridgeController
         {
             string cleanInteractionSummary = StructuredInputHygiene.SummarizeForInteractionLog(text);
             _sessionState.AddSceneEvent(new LilithSceneEvent{EventId=userTurn?.EventId??Guid.NewGuid().ToString("N"),Kind=SceneEventKind.UserInput,Actor="player",Details=cleanInteractionSummary});
-            if (!StructuredInputHygiene.IsSyntheticAttachmentPlaceholder(text))
+            if (!isStageChoiceClick && !StructuredInputHygiene.IsSyntheticAttachmentPlaceholder(text))
                 _memory.AddInteractionMemory("玩家说："+cleanInteractionSummary,"","user_input");
         }
         NativeEventLog.Trace("chat.send","mod","player",text);
         SubmitRequest(text, extraContext: extraContext, userEventId: userTurn?.EventId ?? "",
-            memoryOperation: memoryOutcome, reviewAuthorized: reviewAuthorized, attachedImage: attachedImage);
+            memoryOperation: memoryOutcome, reviewAuthorized: reviewAuthorized, attachedImage: attachedImage,
+            skipNaturalMemory: isStageChoiceClick);
     }
     private void InjectPlayerText(string text)
     { SubmitPlayerText(text,ConsumeReviewAuthorization());_lastTestInputSentAt=Time.unscaledTime; }

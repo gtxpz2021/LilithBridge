@@ -111,6 +111,9 @@ internal sealed partial class BridgeConfig
     public bool AutoActionEnabled { get; set; } = false;
     public bool ProactiveEnabled { get; set; } = true;
     public bool EmbodiedVerbsEnabled { get; set; } = true;
+    public int ChoiceMinTurnGap { get; set; } = 6;
+    public int ChoiceCooldownSeconds { get; set; } = 360;
+    public int ChoiceTimeoutBackoffSeconds { get; set; } = 720;
     public int ChoiceTimeoutSeconds { get; set; } = 35;
     public bool WorkbenchEnabled { get; set; } = false;
     public string WorkbenchEndpoint { get; set; } = "http://127.0.0.1:6189";

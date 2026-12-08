@@ -165,6 +165,9 @@ internal sealed partial class DialogueRequest : IDisposable
     internal Func<string, string, int, int, CancellationToken, Task<(string Receipt, VisionImage? Preview)>>? RoomPresentHandler { get; set; }
     internal Func<WorkbenchDelegateArgs, CancellationToken, Task<string>>? WorkbenchDelegateHandler { get; set; }
     internal LilithChoicePlan? StagedChoicePlan { get; set; }
+    internal bool SkipNaturalMemory { get; set; }
+    internal PendingRoomChangeBatch? PendingRoomChanges { get; set; }
+    internal string ConsumedStageInteractionLine { get; set; } = "";
     internal bool PresentChoicesCalledThisTurn { get; set; }
     internal bool ScheduleAmbushCalledThisTurn { get; set; }
     internal int WebForageCallsThisTurn { get; set; }

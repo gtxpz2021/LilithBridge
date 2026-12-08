@@ -131,6 +131,9 @@ internal sealed partial class ApiResult
     internal string AfterbeatParentRequestId { get; set; } = "";
     internal int AfterbeatChunkOffset { get; set; }
     internal bool IsProactiveTurn { get; set; }
+    internal bool SkipNaturalMemory { get; set; }
+    internal PendingRoomChangeBatch? PendingRoomChanges { get; set; }
+    internal string ConsumedStageInteractionLine { get; set; } = "";
     internal string ProactiveCandidateKind { get; set; } = "";
     internal IReadOnlyList<string>? ProactiveProposalVersions { get; set; }
     public string RequestId { get; set; } = Guid.NewGuid().ToString("N");
@@ -228,6 +231,9 @@ internal sealed partial class ApiResult
         SendPermission = original.SendPermission;
         GenerationConfig ??= original.GenerationConfig;
         IsProactiveTurn |= original.IsProactiveTurn;
+        SkipNaturalMemory |= original.SkipNaturalMemory;
+        PendingRoomChanges ??= original.PendingRoomChanges;
+        if (ConsumedStageInteractionLine.Length == 0) ConsumedStageInteractionLine = original.ConsumedStageInteractionLine;
         if (ProactiveCandidateKind.Length == 0) ProactiveCandidateKind = original.ProactiveCandidateKind;
         ProactiveProposalVersions ??= original.ProactiveProposalVersions;
         if (RequestSourcePermission == null)

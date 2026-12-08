@@ -43,14 +43,32 @@ internal sealed partial class DeepSeekClient
             && (!hadReview || request.ReviewSupplyPermitted()) && MethodProtocolPermitted(request);
     }
 
-    private static void OfferWorkPrelude(DialogueRequest owner, PendingNativeCall call, ApiResult response, string question,MemoryStore? store=null)
+    internal static string ResolveWorkPreludeText(PendingNativeCall call)
+    {
+        string raw = "";
+        if (call.AssistantMessage.ValueKind == JsonValueKind.Object
+            && call.AssistantMessage.TryGetProperty("content", out var content)
+            && content.ValueKind == JsonValueKind.String)
+        {
+            raw = content.GetString() ?? "";
+        }
+        // Only fall back to an explicit tool prelude argument when the assistant message
+        // itself carries empty/whitespace content, so a prelude bubble is NEVER emitted twice.
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            if (call.Kind == NativeToolKind.WebForage && call.WebForage is { Prelude.Length: > 0 } wf)
+                raw = wf.Prelude;
+        }
+        return raw;
+    }
+
+    private static void OfferWorkPrelude(DialogueRequest owner, PendingNativeCall call, ApiResult response, string question, MemoryStore? store = null)
     {
         var work = owner.WorkPrototype;
         if (work == null || call.Kind is NativeToolKind.RejectAll or NativeToolKind.ExpressionYield || call.Error.Length > 0
-            || !WorkSourcesPermitted(response, owner)
-            || !call.AssistantMessage.TryGetProperty("content", out var content)
-            || content.ValueKind != JsonValueKind.String) return;
-        string raw = content.GetString() ?? "";
+            || !WorkSourcesPermitted(response, owner)) return;
+        string raw = ResolveWorkPreludeText(call);
+        if (string.IsNullOrWhiteSpace(raw)) return;
         if (TryParsePublicExpression(raw, question, out var expression))
         {
             work.SourceUserEventId = owner.UserEventId;

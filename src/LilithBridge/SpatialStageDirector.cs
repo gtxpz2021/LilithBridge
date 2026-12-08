@@ -29,6 +29,66 @@ internal readonly record struct DesktopRect(int Left, int Top, int Right, int Bo
 internal sealed record StageActArgs(string Move, string Reason);
 
 /// <summary>
+/// Deduplicates live desktop placement lines across stationary dialogue turns so Lilith
+/// notices corner/adjacent-window transitions immediately and gets a gentle anchor refresh
+/// every 8 stationary turns, without repeating the exact same corner line every single turn.
+/// </summary>
+internal sealed class ScreenPlacementThrottle
+{
+    public const int DefaultRefreshIntervalTurns = 8;
+
+    private readonly int _refreshIntervalTurns;
+    private string _lastSuppliedLine = "";
+    private int _unchangedTurns;
+
+    public ScreenPlacementThrottle(int refreshIntervalTurns = DefaultRefreshIntervalTurns)
+    {
+        _refreshIntervalTurns = Math.Clamp(refreshIntervalTurns, 2, 32);
+    }
+
+    public string LastSuppliedLine => _lastSuppliedLine;
+    public int UnchangedTurns => _unchangedTurns;
+
+    /// <summary>
+    /// Non-mutating check for periodic tick sampling: returns the live line only when it has
+    /// changed since the last supplied turn or when the 8-turn anchor refresh is due.
+    /// </summary>
+    public string PeekForTick(string? liveLine)
+    {
+        string clean = (liveLine ?? "").Trim();
+        if (clean.Length == 0)
+            return "";
+        if (!string.Equals(clean, _lastSuppliedLine, StringComparison.Ordinal))
+            return clean;
+        return _unchangedTurns + 1 >= _refreshIntervalTurns ? clean : "";
+    }
+
+    /// <summary>
+    /// Mutating per-dialogue-turn decision: supplies on first turn, whenever placement or
+    /// adjacent window changes, or every N stationary turns; returns "" on intermediate quiet turns.
+    /// </summary>
+    public string ConsumeForDialogueTurn(string? liveLine)
+    {
+        string clean = (liveLine ?? "").Trim();
+        if (clean.Length == 0)
+            return "";
+        if (!string.Equals(clean, _lastSuppliedLine, StringComparison.Ordinal))
+        {
+            _lastSuppliedLine = clean;
+            _unchangedTurns = 0;
+            return clean;
+        }
+        _unchangedTurns++;
+        if (_unchangedTurns >= _refreshIntervalTurns)
+        {
+            _unchangedTurns = 0;
+            return clean;
+        }
+        return "";
+    }
+}
+
+/// <summary>
 /// Spatial awareness helper + stage_act tool contract.
 /// Synthesizes a <= 45-char natural relative placement line (injected ONLY into dynamic
 /// context, never into messages[0]) and parses stage_act verbs.

@@ -4,89 +4,29 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using LilithBridge;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 namespace LilithStageHost;
 
-internal static class StageAirlock
-{
-    public const string VirtualHost = "lilith.room";
-    public const int MaxWebMessageBytes = 1024;
-    public const string StrictCsp =
-        "default-src 'self' https://lilith.room 'unsafe-inline' data: blob:; " +
-        "connect-src https://lilith.room; frame-src 'none'; object-src 'none';";
-
-    /// <summary>
-    /// Layer 2 Airlock: Strictly allows ONLY https://lilith.room/...
-    /// Blocks 100% of external internet domains, loopback ports (127.0.0.1 / localhost),
-    /// LAN IPs, file://, ws://, wss://, and http://.
-    /// </summary>
-    public static bool IsAllowedResourceUri(string? rawUri)
-    {
-        if (string.IsNullOrWhiteSpace(rawUri))
-            return false;
-        if (!Uri.TryCreate(rawUri.Trim(), UriKind.Absolute, out Uri? uri))
-            return false;
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (!string.Equals(uri.Host, VirtualHost, StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (!string.IsNullOrEmpty(uri.UserInfo))
-            return false;
-        if (uri.Port != 443)
-            return false;
-        return true;
-    }
-
-    public static string BuildInitBridgeScript()
-    {
-        string escapedCsp = StrictCsp.Replace("\\", "\\\\").Replace("\"", "\\\"");
-        return
-            "(function(){" +
-            "try{" +
-            "  var head = document.head || document.documentElement;" +
-            "  if (head && !document.querySelector('meta[http-equiv=\"Content-Security-Policy\"]')){" +
-            "    var m = document.createElement('meta');" +
-            "    m.httpEquiv = 'Content-Security-Policy';" +
-            "    m.content = \"" + escapedCsp + "\";" +
-            "    head.insertBefore(m, head.firstChild);" +
-            "  }" +
-            "}catch(_){}" +
-            "function post(obj){" +
-            "  try{" +
-            "    var s = JSON.stringify(obj);" +
-            "    if (s.length <= 1024 && window.chrome && window.chrome.webview) window.chrome.webview.postMessage(s);" +
-            "  }catch(_){}" +
-            "}" +
-            "window.lilithStage = Object.freeze({" +
-            "  emit: function(event, detail){" +
-            "    post({ kind: 'stage_event', event: String(event || '').slice(0, 80), detail: detail == null ? '' : String(detail).slice(0, 600) });" +
-            "  }" +
-            "});" +
-            "window.addEventListener('error', function(e){" +
-            "  post({ kind: 'js_error', message: String((e && e.message) || 'runtime error').slice(0, 300), line: (e && e.lineno) || 0 });" +
-            "});" +
-            "window.addEventListener('unhandledrejection', function(e){" +
-            "  var r = e && e.reason ? (e.reason.message || String(e.reason)) : 'unhandledrejection';" +
-            "  post({ kind: 'js_error', message: String(r).slice(0, 300), line: 0 });" +
-            "});" +
-            "})();";
-    }
-}
-
 internal sealed class StageForm : Form
 {
-    private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
 
     private readonly string _roomRoot;
     private readonly string _udfDir;
+    private readonly long _idleTimeoutMs;
+    private readonly Action _onIdleShutdown;
     private readonly WebView2 _webView = new();
     private readonly Panel _header = new();
     private readonly Label _titleLabel = new();
@@ -94,12 +34,17 @@ internal sealed class StageForm : Form
     private readonly List<string> _jsErrors = new();
     private readonly ConcurrentQueue<object> _eventsQueue = new();
     private readonly object _errLock = new();
+    private readonly SemaphoreSlim _renderGate = new(1, 1);
+    private readonly System.Windows.Forms.Timer _idleTimer = new();
 
     private CoreWebView2Environment? _env;
     private bool _initialized;
     private TaskCompletionSource<bool>? _navTcs;
+    private TaskCompletionSource<bool>? _rafTcs;
     private Point _dragStart;
     private bool _dragging;
+    private long _lastActivityTicks;
+    private volatile bool _renderInFlight;
 
     protected override bool ShowWithoutActivation => true;
 
@@ -113,10 +58,13 @@ internal sealed class StageForm : Form
         }
     }
 
-    public StageForm(string roomRoot, string udfDir)
+    public StageForm(string roomRoot, string udfDir, int idleTimeoutSeconds, Action onIdleShutdown)
     {
         _roomRoot = Path.GetFullPath(roomRoot);
         _udfDir = Path.GetFullPath(udfDir);
+        _idleTimeoutMs = Math.Clamp(idleTimeoutSeconds, 1, 86400) * 1000L;
+        _onIdleShutdown = onIdleShutdown;
+        _lastActivityTicks = Environment.TickCount64;
 
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -151,7 +99,11 @@ internal sealed class StageForm : Form
         _hideBtn.ForeColor = Color.FromArgb(180, 200, 212);
         _hideBtn.BackColor = Color.Transparent;
         _hideBtn.TabStop = false;
-        _hideBtn.Click += (_, _) => Hide();
+        _hideBtn.Click += (_, _) =>
+        {
+            Hide();
+            TouchActivity();
+        };
 
         _header.Controls.Add(_titleLabel);
         _header.Controls.Add(_hideBtn);
@@ -161,6 +113,42 @@ internal sealed class StageForm : Form
         Controls.Add(_header);
 
         PositionAtDesktopCorner();
+
+        _idleTimer.Interval = 500;
+        _idleTimer.Tick += (_, _) => CheckIdleSleep();
+        _idleTimer.Start();
+    }
+
+    public void TouchActivity()
+    {
+        Interlocked.Exchange(ref _lastActivityTicks, Environment.TickCount64);
+    }
+
+    private void CheckIdleSleep()
+    {
+        // Keep alive while actively rendering or while visibly presented to the player.
+        if (_renderInFlight || (Visible && Opacity > 0.5))
+        {
+            TouchActivity();
+            return;
+        }
+        long elapsedMs = Environment.TickCount64 - Interlocked.Read(ref _lastActivityTicks);
+        if (elapsedMs >= _idleTimeoutMs)
+        {
+            _idleTimer.Stop();
+            try { _onIdleShutdown(); } catch { }
+            Application.ExitThread();
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            try { _idleTimer.Stop(); _idleTimer.Dispose(); } catch { }
+            try { _renderGate.Dispose(); } catch { }
+        }
+        base.Dispose(disposing);
     }
 
     private void PositionAtDesktopCorner()
@@ -169,6 +157,19 @@ internal sealed class StageForm : Form
         Location = new Point(
             Math.Max(area.Left + 16, area.Right - Width - 24),
             Math.Max(area.Top + 16, area.Bottom - Height - 24));
+    }
+
+    private void SetClickThrough(bool clickThrough)
+    {
+        if (!IsHandleCreated) return;
+        try
+        {
+            nint ex = GetWindowLongPtrCompat(Handle, GWL_EXSTYLE);
+            nint next = clickThrough ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT);
+            if (next != ex)
+                SetWindowLongPtrCompat(Handle, GWL_EXSTYLE, next);
+        }
+        catch { }
     }
 
     public async Task EnsureInitializedAsync()
@@ -195,15 +196,15 @@ internal sealed class StageForm : Form
 
         // Layer 1: Virtual host mapping locked strictly to canonical LilithRoom path.
         core.SetVirtualHostNameToFolderMapping(
-            StageAirlock.VirtualHost,
+            StageAirlockPolicy.VirtualHost,
             _roomRoot,
             CoreWebView2HostResourceAccessKind.Allow);
 
-        // Layer 2: 100% network airlock filter — blocks all non-https://lilith.room requests!
+        // Layer 2: 100% network airlock filter — shared single-source StageAirlockPolicy!
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (_, e) =>
         {
-            if (!StageAirlock.IsAllowedResourceUri(e.Request.Uri))
+            if (!StageAirlockPolicy.IsAllowedResourceUri(e.Request.Uri))
             {
                 e.Response = _env.CreateWebResourceResponse(
                     Stream.Null,
@@ -214,7 +215,7 @@ internal sealed class StageForm : Form
         };
 
         // Layer 3 & 5 & 6: Inject CSP + window.lilithStage.emit + window.onerror hooks at document start.
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(StageAirlock.BuildInitBridgeScript());
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(StageAirlockPolicy.BuildInitBridgeScript());
 
         core.WebMessageReceived += (_, e) => HandleWebMessage(e);
         core.NavigationCompleted += (_, e) => _navTcs?.TrySetResult(e.IsSuccess);
@@ -227,13 +228,17 @@ internal sealed class StageForm : Form
         try
         {
             string raw = e.TryGetWebMessageAsString();
-            if (string.IsNullOrEmpty(raw) || Encoding.UTF8.GetByteCount(raw) > StageAirlock.MaxWebMessageBytes)
+            if (string.IsNullOrEmpty(raw) || Encoding.UTF8.GetByteCount(raw) > StageAirlockPolicy.MaxWebMessageBytes)
                 return;
             using JsonDocument doc = JsonDocument.Parse(raw);
             JsonElement root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return;
             string kind = root.TryGetProperty("kind", out JsonElement k) && k.ValueKind == JsonValueKind.String ? (k.GetString() ?? "") : "";
-            if (kind == "js_error")
+            if (kind == "raf_settled")
+            {
+                _rafTcs?.TrySetResult(true);
+            }
+            else if (kind == "js_error")
             {
                 string msg = root.TryGetProperty("message", out JsonElement m) && m.ValueKind == JsonValueKind.String ? (m.GetString() ?? "") : "js_error";
                 int line = root.TryGetProperty("line", out JsonElement l) && l.TryGetInt32(out int ln) ? ln : 0;
@@ -245,9 +250,7 @@ internal sealed class StageForm : Form
             }
             else if (kind == "stage_event")
             {
-                string ev = root.TryGetProperty("event", out JsonElement evEl) && evEl.ValueKind == JsonValueKind.String ? (evEl.GetString() ?? "") : "";
-                string detail = root.TryGetProperty("detail", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.String ? (dEl.GetString() ?? "") : "";
-                if (ev.Length > 0)
+                if (StageAirlockPolicy.TrySanitizeWebMessage(raw, out string ev, out string detail))
                 {
                     while (_eventsQueue.Count >= 16) _eventsQueue.TryDequeue(out _);
                     _eventsQueue.Enqueue(new { @event = ev, detail, at_utc = DateTimeOffset.UtcNow.ToString("O") });
@@ -267,80 +270,126 @@ internal sealed class StageForm : Form
 
     public async Task<object> RenderAsync(string relPath, string title, int width, int height, bool showWindow)
     {
-        await EnsureInitializedAsync();
-
-        int w = Math.Clamp(width, 240, 560);
-        int h = Math.Clamp(height, 180, 480);
-        Size = new Size(w, h + _header.Height);
-        _titleLabel.Text = string.IsNullOrWhiteSpace(title) ? relPath : title;
-
-        if (showWindow)
-        {
-            if (!Visible)
-            {
-                PositionAtDesktopCorner();
-                Show();
-            }
-        }
-        else if (!Visible)
-        {
-            // Keep off-screen for preview without flashing or stealing focus.
-            Opacity = 0.0;
-            Location = new Point(-32000, -32000);
-            Show();
-        }
-
-        lock (_errLock) _jsErrors.Clear();
-
-        string cleanRel = relPath.Replace('\\', '/').TrimStart('/');
-        string uri = $"https://{StageAirlock.VirtualHost}/{cleanRel}";
-
-        _navTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _webView.CoreWebView2.Navigate(uri);
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        Task completed = await Task.WhenAny(_navTcs.Task, Task.Delay(Timeout.Infinite, cts.Token));
-        bool navOk = completed == _navTcs.Task && _navTcs.Task.Result;
-
-        // Wait 350ms for CSS/Canvas/JS initial render stabilization (Section 3.2.6).
-        await Task.Delay(350);
-
-        string pngBase64 = "";
-        bool previewCaptured = false;
+        await _renderGate.WaitAsync();
+        _renderInFlight = true;
+        TouchActivity();
         try
         {
-            using var ms = new MemoryStream();
-            await _webView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
-            byte[] bytes = ms.ToArray();
-            if (bytes.Length > 0 && bytes.Length <= 2_000_000)
+            await EnsureInitializedAsync();
+
+            int w = Math.Clamp(width, 240, 560);
+            int h = Math.Clamp(height, 180, 480);
+            Size = new Size(w, h + _header.Height);
+            _titleLabel.Text = string.IsNullOrWhiteSpace(title) ? relPath : title;
+
+            bool wasVisiblyPresented = Visible && Opacity > 0.5;
+            if (showWindow)
             {
-                pngBase64 = Convert.ToBase64String(bytes);
-                previewCaptured = true;
+                SetClickThrough(false);
+                Opacity = 1.0;
+                if (!Visible)
+                {
+                    PositionAtDesktopCorner();
+                    Show();
+                }
             }
+            else if (!wasVisiblyPresented)
+            {
+                // Keep inside valid work-area edge at Opacity = 0.01 with WS_EX_TRANSPARENT so
+                // Windows DWM & Chromium rasterize real pixels (never black/transparent frames)
+                // while remaining invisible and mouse-pass-through to the user.
+                PositionAtDesktopCorner();
+                SetClickThrough(true);
+                Opacity = 0.01;
+                if (!Visible)
+                    Show();
+            }
+
+            lock (_errLock) _jsErrors.Clear();
+
+            string cleanRel = relPath.Replace('\\', '/').TrimStart('/');
+            string uri = $"https://{StageAirlockPolicy.VirtualHost}/{cleanRel}";
+
+            _navTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _webView.CoreWebView2.Navigate(uri);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            Task completed = await Task.WhenAny(_navTcs.Task, Task.Delay(Timeout.Infinite, cts.Token));
+            bool navOk = completed == _navTcs.Task && _navTcs.Task.Result;
+
+            // Wait for 2 requestAnimationFrame paints + 80ms composition settle.
+            _rafTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                await _webView.CoreWebView2.ExecuteScriptAsync(
+                    "requestAnimationFrame(function(){requestAnimationFrame(function(){try{if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage(JSON.stringify({kind:'raf_settled'}));}catch(_){}});});");
+                await Task.WhenAny(_rafTcs.Task, Task.Delay(300));
+            }
+            catch { }
+            await Task.Delay(80);
+
+            string pngBase64 = "";
+            bool previewCaptured = false;
+            try
+            {
+                using var ms = new MemoryStream();
+                await _webView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+                byte[] bytes = ms.ToArray();
+                if (bytes.Length > 0 && bytes.Length <= 2_000_000)
+                {
+                    pngBase64 = Convert.ToBase64String(bytes);
+                    previewCaptured = true;
+                }
+            }
+            catch { }
+
+            if (!showWindow && !wasVisiblyPresented)
+            {
+                Hide();
+                SetClickThrough(false);
+                Opacity = 1.0;
+                PositionAtDesktopCorner();
+            }
+
+            string[] errors;
+            lock (_errLock) errors = _jsErrors.ToArray();
+
+            return new
+            {
+                status = navOk ? (showWindow ? "presented" : "previewed") : "navigation_failed",
+                uri,
+                width = w,
+                height = h,
+                js_errors = errors,
+                preview_captured = previewCaptured,
+                preview_png_base64 = pngBase64
+            };
         }
-        catch { }
-
-        if (!showWindow)
+        finally
         {
-            Hide();
-            Opacity = 1.0;
-            PositionAtDesktopCorner();
+            _renderInFlight = false;
+            TouchActivity();
+            _renderGate.Release();
         }
-
-        string[] errors;
-        lock (_errLock) errors = _jsErrors.ToArray();
-
-        return new
-        {
-            status = navOk ? (showWindow ? "presented" : "previewed") : "navigation_failed",
-            uri,
-            width = w,
-            height = h,
-            js_errors = errors,
-            preview_captured = previewCaptured,
-            preview_png_base64 = pngBase64
-        };
     }
+
+    private static nint GetWindowLongPtrCompat(IntPtr hWnd, int nIndex) =>
+        IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex) : GetWindowLong32(hWnd, nIndex);
+
+    private static nint SetWindowLongPtrCompat(IntPtr hWnd, int nIndex, nint dwNewLong) =>
+        IntPtr.Size == 8 ? SetWindowLongPtr64(hWnd, nIndex, dwNewLong) : SetWindowLong32(hWnd, nIndex, dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLong", SetLastError = true)]
+    private static extern nint GetWindowLong32(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr", SetLastError = true)]
+    private static extern nint GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong", SetLastError = true)]
+    private static extern nint SetWindowLong32(IntPtr hWnd, int nIndex, nint dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr", SetLastError = true)]
+    private static extern nint SetWindowLongPtr64(IntPtr hWnd, int nIndex, nint dwNewLong);
 }
 
 internal static class Program
@@ -352,6 +401,7 @@ internal static class Program
         string udfDir = "";
         string token = "";
         int port = 0;
+        int idleTimeoutSec = 300;
 
         for (int i = 0; i < args.Length - 1; i++)
         {
@@ -361,6 +411,10 @@ internal static class Program
                 case "--udf": udfDir = args[++i]; break;
                 case "--token": token = args[++i]; break;
                 case "--port": int.TryParse(args[++i], out port); break;
+                case "--idle-timeout-sec":
+                    if (int.TryParse(args[++i], out int parsedIdle) && parsedIdle > 0)
+                        idleTimeoutSec = parsedIdle;
+                    break;
             }
         }
 
@@ -372,13 +426,16 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        using var form = new StageForm(roomRoot, udfDir);
-        // Force handle creation on the UI STA thread before HTTP server dispatches Invoke.
-        _ = form.Handle;
-
         using var listener = new HttpListener();
         listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         listener.Start();
+
+        using var form = new StageForm(roomRoot, udfDir, idleTimeoutSec, () =>
+        {
+            try { listener.Stop(); } catch { }
+        });
+        // Force handle creation on the UI STA thread before HTTP server dispatches Invoke.
+        _ = form.Handle;
 
         _ = Task.Run(() => ServeLoopAsync(listener, form, token));
         Application.Run();
@@ -420,7 +477,11 @@ internal static class Program
 
                     if (ctx.Request.HttpMethod == "POST" && path == "/hide")
                     {
-                        form.BeginInvoke((Action)(() => form.Hide()));
+                        form.BeginInvoke((Action)(() =>
+                        {
+                            form.Hide();
+                            form.TouchActivity();
+                        }));
                         await WriteJsonAsync(ctx.Response, 200, new { status = "hidden" });
                         return;
                     }
@@ -428,12 +489,14 @@ internal static class Program
                     if (ctx.Request.HttpMethod == "POST" && path == "/shutdown")
                     {
                         await WriteJsonAsync(ctx.Response, 200, new { status = "shutting_down" });
-                        form.BeginInvoke((Action)(() => Application.Exit()));
+                        try { listener.Stop(); } catch { }
+                        form.BeginInvoke((Action)(() => Application.ExitThread()));
                         return;
                     }
 
                     if (ctx.Request.HttpMethod == "POST" && (path == "/present" || path == "/preview"))
                     {
+                        form.TouchActivity();
                         using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
                         string body = await reader.ReadToEndAsync();
                         using JsonDocument doc = JsonDocument.Parse(body);

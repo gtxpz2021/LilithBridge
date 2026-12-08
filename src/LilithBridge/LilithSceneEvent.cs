@@ -26,7 +26,9 @@ internal enum SceneEventKind
     NoteWritten,
     Unknown,
     // Only observed native body-state transitions use this category.
-    NativeStateChanged
+    NativeStateChanged,
+    // Embodied choice prompt interactions (hover-rewrite click or Enter table-flip).
+    StageChoiceInteraction
 }
 
 internal sealed class LilithSceneEvent

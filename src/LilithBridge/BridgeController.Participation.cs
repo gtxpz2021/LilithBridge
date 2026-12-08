@@ -170,6 +170,7 @@ internal sealed partial class BridgeController
             _proactivePacing.ObserveQuiet(now, kind, _config);
 
         _memory.RecordB1ProactiveSupply(result.ProactiveProposalVersions);
+        CommitDeliveredRoomChanges(result);
 
         FinishNativeLinkage(result, savedNote ? "quiet_note" : "quiet");
         _requestPending = false;

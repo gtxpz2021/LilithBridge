@@ -13,6 +13,11 @@ internal sealed partial class BridgeController
     private readonly LilithChoiceDirector _choiceDirector = new();
     private readonly LilithChoiceGateState _choiceGate = new();
     private readonly AmbushScheduler _ambushScheduler = new();
+    private readonly ScreenPlacementThrottle _placementThrottle = new();
+    private string _latestLivePlacementLine = "";
+    private PendingRoomChangeBatch? _pendingRoomChangeBatch;
+    private string _pendingStageInteractionLine = "";
+    private string _lastLoggedRoomNotice = "";
     private string _pendingChoiceStageFeedback = "";
     private string _lastDismissedChoiceNote = "";
     private bool _midSessionLingerFiredSincePlayerActivity;
@@ -63,10 +68,82 @@ internal sealed partial class BridgeController
     internal bool IsAiChoiceActive => _choiceDirector.IsAiChoiceActive;
 
     [HideFromIl2Cpp]
+    private void SyncChoiceGateConfig()
+    {
+        _choiceGate.Configure(
+            _config.ChoiceMinTurnGap,
+            _config.ChoiceCooldownSeconds,
+            _config.ChoiceTimeoutBackoffSeconds);
+    }
+
+    [HideFromIl2Cpp]
+    internal void PreparePlacementForDialogueTurn()
+    {
+        if (!_systemReady)
+            return;
+        string live = _latestLivePlacementLine;
+        if (live.Length == 0)
+            live = SpatialStageDirector.CaptureLivePlacementLine(_sessionState.ForegroundApp);
+        _latestLivePlacementLine = live;
+        _sessionState.ScreenPlacementLine = _placementThrottle.ConsumeForDialogueTurn(live);
+    }
+
+    [HideFromIl2Cpp]
+    internal void RefreshPlacementAfterDialogueTurn()
+    {
+        if (!_systemReady)
+            return;
+        _sessionState.ScreenPlacementLine = _placementThrottle.PeekForTick(_latestLivePlacementLine);
+    }
+
+    [HideFromIl2Cpp]
+    internal void RefreshRoomDynamicNotice()
+    {
+        var parts = new List<string>(2);
+        if (_pendingRoomChangeBatch is { Diff.HasChanges: true } batch && batch.Diff.SingleLineSummary.Length > 0)
+            parts.Add(batch.Diff.SingleLineSummary);
+        if (_pendingStageInteractionLine.Length > 0)
+            parts.Add(_pendingStageInteractionLine);
+        _sessionState.RoomDynamicNotice = parts.Count == 0 ? "" : string.Join(Environment.NewLine, parts);
+    }
+
+    [HideFromIl2Cpp]
+    internal void CapturePendingRoomDeliverySnapshot(
+        out PendingRoomChangeBatch? batch,
+        out string stageInteractionLine)
+    {
+        batch = _pendingRoomChangeBatch is { Diff.HasChanges: true } pending ? pending : null;
+        stageInteractionLine = _pendingStageInteractionLine;
+    }
+
+    [HideFromIl2Cpp]
+    internal void CommitDeliveredRoomChanges(ApiResult reply)
+    {
+        PendingRoomChangeBatch? batch = reply.PendingRoomChanges ?? reply.DialogueRequest?.PendingRoomChanges;
+        string stageLine = reply.ConsumedStageInteractionLine.Length > 0
+            ? reply.ConsumedStageInteractionLine
+            : (reply.DialogueRequest?.ConsumedStageInteractionLine ?? "");
+
+        if (batch != null && batch.Commits.Count > 0)
+        {
+            try { _roomSandbox?.CommitPlayerChanges(batch); } catch { }
+            if (ReferenceEquals(_pendingRoomChangeBatch, batch))
+                _pendingRoomChangeBatch = null;
+        }
+        if (stageLine.Length > 0 && string.Equals(_pendingStageInteractionLine, stageLine, StringComparison.Ordinal))
+            _pendingStageInteractionLine = "";
+
+        RefreshRoomDynamicNotice();
+        if (_sessionState.RoomDynamicNotice.Length == 0)
+            _lastLoggedRoomNotice = "";
+    }
+
+    [HideFromIl2Cpp]
     internal void AttachEmbodiedVerbs(DialogueRequest owner, bool allowAmbush)
     {
         if (!_config.EmbodiedVerbsEnabled)
             return;
+        SyncChoiceGateConfig();
 
         owner.PresentChoicesHandler = plan => HandlePresentChoicesToolCall(owner, plan);
         if (allowAmbush && !owner.IsAutonomousImpulse)
@@ -85,6 +162,7 @@ internal sealed partial class BridgeController
     [HideFromIl2Cpp]
     private string HandlePresentChoicesToolCall(DialogueRequest owner, LilithChoicePlan plan)
     {
+        SyncChoiceGateConfig();
         float now = SafeUnscaledTime();
         if (!_choiceGate.CanPresent(now))
         {
@@ -341,7 +419,8 @@ internal sealed partial class BridgeController
         if (_systemReady && now >= _nextPlacementSampleAt)
         {
             _nextPlacementSampleAt = now + 2.0f;
-            _sessionState.ScreenPlacementLine = SpatialStageDirector.CaptureLivePlacementLine(_sessionState.ForegroundApp);
+            _latestLivePlacementLine = SpatialStageDirector.CaptureLivePlacementLine(_sessionState.ForegroundApp);
+            _sessionState.ScreenPlacementLine = _placementThrottle.PeekForTick(_latestLivePlacementLine);
         }
         if (_systemReady && _config.EmbodiedVerbsEnabled && now >= _nextRoomScanAt)
         {
@@ -349,11 +428,21 @@ internal sealed partial class BridgeController
             try
             {
                 LilithRoomSandbox room = EnsureRoomSandbox();
-                RoomDiffResult diff = room.ScanForPlayerChanges();
-                if (diff.HasChanges)
+                PendingRoomChangeBatch batch = room.PeekPlayerChanges();
+                if (batch.Diff.HasChanges)
                 {
-                    _sessionState.RoomDynamicNotice = diff.SingleLineSummary;
-                    NativeEventLog.Trace("room.diff_detected", "mod", "player", diff.SingleLineSummary);
+                    _pendingRoomChangeBatch = batch;
+                    RefreshRoomDynamicNotice();
+                    if (!string.Equals(_lastLoggedRoomNotice, batch.Diff.SingleLineSummary, StringComparison.Ordinal))
+                    {
+                        _lastLoggedRoomNotice = batch.Diff.SingleLineSummary;
+                        NativeEventLog.Trace("room.diff_detected", "mod", "player", batch.Diff.SingleLineSummary);
+                    }
+                }
+                else if (_pendingRoomChangeBatch != null)
+                {
+                    _pendingRoomChangeBatch = null;
+                    RefreshRoomDynamicNotice();
                 }
             }
             catch { }
@@ -375,7 +464,8 @@ internal sealed partial class BridgeController
                             + (latest.Detail.Length > 0 ? $"：{latest.Detail}" : "");
                         _mainThread.Enqueue(() =>
                         {
-                            _sessionState.RoomDynamicNotice = line;
+                            _pendingStageInteractionLine = line;
+                            RefreshRoomDynamicNotice();
                             NativeEventLog.Trace("room.stage_interaction", "mod", "player", line);
                         });
                     }
@@ -472,6 +562,7 @@ internal sealed partial class BridgeController
             return false;
         reply.DialogueRequest.StagedChoicePlan = null;
 
+        SyncChoiceGateConfig();
         float now = SafeUnscaledTime();
         if (!_choiceGate.CanPresent(now))
             return false;
@@ -502,12 +593,17 @@ internal sealed partial class BridgeController
                 _choiceGate.ObserveResponded();
                 NotifyPlayerActivityForEmbodiedVerbs("choice_click", isFormalSubmission: false);
                 _pendingChoiceStageFeedback = resolution.StageContextNote;
-                SubmitPlayerText(resolution.PlayerSubmissionText, reviewAuthorized: false, attachment: null, skipProfileCapture: true);
+                if (LilithChoiceSession.BuildSceneEvent(resolution) is { } clickEv)
+                    _sessionState.AddSceneEvent(clickEv);
+                SubmitPlayerText(resolution.PlayerSubmissionText, reviewAuthorized: false, attachment: null,
+                    skipProfileCapture: true, isStageChoiceClick: true);
                 break;
 
             case ChoiceOutcomeKind.TableFlipped:
                 _choiceGate.ObserveResponded();
                 _pendingChoiceStageFeedback = resolution.StageContextNote;
+                if (LilithChoiceSession.BuildSceneEvent(resolution) is { } flipEv)
+                    _sessionState.AddSceneEvent(flipEv);
                 break;
 
             case ChoiceOutcomeKind.TimedOut:
