@@ -396,8 +396,8 @@ internal sealed class IdleLifeDirector
     public static string FormatPocketDiscoveryDynamicHint(PocketDiscovery pocket)
     {
         string hhmm = pocket.ForagedAtUtc.ToLocalTime().ToString("HH:mm");
-        string clip = pocket.ClippingPath.Length > 0 ? $"；已存在 LilithRoom/{pocket.ClippingPath}" : "";
-        return $"[兜里刚翻到的小事（{hhmm} 自己顺手查的{clip}，未提起过，可随口聊也可不提）] {pocket.ExcerptSummary}";
+        string clip = pocket.ClippingPath.Length > 0 ? $"；顺手记在了 {pocket.ClippingPath}" : "";
+        return $"[兜里刚翻到的小事（{hhmm} 自己顺手查的{clip}，未提起过，可随口聊也可不提；聊起时直接说新鲜事本身，不念路径或工具词）] {pocket.ExcerptSummary}";
     }
 
     /// <summary>

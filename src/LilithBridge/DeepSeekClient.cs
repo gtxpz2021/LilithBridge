@@ -196,6 +196,7 @@ internal sealed partial class ApiResult
     internal ApiResponseDiagnostic Response { get; set; } = new();
     internal List<ApiResponseDiagnostic> PreviousTransportAttempts { get; } = new();
     internal string RecoverySkipReason { get; set; } = "";
+    internal bool GeneratedReceiptCaptured { get; set; } = true;
     internal bool NativeToolsSent { get; set; }
     internal NativeToolOffer? NativeToolOffer { get; set; }
     internal PendingNativeCall? PendingNativeCall { get; set; }
@@ -668,9 +669,14 @@ internal sealed partial class DeepSeekClient : IDisposable
                                 inline_bodies=dialogueRequest.ReadableB1.InlineBodies, reused_bodies=dialogueRequest.ReadableB1.ReusedBodies,
                                 binding=dialogueRequest.ReadableB1.Audit() }));
                 }
+                bool nativeMemContract = memoResultInput == null && (dialogueRequest?.ReviewToolEnabled == true
+                    || (dialogueRequest?.IsAutonomousImpulse == true && config.MemoryHonestRecallEnabled));
+                bool nativeStoryContract = memoResultInput == null && (dialogueRequest?.StoryToolEnabled == true
+                    || (dialogueRequest?.IsAutonomousImpulse == true && config.PreviousStoryEnabled && allowStoryRecall
+                        && PreviousStoryArchive.CanSupply(config) && PreviousStoryArchive.IsAvailable(config)));
                 systemPrompt=BuildSystemPromptForRequest(config,allowStoryRecall,!thoughtBoundary.RequiresUncertainty,
-                    memoResultInput == null && dialogueRequest?.ReviewToolEnabled == true,
-                    memoResultInput == null && dialogueRequest?.StoryToolEnabled == true);
+                    nativeMemContract,
+                    nativeStoryContract);
             using (PreparationTiming.Measure("send.public_view_sources"))
                 requestIdentity.PublicViewSources = CapturePublicViewSources(historyOwner, projection, requestedSpeaker,
                     b1Context.Length > 0 ? dialogueRequest?.B1Packet : null);
@@ -1507,27 +1513,31 @@ internal sealed partial class DeepSeekClient : IDisposable
     {
         if (string.IsNullOrWhiteSpace(config.ApiKey) || string.IsNullOrWhiteSpace(userPrompt))
             return null;
-        bool attachImage = image is { DataUrl.Length: > 0 } && DeepSeekModels.AllowsImages(config);
+        string model = config.IsOpenAI ? config.Model : DeepSeekModels.Flash;
+        if (string.IsNullOrWhiteSpace(model))
+            return null;
+        bool attachImage = image is { DataUrl.Length: > 0 } && (config.IsOpenAI || DeepSeekModels.AllowsImages(config));
         object userContent = attachImage ? BuildImageContent(userPrompt, new[] { image! }) : userPrompt;
         var payload = new Dictionary<string, object?>
         {
-            ["model"] = DeepSeekModels.Flash,
+            ["model"] = model,
             ["messages"] = new object[]
             {
                 new { role = "system", content = systemPrompt },
                 new { role = "user", content = userContent }
             },
             ["temperature"] = temperature,
-            ["max_tokens"] = Math.Clamp(maxTokens, 64, 4096),
-            ["thinking"] = new { type = "disabled" },
+            ["max_tokens"] = Math.Clamp(maxTokens, 64, 12288),
             ["stream"] = false
         };
+        if (!config.IsOpenAI)
+            payload["thinking"] = new { type = "disabled" };
         if (jsonObject)
             payload["response_format"] = new { type = "json_object" };
         string json = JsonSerializer.Serialize(payload);
         var envelope = new ApiResult { RequestId = Guid.NewGuid().ToString("N") };
         CaptureSelection(config, envelope);
-        return await SendCompletionAsync(config, DeepSeekModels.Flash, json, requestKind, requestKind, envelope,
+        return await SendCompletionAsync(config, model, json, requestKind, requestKind, envelope,
             cancellationToken).ConfigureAwait(false);
     }
 

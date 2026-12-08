@@ -248,15 +248,16 @@ internal sealed partial class BridgeController
     internal void CaptureGeneratedPublicReply(ApiResult reply)
     {
         if (reply.IsAfterbeat) return;
-        PersistGeneratedReceipt("capture", reply, () => _memory.CaptureGeneratedReply(reply));
+        reply.GeneratedReceiptCaptured = PersistGeneratedReceipt("capture", reply, () => _memory.CaptureGeneratedReply(reply));
     }
 
     [HideFromIl2Cpp]
     internal void RecordGeneratedPublicDisplay(ApiResult reply, MemoryTurn? rawTurn, int chunkIndex, string actualText)
     {
         if (reply.IsAfterbeat) return;
-        PersistGeneratedReceipt("display", reply,
-            () => _memory.RecordGeneratedDisplay(reply, rawTurn, chunkIndex, actualText));
+        if (reply.GeneratedReceiptCaptured)
+            PersistGeneratedReceipt("display", reply,
+                () => _memory.RecordGeneratedDisplay(reply, rawTurn, chunkIndex, actualText));
         _memory.TraceReflectionIntentDelivery(reply, "display_callback_observed", rawTurn?.EventId ?? "", chunkIndex, actualText);
     }
 
@@ -264,11 +265,12 @@ internal sealed partial class BridgeController
     internal void RecordGeneratedPublicEnd(ApiResult reply, string outcome)
     {
         if (reply.IsAfterbeat) return;
-        PersistGeneratedReceipt("end", reply, () => _memory.RecordGeneratedEnd(reply, outcome));
+        if (reply.GeneratedReceiptCaptured)
+            PersistGeneratedReceipt("end", reply, () => _memory.RecordGeneratedEnd(reply, outcome));
         _memory.TraceReflectionIntentDelivery(reply, "terminal_delivery_callback_observed");
     }
 
-    private static void PersistGeneratedReceipt(string operation, ApiResult reply, Func<GeneratedReplyWriteResult> write)
+    private static bool PersistGeneratedReceipt(string operation, ApiResult reply, Func<GeneratedReplyWriteResult> write)
     {
         try
         {
@@ -279,12 +281,14 @@ internal sealed partial class BridgeController
             {
                 TraceGeneratedReceiptFailure(operation, reply, result.Reason);
             }
+            return result.Succeeded;
         }
         catch (Exception error)
         {
             // No body or exception message: a storage failure is not speech and
             // must not escape into the native playback callback.
             TraceGeneratedReceiptFailure(operation, reply, "exception_" + error.GetType().Name);
+            return false;
         }
     }
 

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace LilithBridge;
 
@@ -99,7 +100,10 @@ internal sealed class LilithRoomSandbox
             string readme = Path.Combine(_canonicalRoot, "notes", "README.txt");
             if (!File.Exists(readme))
             {
-                string text = "LilithRoom — 莉莉丝的小房间。\n你可以直接编辑这里的文件，或者丢一张小图片进来，她下次留意到变动时会发现。";
+                string text = "LilithRoom — 莉莉丝的小房间。\n" +
+                    "· creations/：她自己构思并在桌角浮窗里摆出来的互动小玩意与小画。\n" +
+                    "· notes/ & clippings/：她随手记下的短便签和网上翻到的冷门小剪报。\n" +
+                    "你可以直接编辑这里的文件，或者丢一张图片进来，她下次留意到改动时会认出来。";
                 File.WriteAllText(readme, text, new UTF8Encoding(false));
                 lock (_lock)
                 {
@@ -269,6 +273,107 @@ internal sealed class LilithRoomSandbox
 
     public static bool IsDraftPath(string normalizedRel) =>
         normalizedRel.StartsWith("drafts/", StringComparison.OrdinalIgnoreCase);
+
+    private static readonly Regex MetaStageSizePattern = new(
+        @"name\s*=\s*[""']lilith-stage-size[""'][^>]*content\s*=\s*[""'](\d{3,4})\s*[xX×,]\s*(\d{3,4})[""']|content\s*=\s*[""'](\d{3,4})\s*[xX×,]\s*(\d{3,4})[""'][^>]*name\s*=\s*[""']lilith-stage-size[""']",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex DataStageSizePattern = new(
+        @"data-stage-size\s*=\s*[""'](\d{3,4})\s*[xX×,]\s*(\d{3,4})[""']",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    public bool TryResolveSafeDirectory(string? relativeDir, out string normalizedDir)
+    {
+        normalizedDir = "";
+        string raw = (relativeDir ?? "").Trim();
+        if (raw.Length == 0 || raw is "." or "/" or "\\")
+        {
+            normalizedDir = "";
+            return true;
+        }
+        foreach (char c in raw)
+        {
+            if (c < 0x20 || c == 0x7F)
+                return false;
+        }
+        if (raw.Contains(':') || raw.StartsWith("\\\\", StringComparison.Ordinal) || raw.StartsWith("//", StringComparison.Ordinal))
+            return false;
+
+        string clean = raw.Replace('\\', '/').Trim('/');
+        if (clean.Length == 0 || clean == ".")
+        {
+            normalizedDir = "";
+            return true;
+        }
+        string[] segs = clean.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segs.Length == 0 || segs.Length > 6)
+            return false;
+        foreach (string seg in segs)
+        {
+            if (seg == "." || seg == ".." || seg.Contains("..", StringComparison.Ordinal) || ReservedDeviceNames.Contains(seg))
+                return false;
+        }
+        string norm = string.Join("/", segs);
+        string cand;
+        try { cand = Path.GetFullPath(Path.Combine(_canonicalRoot, norm.Replace('/', Path.DirectorySeparatorChar))); }
+        catch { return false; }
+
+        if (!cand.StartsWith(_canonicalRootWithSep, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (HasReparsePointOnPath(cand) || !Directory.Exists(cand))
+            return false;
+
+        normalizedDir = norm;
+        return true;
+    }
+
+    public static bool TryParsePreferredStageSize(string? htmlOrSvg, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (string.IsNullOrWhiteSpace(htmlOrSvg))
+            return false;
+        string head = htmlOrSvg.Length > 4096 ? htmlOrSvg[..4096] : htmlOrSvg;
+        Match m = MetaStageSizePattern.Match(head);
+        if (m.Success)
+        {
+            string ws = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[3].Value;
+            string hs = m.Groups[2].Success ? m.Groups[2].Value : m.Groups[4].Value;
+            if (int.TryParse(ws, out int w) && int.TryParse(hs, out int h) && w > 0 && h > 0)
+            {
+                width = StageAirlockPolicy.ClampStageWidth(w);
+                height = StageAirlockPolicy.ClampStageHeight(h);
+                return true;
+            }
+        }
+        Match dm = DataStageSizePattern.Match(head);
+        if (dm.Success && int.TryParse(dm.Groups[1].Value, out int dw) && int.TryParse(dm.Groups[2].Value, out int dh) && dw > 0 && dh > 0)
+        {
+            width = StageAirlockPolicy.ClampStageWidth(dw);
+            height = StageAirlockPolicy.ClampStageHeight(dh);
+            return true;
+        }
+        return false;
+    }
+
+    public bool TryReadPreferredStageSize(string relativePath, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (!ResolveSafePath(relativePath, forWrite: false, out string fullPath, out string normRel, out _))
+            return false;
+        if (!IsPresentablePath(normRel) || !File.Exists(fullPath))
+            return false;
+        try
+        {
+            string text = File.ReadAllText(fullPath, Encoding.UTF8);
+            return TryParsePreferredStageSize(text, out width, out height);
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public RoomWriteResult WriteText(string relativePath, string content, string author = "lilith")
     {

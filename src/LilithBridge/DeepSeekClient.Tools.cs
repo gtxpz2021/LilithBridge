@@ -203,12 +203,14 @@ internal sealed partial class DeepSeekClient
     {
         var tools = new List<object>();
         bool autonomous = request.IsAutonomousImpulse;
-        bool screen = !autonomous && request.ScreenshotNative && request.CanRequestScreen;
+        bool screenDeclared = !autonomous && request.ScreenshotNative && request.ScreenToolDeclared;
+        bool screen = screenDeclared && request.CanRequestScreen;
         bool review = !autonomous && request.ReviewToolEnabled;
         bool newReviewRead = review && request.CanStartReviewRead;
         var stop = autonomous || request.ReviewStore == null || request.IsCancelled ? null
             : request.ReviewHandoff?.Cancellable(request, request.ReviewStore);
-        if (screen) tools.Add(ScreenToolDefinition());
+        // Keep capture_current_screen statically declared across tool hops so DeepSeek KV-cache prefix stays intact!
+        if (screenDeclared) tools.Add(ScreenToolDefinition());
         bool workReference = !autonomous && request.StoryToolEnabled;
         if (workReference) tools.Add(WorkReferenceToolDefinition(request));
         string retainedResult = review ? request.ReviewResultOperationId : "";
@@ -967,8 +969,8 @@ internal sealed partial class DeepSeekClient
                 {
                     prPath = pe.GetString() ?? "";
                     if (doc.RootElement.TryGetProperty("title", out var te) && te.ValueKind == JsonValueKind.String) prTitle = te.GetString() ?? "";
-                    if (doc.RootElement.TryGetProperty("width", out var we) && we.TryGetInt32(out int wi)) prW = Math.Clamp(wi, 240, 560);
-                    if (doc.RootElement.TryGetProperty("height", out var he) && he.TryGetInt32(out int hi)) prH = Math.Clamp(hi, 180, 480);
+                    if (doc.RootElement.TryGetProperty("width", out var we) && we.TryGetInt32(out int wi)) prW = StageAirlockPolicy.ClampStageWidth(wi);
+                    if (doc.RootElement.TryGetProperty("height", out var he) && he.TryGetInt32(out int hi)) prH = StageAirlockPolicy.ClampStageHeight(hi);
                 }
             }
             catch (JsonException) { prErr = "arguments were not valid JSON"; }

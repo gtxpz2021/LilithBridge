@@ -18,6 +18,7 @@ internal sealed partial class BridgeController
     private string _latestLivePlacementLine = "";
     private PendingRoomChangeBatch? _pendingRoomChangeBatch;
     private string _pendingStageInteractionLine = "";
+    private readonly List<string> _pendingStageInteractionItems = new();
     private string _lastLoggedRoomNotice = "";
     private string _pendingChoiceStageFeedback = "";
     private string _lastDismissedChoiceNote = "";
@@ -48,12 +49,15 @@ internal sealed partial class BridgeController
             _craftWorker = new LilithCraftWorker(
                 _roomSandbox,
                 (sysPrompt, userPrompt, img, ct) => _client.SendFlashBackgroundAsync(
-                    _config, sysPrompt, userPrompt, 4096, 0.55, false, img, "craft_worker", ct),
+                    _config, sysPrompt, userPrompt, 8192, 0.55, false, img, "craft_worker", ct),
                 (relPath, ct) => _stageClient != null && LilithStageClient.IsWebView2RuntimeInstalled()
                     ? _stageClient.PreviewAsync(relPath, ct)
                     : Task.FromResult(new StageRenderResult(false, "webview2_runtime_missing", "webview2_runtime_missing", Array.Empty<string>(), false, null)),
                 TryGenerateWorkbenchDraftAsync,
                 reveal => _mainThread.Enqueue(() => RefreshRoomDynamicNotice()));
+            _craftWorker.SizedPreviewAsync = (relPath, w, h, ct) => _stageClient != null && LilithStageClient.IsWebView2RuntimeInstalled()
+                ? _stageClient.PreviewAsync(relPath, w, h, ct)
+                : Task.FromResult(new StageRenderResult(false, "webview2_runtime_missing", "webview2_runtime_missing", Array.Empty<string>(), false, null));
             _craftQueue = _craftWorker;
         }
         return _roomSandbox;
@@ -176,7 +180,10 @@ internal sealed partial class BridgeController
                 _pendingRoomChangeBatch = null;
         }
         if (stageLine.Length > 0 && string.Equals(_pendingStageInteractionLine, stageLine, StringComparison.Ordinal))
+        {
             _pendingStageInteractionLine = "";
+            _pendingStageInteractionItems.Clear();
+        }
         if (pocket != null && ReferenceEquals(_sessionState.PocketDiscovery, pocket))
             _sessionState.PocketDiscovery = null;
         if (craftReveal != null)
@@ -255,11 +262,11 @@ internal sealed partial class BridgeController
         string hint = string.IsNullOrWhiteSpace(owner.ReviewCurrentText)
             ? _sessionState.ConversationTopic
             : owner.ReviewCurrentText;
-        return LilithRoomTool.ExecuteAsync(
+        return LilithRoomTool.ExecuteSizedAsync(
             room,
             args,
             allowsImages,
-            (path, title, ct) => HandleRoomStageToolCallAsync(room, path, title, 380, 320, present: true, ct),
+            (path, title, w, h, ct) => HandleRoomStageToolCallAsync(room, path, title, w, h, present: true, ct),
             _craftQueue,
             hint,
             token);
@@ -565,15 +572,36 @@ internal sealed partial class BridgeController
                     var events = await clientRef.PollEventsAsync(CancellationToken.None).ConfigureAwait(false);
                     if (events.Count > 0)
                     {
-                        var latest = events[^1];
-                        string line = $"[微舞台互动] 玩家在你桌角小舞台里触发了「{latest.Event}」"
-                            + (latest.Detail.Length > 0 ? $"：{latest.Detail}" : "");
-                        _mainThread.Enqueue(() =>
+                        var descriptions = new List<string>(events.Count);
+                        foreach (var ev in events)
                         {
-                            _pendingStageInteractionLine = line;
-                            RefreshRoomDynamicNotice();
-                            NativeEventLog.Trace("room.stage_interaction", "mod", "player", line);
-                        });
+                            string desc = !string.IsNullOrWhiteSpace(ev.Detail)
+                                ? ev.Detail.Trim()
+                                : ev.Event.Trim();
+                            if (desc.Length == 0) continue;
+                            if (descriptions.Count == 0 || !string.Equals(descriptions[^1], desc, StringComparison.Ordinal))
+                                descriptions.Add(desc);
+                        }
+                        if (descriptions.Count > 0)
+                        {
+                            _mainThread.Enqueue(() =>
+                            {
+                                foreach (string desc in descriptions)
+                                {
+                                    if (_pendingStageInteractionItems.Count == 0
+                                        || !string.Equals(_pendingStageInteractionItems[^1], desc, StringComparison.Ordinal))
+                                    {
+                                        _pendingStageInteractionItems.Add(desc);
+                                    }
+                                    while (_pendingStageInteractionItems.Count > 4)
+                                        _pendingStageInteractionItems.RemoveAt(0);
+                                }
+                                string summary = string.Join(" → ", _pendingStageInteractionItems);
+                                _pendingStageInteractionLine = $"[桌角小舞台动静] 他刚在你摆出来的小玩意里点了几下：{summary}";
+                                RefreshRoomDynamicNotice();
+                                NativeEventLog.Trace("room.stage_interaction", "mod", "player", _pendingStageInteractionLine);
+                            });
+                        }
                     }
                 }
                 catch { }
@@ -901,12 +929,14 @@ internal sealed partial class BridgeController
         if (_stageClient == null)
             return (ReviewContext.Serialize(new { source = "lilith_room_airlock", status = "webview2_runtime_missing", meaning = "微舞台不可用，仅保留文件读写。" }), null);
 
+        int resolvedW = StageAirlockPolicy.ClampStageWidth(width);
+        int resolvedH = StageAirlockPolicy.ClampStageHeight(height);
         StageRenderResult render = present
-            ? await _stageClient.PresentAsync(path, title, width, height, token).ConfigureAwait(false)
-            : await _stageClient.PreviewAsync(path, token).ConfigureAwait(false);
+            ? await _stageClient.PresentAsync(path, title, resolvedW, resolvedH, token).ConfigureAwait(false)
+            : await _stageClient.PreviewAsync(path, resolvedW, resolvedH, token).ConfigureAwait(false);
 
         NativeEventLog.Trace(present ? "room.present" : "room.preview", "mod", "lilith",
-            path, $"status={render.Status};js_errors={render.JsErrors.Length};preview={render.PreviewCaptured}");
+            path, $"status={render.Status};js_errors={render.JsErrors.Length};preview={render.PreviewCaptured};size={resolvedW}x{resolvedH}");
 
         string receipt = ReviewContext.Serialize(new
         {
@@ -914,13 +944,15 @@ internal sealed partial class BridgeController
             status = render.Status,
             reason = render.Reason,
             path,
+            width = resolvedW,
+            height = resolvedH,
             js_errors = render.JsErrors,
             preview_captured = render.PreviewCaptured,
             meaning = render.Ok
                 ? (render.JsErrors.Length > 0
-                    ? "已渲染，但检测到 JS 运行时报错（见 js_errors），请结合预览图自己修好或拿来调侃。"
-                    : (present ? "已端上桌角微舞台（无抢焦点），玩家现在可以点着玩了。" : "离屏渲染自检完毕，无 JS 报错。"))
-                : "微舞台当前不可用（" + render.Status + "），你的文件仍完好保存在 LilithRoom/ 里，请勿假装已经弹窗展示。"
+                    ? "已经渲染出来了，但还有一点小毛病（见 js_errors），你可以顺手改一下，或直接拿半成品跟对方调侃。"
+                    : (present ? $"已摆上桌角浮窗（{resolvedW}×{resolvedH}），对方现在可以直接点着玩、也可以自由缩放；用你自己的口吻自然搭一句就好，不用念文件名或技术词。" : "预览渲染完毕，没有报错。"))
+                : "桌角浮窗当前不可用（" + render.Status + "），文件仍完好保存在房间里，请勿假装已经弹窗展示。"
         });
         return (receipt, render.PreviewImage);
     }

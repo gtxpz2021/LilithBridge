@@ -1,14 +1,15 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using LilithBridge;
 using Microsoft.Web.WebView2.Core;
@@ -22,6 +23,16 @@ internal sealed class StageForm : Form
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int WM_NCHITTEST = 0x0084;
+    private const int HTLEFT = 10;
+    private const int HTRIGHT = 11;
+    private const int HTTOP = 12;
+    private const int HTTOPLEFT = 13;
+    private const int HTTOPRIGHT = 14;
+    private const int HTBOTTOM = 15;
+    private const int HTBOTTOMLEFT = 16;
+    private const int HTBOTTOMRIGHT = 17;
+    private const int ResizeGripPx = 6;
 
     private readonly string _roomRoot;
     private readonly string _udfDir;
@@ -30,12 +41,15 @@ internal sealed class StageForm : Form
     private readonly WebView2 _webView = new();
     private readonly Panel _header = new();
     private readonly Label _titleLabel = new();
+    private readonly Button _pinBtn = new();
     private readonly Button _hideBtn = new();
+    private readonly ToolTip _toolTip = new();
     private readonly List<string> _jsErrors = new();
     private readonly ConcurrentQueue<object> _eventsQueue = new();
     private readonly object _errLock = new();
     private readonly SemaphoreSlim _renderGate = new(1, 1);
     private readonly System.Windows.Forms.Timer _idleTimer = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
 
     private CoreWebView2Environment? _env;
     private bool _initialized;
@@ -43,7 +57,9 @@ internal sealed class StageForm : Form
     private TaskCompletionSource<bool>? _rafTcs;
     private Point _dragStart;
     private bool _dragging;
-    private long _lastActivityTicks;
+    private bool _userManuallyMoved;
+    private Size _preferredContentSize = new(StageAirlockPolicy.DefaultStageWidth, StageAirlockPolicy.DefaultStageHeight);
+    private long _lastActivityMs;
     private volatile bool _renderInFlight;
 
     protected override bool ShowWithoutActivation => true;
@@ -62,23 +78,29 @@ internal sealed class StageForm : Form
     {
         _roomRoot = Path.GetFullPath(roomRoot);
         _udfDir = Path.GetFullPath(udfDir);
-        _idleTimeoutMs = Math.Clamp(idleTimeoutSeconds, 1, 86400) * 1000L;
+        int clampedIdle = idleTimeoutSeconds < 1 ? 1 : (idleTimeoutSeconds > 86400 ? 86400 : idleTimeoutSeconds);
+        _idleTimeoutMs = clampedIdle * 1000L;
         _onIdleShutdown = onIdleShutdown;
-        _lastActivityTicks = Environment.TickCount64;
+        _lastActivityMs = _clock.ElapsedMilliseconds;
 
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ShowInTaskbar = false;
-        BackColor = Color.FromArgb(14, 19, 26);
-        Size = new Size(380, 320);
+        DoubleBuffered = true;
+        BackColor = Color.FromArgb(38, 52, 66);
+        Padding = new Padding(1);
+        MinimumSize = new Size(StageAirlockPolicy.MinStageWidth + 2, StageAirlockPolicy.MinStageHeight + 30);
+        MaximumSize = new Size(1280, 960);
+        Size = new Size(StageAirlockPolicy.DefaultStageWidth + 2, StageAirlockPolicy.DefaultStageHeight + 30);
 
         _header.Dock = DockStyle.Top;
         _header.Height = 28;
         _header.BackColor = Color.FromArgb(20, 29, 38);
-        _header.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) { _dragging = true; _dragStart = e.Location; } };
-        _header.MouseMove += (_, e) => { if (_dragging) Location = new Point(Left + e.X - _dragStart.X, Top + e.Y - _dragStart.Y); };
-        _header.MouseUp += (_, _) => _dragging = false;
+        _header.MouseDown += OnHeaderMouseDown;
+        _header.MouseMove += OnHeaderMouseMove;
+        _header.MouseUp += OnHeaderMouseUp;
+        _header.DoubleClick += (_, _) => RestorePreferredSize();
 
         _titleLabel.Text = "Lilith Room";
         _titleLabel.ForeColor = Color.FromArgb(220, 234, 242);
@@ -87,9 +109,27 @@ internal sealed class StageForm : Form
         _titleLabel.Dock = DockStyle.Fill;
         _titleLabel.TextAlign = ContentAlignment.MiddleLeft;
         _titleLabel.Padding = new Padding(8, 0, 0, 0);
-        _titleLabel.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) { _dragging = true; _dragStart = e.Location; } };
-        _titleLabel.MouseMove += (_, e) => { if (_dragging) Location = new Point(Left + e.X - _dragStart.X, Top + e.Y - _dragStart.Y); };
-        _titleLabel.MouseUp += (_, _) => _dragging = false;
+        _titleLabel.MouseDown += OnHeaderMouseDown;
+        _titleLabel.MouseMove += OnHeaderMouseMove;
+        _titleLabel.MouseUp += OnHeaderMouseUp;
+        _titleLabel.DoubleClick += (_, _) => RestorePreferredSize();
+
+        _pinBtn.Text = "●";
+        _pinBtn.Dock = DockStyle.Right;
+        _pinBtn.Width = 26;
+        _pinBtn.FlatStyle = FlatStyle.Flat;
+        _pinBtn.FlatAppearance.BorderSize = 0;
+        _pinBtn.ForeColor = Color.FromArgb(134, 214, 200);
+        _pinBtn.BackColor = Color.Transparent;
+        _pinBtn.TabStop = false;
+        _pinBtn.Click += (_, _) =>
+        {
+            TopMost = !TopMost;
+            _pinBtn.Text = TopMost ? "●" : "○";
+            _pinBtn.ForeColor = TopMost ? Color.FromArgb(134, 214, 200) : Color.FromArgb(130, 148, 162);
+            _toolTip.SetToolTip(_pinBtn, TopMost ? "已置顶（点击取消置顶）" : "未置顶（点击恢复置顶）");
+            TouchActivity();
+        };
 
         _hideBtn.Text = "×";
         _hideBtn.Dock = DockStyle.Right;
@@ -105,10 +145,16 @@ internal sealed class StageForm : Form
             TouchActivity();
         };
 
+        _toolTip.SetToolTip(_pinBtn, "已置顶（点击取消置顶）");
+        _toolTip.SetToolTip(_hideBtn, "收起浮窗");
+        _toolTip.SetToolTip(_titleLabel, "拖动移动，边缘拖拽缩放，双击还原默认大小");
+
         _header.Controls.Add(_titleLabel);
+        _header.Controls.Add(_pinBtn);
         _header.Controls.Add(_hideBtn);
 
         _webView.Dock = DockStyle.Fill;
+        _webView.DefaultBackgroundColor = Color.FromArgb(14, 19, 26);
         Controls.Add(_webView);
         Controls.Add(_header);
 
@@ -119,20 +165,109 @@ internal sealed class StageForm : Form
         _idleTimer.Start();
     }
 
+    private void OnHeaderMouseDown(object? sender, MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            _dragging = true;
+            _dragStart = e.Location;
+            TouchActivity();
+        }
+    }
+
+    private void OnHeaderMouseMove(object? sender, MouseEventArgs e)
+    {
+        if (_dragging)
+        {
+            Location = new Point(Left + e.X - _dragStart.X, Top + e.Y - _dragStart.Y);
+            _userManuallyMoved = true;
+        }
+    }
+
+    private void OnHeaderMouseUp(object? sender, MouseEventArgs e)
+    {
+        _dragging = false;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_NCHITTEST && Visible && Opacity > 0.5)
+        {
+            int lParam = m.LParam.ToInt32();
+            int screenX = (short)(lParam & 0xFFFF);
+            int screenY = (short)((lParam >> 16) & 0xFFFF);
+            Point pt = PointToClient(new Point(screenX, screenY));
+            bool left = pt.X <= ResizeGripPx;
+            bool right = pt.X >= ClientSize.Width - ResizeGripPx;
+            bool top = pt.Y <= ResizeGripPx;
+            bool bottom = pt.Y >= ClientSize.Height - ResizeGripPx;
+
+            if (top && left) { m.Result = (IntPtr)HTTOPLEFT; return; }
+            if (top && right) { m.Result = (IntPtr)HTTOPRIGHT; return; }
+            if (bottom && left) { m.Result = (IntPtr)HTBOTTOMLEFT; return; }
+            if (bottom && right) { m.Result = (IntPtr)HTBOTTOMRIGHT; return; }
+            if (left) { m.Result = (IntPtr)HTLEFT; return; }
+            if (right) { m.Result = (IntPtr)HTRIGHT; return; }
+            if (top) { m.Result = (IntPtr)HTTOP; return; }
+            if (bottom) { m.Result = (IntPtr)HTBOTTOM; return; }
+        }
+        base.WndProc(ref m);
+    }
+
+    private void RestorePreferredSize()
+    {
+        ApplyContentSize(_preferredContentSize.Width, _preferredContentSize.Height, clampToWorkArea: true);
+        EnsureInsideWorkArea();
+        TouchActivity();
+    }
+
+    private (int Width, int Height) ApplyContentSize(int requestedWidth, int requestedHeight, bool clampToWorkArea)
+    {
+        int w = StageAirlockPolicy.ClampStageWidth(requestedWidth);
+        int h = StageAirlockPolicy.ClampStageHeight(requestedHeight);
+        if (clampToWorkArea)
+        {
+            Rectangle area = CurrentWorkingArea();
+            int maxW = Math.Max(StageAirlockPolicy.MinStageWidth, area.Width - 48);
+            int maxH = Math.Max(StageAirlockPolicy.MinStageHeight, area.Height - _header.Height - 64);
+            if (w > maxW) w = maxW;
+            if (h > maxH) h = maxH;
+        }
+        Size = new Size(w + Padding.Horizontal, h + _header.Height + Padding.Vertical);
+        return (w, h);
+    }
+
+    private Rectangle CurrentWorkingArea()
+    {
+        Screen? scr = IsHandleCreated ? Screen.FromHandle(Handle) : Screen.PrimaryScreen;
+        return scr?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+    }
+
+    private void EnsureInsideWorkArea()
+    {
+        Rectangle area = CurrentWorkingArea();
+        int x = Left;
+        int y = Top;
+        if (x + Width > area.Right - 8) x = area.Right - Width - 16;
+        if (y + Height > area.Bottom - 8) y = area.Bottom - Height - 16;
+        if (x < area.Left + 8) x = area.Left + 16;
+        if (y < area.Top + 8) y = area.Top + 16;
+        Location = new Point(x, y);
+    }
+
     public void TouchActivity()
     {
-        Interlocked.Exchange(ref _lastActivityTicks, Environment.TickCount64);
+        Interlocked.Exchange(ref _lastActivityMs, _clock.ElapsedMilliseconds);
     }
 
     private void CheckIdleSleep()
     {
-        // Keep alive while actively rendering or while visibly presented to the player.
         if (_renderInFlight || (Visible && Opacity > 0.5))
         {
             TouchActivity();
             return;
         }
-        long elapsedMs = Environment.TickCount64 - Interlocked.Read(ref _lastActivityTicks);
+        long elapsedMs = _clock.ElapsedMilliseconds - Interlocked.Read(ref _lastActivityMs);
         if (elapsedMs >= _idleTimeoutMs)
         {
             _idleTimer.Stop();
@@ -146,6 +281,7 @@ internal sealed class StageForm : Form
         if (disposing)
         {
             try { _idleTimer.Stop(); _idleTimer.Dispose(); } catch { }
+            try { _toolTip.Dispose(); } catch { }
             try { _renderGate.Dispose(); } catch { }
         }
         base.Dispose(disposing);
@@ -164,10 +300,10 @@ internal sealed class StageForm : Form
         if (!IsHandleCreated) return;
         try
         {
-            nint ex = GetWindowLongPtrCompat(Handle, GWL_EXSTYLE);
-            nint next = clickThrough ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT);
+            long ex = GetWindowLongPtrCompat(Handle, GWL_EXSTYLE).ToInt64();
+            long next = clickThrough ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT);
             if (next != ex)
-                SetWindowLongPtrCompat(Handle, GWL_EXSTYLE, next);
+                SetWindowLongPtrCompat(Handle, GWL_EXSTYLE, new IntPtr(next));
         }
         catch { }
     }
@@ -214,7 +350,7 @@ internal sealed class StageForm : Form
             }
         };
 
-        // Layer 3 & 5 & 6: Inject CSP + window.lilithStage.emit + window.onerror hooks at document start.
+        // Layer 3 & 5 & 6: Inject CSP + window.lilithStage.{emit,resize,getSize} + window.onerror hooks.
         await core.AddScriptToExecuteOnDocumentCreatedAsync(StageAirlockPolicy.BuildInitBridgeScript());
 
         core.WebMessageReceived += (_, e) => HandleWebMessage(e);
@@ -230,18 +366,22 @@ internal sealed class StageForm : Form
             string raw = e.TryGetWebMessageAsString();
             if (string.IsNullOrEmpty(raw) || Encoding.UTF8.GetByteCount(raw) > StageAirlockPolicy.MaxWebMessageBytes)
                 return;
-            using JsonDocument doc = JsonDocument.Parse(raw);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return;
-            string kind = root.TryGetProperty("kind", out JsonElement k) && k.ValueKind == JsonValueKind.String ? (k.GetString() ?? "") : "";
+            var ser = new JavaScriptSerializer { MaxJsonLength = StageAirlockPolicy.MaxWebMessageBytes * 2 };
+            var root = ser.DeserializeObject(raw) as Dictionary<string, object>;
+            if (root == null) return;
+            string kind = root.TryGetValue("kind", out object? kObj) && kObj is string kStr ? kStr : "";
             if (kind == "raf_settled")
             {
                 _rafTcs?.TrySetResult(true);
             }
             else if (kind == "js_error")
             {
-                string msg = root.TryGetProperty("message", out JsonElement m) && m.ValueKind == JsonValueKind.String ? (m.GetString() ?? "") : "js_error";
-                int line = root.TryGetProperty("line", out JsonElement l) && l.TryGetInt32(out int ln) ? ln : 0;
+                string msg = root.TryGetValue("message", out object? mObj) && mObj is string mStr ? mStr : "js_error";
+                int line = 0;
+                if (root.TryGetValue("line", out object? lObj) && lObj != null)
+                {
+                    try { line = Convert.ToInt32(lObj); } catch { line = 0; }
+                }
                 lock (_errLock)
                 {
                     if (_jsErrors.Count < 8)
@@ -254,6 +394,16 @@ internal sealed class StageForm : Form
                 {
                     while (_eventsQueue.Count >= 16) _eventsQueue.TryDequeue(out _);
                     _eventsQueue.Enqueue(new { @event = ev, detail, at_utc = DateTimeOffset.UtcNow.ToString("O") });
+                }
+            }
+            else if (kind == "stage_resize")
+            {
+                if (Visible && Opacity > 0.5 && !_dragging && !_renderInFlight
+                    && StageAirlockPolicy.TrySanitizeResizeMessage(raw, out int rw, out int rh))
+                {
+                    ApplyContentSize(rw, rh, clampToWorkArea: true);
+                    EnsureInsideWorkArea();
+                    TouchActivity();
                 }
             }
         }
@@ -277,9 +427,8 @@ internal sealed class StageForm : Form
         {
             await EnsureInitializedAsync();
 
-            int w = Math.Clamp(width, 240, 560);
-            int h = Math.Clamp(height, 180, 480);
-            Size = new Size(w, h + _header.Height);
+            var (w, h) = ApplyContentSize(width, height, clampToWorkArea: true);
+            _preferredContentSize = new Size(w, h);
             _titleLabel.Text = string.IsNullOrWhiteSpace(title) ? relPath : title;
 
             bool wasVisiblyPresented = Visible && Opacity > 0.5;
@@ -289,8 +438,15 @@ internal sealed class StageForm : Form
                 Opacity = 1.0;
                 if (!Visible)
                 {
-                    PositionAtDesktopCorner();
+                    if (!_userManuallyMoved)
+                        PositionAtDesktopCorner();
+                    else
+                        EnsureInsideWorkArea();
                     Show();
+                }
+                else
+                {
+                    EnsureInsideWorkArea();
                 }
             }
             else if (!wasVisiblyPresented)
@@ -348,7 +504,8 @@ internal sealed class StageForm : Form
                 Hide();
                 SetClickThrough(false);
                 Opacity = 1.0;
-                PositionAtDesktopCorner();
+                if (!_userManuallyMoved)
+                    PositionAtDesktopCorner();
             }
 
             string[] errors;
@@ -373,27 +530,30 @@ internal sealed class StageForm : Form
         }
     }
 
-    private static nint GetWindowLongPtrCompat(IntPtr hWnd, int nIndex) =>
+    private static IntPtr GetWindowLongPtrCompat(IntPtr hWnd, int nIndex) =>
         IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex) : GetWindowLong32(hWnd, nIndex);
 
-    private static nint SetWindowLongPtrCompat(IntPtr hWnd, int nIndex, nint dwNewLong) =>
+    private static IntPtr SetWindowLongPtrCompat(IntPtr hWnd, int nIndex, IntPtr dwNewLong) =>
         IntPtr.Size == 8 ? SetWindowLongPtr64(hWnd, nIndex, dwNewLong) : SetWindowLong32(hWnd, nIndex, dwNewLong);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLong", SetLastError = true)]
-    private static extern nint GetWindowLong32(IntPtr hWnd, int nIndex);
+    private static extern IntPtr GetWindowLong32(IntPtr hWnd, int nIndex);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr", SetLastError = true)]
-    private static extern nint GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+    private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLong", SetLastError = true)]
-    private static extern nint SetWindowLong32(IntPtr hWnd, int nIndex, nint dwNewLong);
+    private static extern IntPtr SetWindowLong32(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr", SetLastError = true)]
-    private static extern nint SetWindowLongPtr64(IntPtr hWnd, int nIndex, nint dwNewLong);
+    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
 }
 
 internal static class Program
 {
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDPIAware();
+
     [STAThread]
     private static void Main(string[] args)
     {
@@ -425,7 +585,10 @@ internal static class Program
             return;
         }
 
-        ApplicationConfiguration.Initialize();
+        try { SetProcessDPIAware(); } catch { }
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+
         using var listener = new HttpListener();
         listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         listener.Start();
@@ -434,7 +597,6 @@ internal static class Program
         {
             try { listener.Stop(); } catch { }
         });
-        // Force handle creation on the UI STA thread before HTTP server dispatches Invoke.
         _ = form.Handle;
 
         _ = Task.Run(() => ServeLoopAsync(listener, form, token));
@@ -464,7 +626,7 @@ internal static class Program
                     string path = (ctx.Request.Url?.AbsolutePath ?? "/").TrimEnd('/').ToLowerInvariant();
                     if (ctx.Request.HttpMethod == "GET" && path == "/health")
                     {
-                        await WriteJsonAsync(ctx.Response, 200, new { ok = true, host = "lilith-stage-host" });
+                        await WriteJsonAsync(ctx.Response, 200, new { ok = true, host = "lilith-stage-host", runtime = "net48" });
                         return;
                     }
 
@@ -499,12 +661,12 @@ internal static class Program
                         form.TouchActivity();
                         using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
                         string body = await reader.ReadToEndAsync();
-                        using JsonDocument doc = JsonDocument.Parse(body);
-                        JsonElement root = doc.RootElement;
-                        string rel = root.TryGetProperty("path", out JsonElement p) ? (p.GetString() ?? "") : "";
-                        string title = root.TryGetProperty("title", out JsonElement t) ? (t.GetString() ?? "") : "";
-                        int width = root.TryGetProperty("width", out JsonElement w) && w.TryGetInt32(out int wi) ? wi : 380;
-                        int height = root.TryGetProperty("height", out JsonElement h) && h.TryGetInt32(out int hi) ? hi : 320;
+                        var ser = new JavaScriptSerializer { MaxJsonLength = 65536 };
+                        var root = ser.DeserializeObject(body) as Dictionary<string, object> ?? new Dictionary<string, object>();
+                        string rel = root.TryGetValue("path", out object? p) && p is string ps ? ps : "";
+                        string title = root.TryGetValue("title", out object? t) && t is string ts ? ts : "";
+                        int width = root.TryGetValue("width", out object? w) && w != null ? TryToInt(w, StageAirlockPolicy.DefaultStageWidth) : StageAirlockPolicy.DefaultStageWidth;
+                        int height = root.TryGetValue("height", out object? h) && h != null ? TryToInt(h, StageAirlockPolicy.DefaultStageHeight) : StageAirlockPolicy.DefaultStageHeight;
                         bool show = path == "/present";
 
                         var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -529,11 +691,18 @@ internal static class Program
         }
     }
 
+    private static int TryToInt(object raw, int fallback)
+    {
+        try { return Convert.ToInt32(raw); }
+        catch { return fallback; }
+    }
+
     private static async Task WriteJsonAsync(HttpListenerResponse resp, int status, object payload)
     {
         resp.StatusCode = status;
         resp.ContentType = "application/json; charset=utf-8";
-        byte[] data = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload));
+        var ser = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+        byte[] data = Encoding.UTF8.GetBytes(ser.Serialize(payload));
         resp.ContentLength64 = data.Length;
         await resp.OutputStream.WriteAsync(data, 0, data.Length);
         resp.Close();

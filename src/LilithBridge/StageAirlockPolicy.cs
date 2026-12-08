@@ -1,6 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
+#if NETFRAMEWORK
+using System.Web.Script.Serialization;
+#else
 using System.Text.Json;
+#endif
 
 namespace LilithBridge;
 
@@ -12,9 +17,31 @@ internal static class StageAirlockPolicy
 {
     public const string VirtualHost = "lilith.room";
     public const int MaxWebMessageBytes = 1024;
+    public const int MinStageWidth = 240;
+    public const int MaxStageWidth = 960;
+    public const int MinStageHeight = 180;
+    public const int MaxStageHeight = 760;
+    public const int DefaultStageWidth = 420;
+    public const int DefaultStageHeight = 360;
     public const string StrictCsp =
         "default-src 'self' https://lilith.room 'unsafe-inline' data: blob:; " +
         "connect-src https://lilith.room; frame-src 'none'; object-src 'none';";
+
+    public static int ClampStageWidth(int width, int fallback = DefaultStageWidth)
+    {
+        int raw = width > 0 ? width : fallback;
+        if (raw < MinStageWidth) return MinStageWidth;
+        if (raw > MaxStageWidth) return MaxStageWidth;
+        return raw;
+    }
+
+    public static int ClampStageHeight(int height, int fallback = DefaultStageHeight)
+    {
+        int raw = height > 0 ? height : fallback;
+        if (raw < MinStageHeight) return MinStageHeight;
+        if (raw > MaxStageHeight) return MaxStageHeight;
+        return raw;
+    }
 
     /// <summary>
     /// Layer 2 Airlock: Strictly allows ONLY https://lilith.room/...
@@ -47,6 +74,18 @@ internal static class StageAirlockPolicy
             return false;
         try
         {
+#if NETFRAMEWORK
+            var ser = new JavaScriptSerializer { MaxJsonLength = MaxWebMessageBytes * 2 };
+            var root = ser.DeserializeObject(rawJson) as Dictionary<string, object>;
+            if (root == null) return false;
+            if (!root.TryGetValue("event", out object evObj) || !(evObj is string evStr))
+                return false;
+            eventName = StripControlAndBrackets(evStr ?? "", 64);
+            if (eventName.Length == 0) return false;
+            if (root.TryGetValue("detail", out object detObj) && detObj is string detStr)
+                detail = StripControlAndBrackets(detStr ?? "", 240);
+            return true;
+#else
             using JsonDocument doc = JsonDocument.Parse(rawJson);
             JsonElement root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return false;
@@ -57,6 +96,47 @@ internal static class StageAirlockPolicy
             if (root.TryGetProperty("detail", out JsonElement detEl) && detEl.ValueKind == JsonValueKind.String)
                 detail = StripControlAndBrackets(detEl.GetString() ?? "", 240);
             return true;
+#endif
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool TrySanitizeResizeMessage(string? rawJson, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (string.IsNullOrWhiteSpace(rawJson) || Encoding.UTF8.GetByteCount(rawJson) > MaxWebMessageBytes)
+            return false;
+        try
+        {
+#if NETFRAMEWORK
+            var ser = new JavaScriptSerializer { MaxJsonLength = MaxWebMessageBytes * 2 };
+            var root = ser.DeserializeObject(rawJson) as Dictionary<string, object>;
+            if (root == null) return false;
+            if (!root.TryGetValue("width", out object wObj) || !root.TryGetValue("height", out object hObj))
+                return false;
+            int w = Convert.ToInt32(wObj);
+            int h = Convert.ToInt32(hObj);
+            if (w <= 0 || h <= 0) return false;
+            width = ClampStageWidth(w);
+            height = ClampStageHeight(h);
+            return true;
+#else
+            using JsonDocument doc = JsonDocument.Parse(rawJson);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            if (!root.TryGetProperty("width", out JsonElement wEl) || !wEl.TryGetInt32(out int w))
+                return false;
+            if (!root.TryGetProperty("height", out JsonElement hEl) || !hEl.TryGetInt32(out int h))
+                return false;
+            if (w <= 0 || h <= 0) return false;
+            width = ClampStageWidth(w);
+            height = ClampStageHeight(h);
+            return true;
+#endif
         }
         catch
         {
@@ -84,10 +164,20 @@ internal static class StageAirlockPolicy
             "    if (s.length <= 1024 && window.chrome && window.chrome.webview) window.chrome.webview.postMessage(s);" +
             "  }catch(_){}" +
             "}" +
+            "var lastResizeAt = 0;" +
             "window.lilithStage = Object.freeze({" +
             "  emit: function(event, detail){" +
             "    post({ kind: 'stage_event', event: String(event || '').slice(0, 80), detail: detail == null ? '' : String(detail).slice(0, 600) });" +
-            "  }" +
+            "  }," +
+            "  resize: function(width, height){" +
+            "    var now = Date.now();" +
+            "    if (now - lastResizeAt < 250) return;" +
+            "    lastResizeAt = now;" +
+            "    var w = Math.round(Number(width) || 0);" +
+            "    var h = Math.round(Number(height) || 0);" +
+            "    if (w >= 240 && h >= 180) post({ kind: 'stage_resize', width: w, height: h });" +
+            "  }," +
+            "  getSize: function(){ return { width: window.innerWidth || 0, height: window.innerHeight || 0 }; }" +
             "});" +
             "window.addEventListener('error', function(e){" +
             "  post({ kind: 'js_error', message: String((e && e.message) || 'runtime error').slice(0, 300), line: (e && e.lineno) || 0 });" +

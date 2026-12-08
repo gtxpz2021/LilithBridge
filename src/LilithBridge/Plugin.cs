@@ -7,7 +7,7 @@ using HarmonyLib;
 
 namespace LilithBridge;
 
-[BepInPlugin("local.lilith.native", "Lilith Native Bridge", "0.4.6")]
+[BepInPlugin("local.lilith.native", "Lilith Native Bridge", "0.5.0-beta")]
 [BepInProcess("Lilith.exe")]
 public sealed class Plugin : BasePlugin
 {
@@ -23,7 +23,7 @@ public sealed class Plugin : BasePlugin
         if (_loaded) return;
         if (_harmony != null || _ownedHost != null)
             throw new InvalidOperationException("Previous LilithBridge cleanup is incomplete");
-        Log.LogInfo("Lilith Native Bridge 0.4.6 loading (two-subspace geometric semantic recall, local STT/TTS voice workers, B1 lifecycle & afterbeat rhythm, pose/clothing Spine matrix)");
+        Log.LogInfo("Lilith Native Bridge 0.5.0-beta loading (embodied dual-loop craft workshop & airlocked micro-stage, cloud web_forage, two-subspace geometric semantic recall, local STT/TTS voice workers, B1 lifecycle & afterbeat rhythm)");
         _harmony = new Harmony("local.lilith.native");
         try
         {

@@ -11,13 +11,25 @@ internal sealed record LilithRoomToolArgs(
     string Path,
     string Content,
     string Title,
-    string Prelude);
+    string Prelude,
+    int Width = 0,
+    int Height = 0)
+{
+    public LilithRoomToolArgs(string Action, string Path, string Content, string Title, string Prelude)
+        : this(Action, Path, Content, Title, Prelude, 0, 0) { }
+}
 
 internal sealed record LilithCraftJobRequest(
     string TargetPath,
     string Idea,
     string SourceContextHint,
-    bool IsAutonomousIdle = false);
+    bool IsAutonomousIdle = false,
+    int PreferredWidth = 0,
+    int PreferredHeight = 0)
+{
+    public LilithCraftJobRequest(string TargetPath, string Idea, string SourceContextHint, bool IsAutonomousIdle = false)
+        : this(TargetPath, Idea, SourceContextHint, IsAutonomousIdle, 0, 0) { }
+}
 
 internal sealed record LilithCraftEnqueueResult(
     bool Accepted,
@@ -53,7 +65,7 @@ internal static class LilithRoomTool
         function = new
         {
             name = ToolName,
-            description = "操作你的沙盒小房间 LilithRoom/：inspect 查看文件清单、读取文本/草稿或亲眼看玩家放进房间的图片；note 随手写短便签或剪报批注（<=4096字，仅 .md/.txt/.json/.canvas）；present 把房间里现成的 .html/.svg 作品端上桌角微舞台浮窗（不抢焦点，drafts/ 草稿须先 inspect 过目）；craft 提出鬼点子交由后台工坊异步制作或改版 .html/.svg 小玩意（毫秒返回不卡对话，做好后通知你）。",
+            description = "打理你的桌角小房间与小舞台：inspect 查看房间或子目录文件清单、读文本或亲眼看对方放进来的图片；note 随手写短便签或批注（<=4096字，.md/.txt/.json/.canvas）；craft 构思互动小玩意、手绘卡片或小画交由后台制作（不卡对话，做好后通知你，由你自己定画布大小与互动玩法）；present 把做好的 .html/.svg 摆上桌角浮窗给对方玩（可自由指定窗口宽高，drafts/ 草稿须先 inspect 过目）。",
             parameters = new
             {
                 type = "object",
@@ -68,12 +80,12 @@ internal static class LilithRoomTool
                     path = new
                     {
                         type = "string",
-                        description = "可选，LilithRoom/ 内相对路径（如 creations/clock.html、notes/jotting.md、cat.png）；inspect 留空时列目录，note/craft 留空时自动生成路径"
+                        description = "可选，相对路径（如 creations、creations/clock.html、notes/jotting.md、cat.png）；inspect 留空或传子目录名时列清单，note/craft 留空自动命名"
                     },
                     content = new
                     {
                         type = "string",
-                        description = "note 时为短便签正文（<=4096字）；craft 时为想做的玩具/卡片的鬼点子、交互细节与视觉风格描述（1..600字）"
+                        description = "note 时为短便签正文（<=4096字）；craft 时为想做的玩具/画作的构思、互动点子与视觉风格（1..600字）"
                     },
                     title = new
                     {
@@ -83,7 +95,17 @@ internal static class LilithRoomTool
                     prelude = new
                     {
                         type = "string",
-                        description = "可选，craft 时先对玩家搭的一句短话（<=40字）；若你已在同轮正文先开口则无需填写"
+                        description = "可选，craft 时先对对方搭的一句短话（<=40字）；若同轮正文已开口则无需填写"
+                    },
+                    width = new
+                    {
+                        type = "integer",
+                        description = "可选，由你决定浮窗/画布宽度（240..960，如小便签 320、小游戏 480、画作/桌面场景 680~800；留空自动适配）"
+                    },
+                    height = new
+                    {
+                        type = "integer",
+                        description = "可选，由你决定浮窗/画布高度（180..760，如小便签 240、小游戏 420、画作/桌面场景 500~600；留空自动适配）"
                     }
                 },
                 required = new[] { "action" },
@@ -152,6 +174,30 @@ internal static class LilithRoomTool
                 prelude = DeepSeekWebForage.CleanPrelude(preludeEl.GetString());
             }
 
+            int width = 0;
+            if (root.TryGetProperty("width", out JsonElement widthEl) && widthEl.ValueKind != JsonValueKind.Null)
+            {
+                if (widthEl.ValueKind != JsonValueKind.Number || !widthEl.TryGetInt32(out int parsedW))
+                {
+                    error = "width must be an integer";
+                    return false;
+                }
+                if (parsedW > 0)
+                    width = StageAirlockPolicy.ClampStageWidth(parsedW);
+            }
+
+            int height = 0;
+            if (root.TryGetProperty("height", out JsonElement heightEl) && heightEl.ValueKind != JsonValueKind.Null)
+            {
+                if (heightEl.ValueKind != JsonValueKind.Number || !heightEl.TryGetInt32(out int parsedH))
+                {
+                    error = "height must be an integer";
+                    return false;
+                }
+                if (parsedH > 0)
+                    height = StageAirlockPolicy.ClampStageHeight(parsedH);
+            }
+
             if (action == "present" && path.Length == 0)
             {
                 error = "path is required for present";
@@ -183,7 +229,7 @@ internal static class LilithRoomTool
                 content = idea;
             }
 
-            args = new LilithRoomToolArgs(action, path, content, title, prelude);
+            args = new LilithRoomToolArgs(action, path, content, title, prelude, width, height);
             return true;
         }
     }
@@ -248,11 +294,30 @@ internal static class LilithRoomTool
         return raw;
     }
 
-    public static async Task<(string Receipt, VisionImage? Image)> ExecuteAsync(
+    public static Task<(string Receipt, VisionImage? Image)> ExecuteAsync(
         LilithRoomSandbox room,
         LilithRoomToolArgs args,
         bool allowsImages,
         Func<string, string, CancellationToken, Task<(string Receipt, VisionImage? Preview)>>? presentAsync,
+        ILilithCraftQueue? craftQueue,
+        string sourceContextHint,
+        CancellationToken token) =>
+        ExecuteSizedAsync(
+            room,
+            args,
+            allowsImages,
+            presentAsync == null
+                ? null
+                : (path, title, _, _, ct) => presentAsync(path, title, ct),
+            craftQueue,
+            sourceContextHint,
+            token);
+
+    public static async Task<(string Receipt, VisionImage? Image)> ExecuteSizedAsync(
+        LilithRoomSandbox room,
+        LilithRoomToolArgs args,
+        bool allowsImages,
+        Func<string, string, int, int, CancellationToken, Task<(string Receipt, VisionImage? Preview)>>? presentAsync,
         ILilithCraftQueue? craftQueue,
         string sourceContextHint,
         CancellationToken token)
@@ -276,7 +341,16 @@ internal static class LilithRoomTool
                         path = args.Path
                     }), null);
                 }
-                return await presentAsync(args.Path, args.Title, token).ConfigureAwait(false);
+                int w = args.Width;
+                int h = args.Height;
+                if ((w <= 0 || h <= 0) && room.TryReadPreferredStageSize(args.Path, out int prefW, out int prefH))
+                {
+                    if (w <= 0) w = prefW;
+                    if (h <= 0) h = prefH;
+                }
+                w = StageAirlockPolicy.ClampStageWidth(w);
+                h = StageAirlockPolicy.ClampStageHeight(h);
+                return await presentAsync(args.Path, args.Title, w, h, token).ConfigureAwait(false);
 
             case "craft":
                 return (ExecuteCraft(room, args, craftQueue, sourceContextHint), null);
@@ -294,16 +368,19 @@ internal static class LilithRoomTool
     private static (string Receipt, VisionImage? Image) ExecuteInspect(
         LilithRoomSandbox room, string path, bool allowsImages)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        if (room.TryResolveSafeDirectory(path, out string normDir))
         {
-            var files = room.ListFiles();
+            var files = room.ListFiles(normDir.Length == 0 ? null : normDir);
             return (ReviewContext.Serialize(new
             {
                 source = "lilith_room_airlock",
                 action = "inspect",
                 status = "listed",
+                directory = normDir.Length == 0 ? "/" : normDir,
                 files,
-                meaning = "以上是你小房间 LilithRoom/ 当前的文件清单。"
+                meaning = normDir.Length == 0
+                    ? "以上是你小房间当前的文件清单。"
+                    : $"以上是你小房间 {normDir}/ 里的文件清单。"
             }), null);
         }
 
@@ -445,7 +522,7 @@ internal static class LilithRoomTool
             });
         }
 
-        var job = new LilithCraftJobRequest(safeRel, args.Content, sourceContextHint, IsAutonomousIdle: false);
+        var job = new LilithCraftJobRequest(safeRel, args.Content, sourceContextHint, IsAutonomousIdle: false, args.Width, args.Height);
         LilithCraftEnqueueResult enq = craftQueue != null
             ? craftQueue.Enqueue(job)
             : new LilithCraftEnqueueResult(true, "craft_started", safeRel, "", "");
@@ -461,19 +538,22 @@ internal static class LilithRoomTool
                 active_job_path = enq.ActiveJobPath,
                 reason = enq.Reason,
                 meaning = enq.Status == "craft_busy"
-                    ? $"后台工坊正在收尾另一件小玩意（{enq.ActiveJobPath}），等这件做好再起新的；现在先正常陪他聊。"
-                    : "后台工坊当前不可用：" + enq.Reason
+                    ? "手头上一件小玩意还在收尾，等那件弄好再起新的；现在先照常聊天。"
+                    : "现在暂时腾不出手制作：" + enq.Reason
             });
         }
 
-        NativeEventLog.Trace("room.craft_enqueued", "mod", "lilith", safeRel, $"idea_chars={args.Content.Length}");
+        NativeEventLog.Trace("room.craft_enqueued", "mod", "lilith", safeRel,
+            $"idea_chars={args.Content.Length};size={args.Width}x{args.Height}");
         return ReviewContext.Serialize(new
         {
             source = "lilith_room_airlock",
             action = "craft",
             status = "craft_started",
             target_path = safeRel,
-            meaning = "已交由后台开始鼓捣，做好后会通知你；现在先自然跟他说一句即可，不需要在对话里手写代码。"
+            width = args.Width > 0 ? args.Width : StageAirlockPolicy.DefaultStageWidth,
+            height = args.Height > 0 ? args.Height : StageAirlockPolicy.DefaultStageHeight,
+            meaning = "已经放进后台慢慢鼓捣了，做好后会通知你；现在直接用自己的语气跟他聊即可，不用提文件名、代码或后台工坊。"
         });
     }
 }

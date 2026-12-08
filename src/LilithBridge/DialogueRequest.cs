@@ -548,7 +548,8 @@ internal sealed partial class DialogueRequest : IDisposable
         SourceEnvelope = true;
     }
 
-    public bool CanRequestScreen => !IsAutonomousImpulse && _capture != null && !ScreenRequested && !IsCancelled;
+    public bool ScreenToolDeclared => !IsAutonomousImpulse && _capture != null && !IsCancelled;
+    public bool CanRequestScreen => ScreenToolDeclared && !ScreenRequested;
 
     public bool TryBeginHttp(bool reviewExecution=false)
     {

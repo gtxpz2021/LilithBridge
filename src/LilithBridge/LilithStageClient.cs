@@ -154,7 +154,10 @@ internal sealed class LilithStageClient : IDisposable
         => SendRenderRequestAsync("/present", relPath, title, width, height, token);
 
     public Task<StageRenderResult> PreviewAsync(string relPath, CancellationToken token)
-        => SendRenderRequestAsync("/preview", relPath, relPath, 380, 320, token);
+        => SendRenderRequestAsync("/preview", relPath, relPath, StageAirlockPolicy.DefaultStageWidth, StageAirlockPolicy.DefaultStageHeight, token);
+
+    public Task<StageRenderResult> PreviewAsync(string relPath, int width, int height, CancellationToken token)
+        => SendRenderRequestAsync("/preview", relPath, relPath, width, height, token);
 
     private async Task<StageRenderResult> SendRenderRequestAsync(
         string route, string relPath, string title, int width, int height, CancellationToken token)
@@ -167,12 +170,14 @@ internal sealed class LilithStageClient : IDisposable
 
         try
         {
+            int clampedW = StageAirlockPolicy.ClampStageWidth(width);
+            int clampedH = StageAirlockPolicy.ClampStageHeight(height);
             string body = JsonSerializer.Serialize(new
             {
                 path = relPath,
                 title = title ?? "",
-                width = Math.Clamp(width, 240, 560),
-                height = Math.Clamp(height, 180, 480)
+                width = clampedW,
+                height = clampedH
             });
             using var req = CreateAuthorizedRequest(HttpMethod.Post, route);
             req.Content = new StringContent(body, Encoding.UTF8, "application/json");
@@ -201,8 +206,8 @@ internal sealed class LilithStageClient : IDisposable
                     previewImg = new VisionImage
                     {
                         DataUrl = "data:image/png;base64," + b64,
-                        Width = Math.Clamp(width, 240, 560),
-                        Height = Math.Clamp(height, 180, 480),
+                        Width = clampedW,
+                        Height = clampedH,
                         CapturedAt = DateTimeOffset.UtcNow,
                         CaptureOutcome = "stage_preview"
                     };
