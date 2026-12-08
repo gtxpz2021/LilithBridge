@@ -83,6 +83,23 @@ internal static class InitiativeSource
                 0.80));
         }
 
+        // Self-sufficient idle discovery candidate (higher priority 0.65 than app_changed 0.50;
+        // strictly suppressed during high_focus and cleared on confirmed delivery).
+        if (!suppressAmbientByFocus && state.PocketDiscovery is { } pocket)
+        {
+            string hhmm = pocket.ForagedAtUtc.ToLocalTime().ToString("HH:mm");
+            string whyAndClip = pocket.Why.Length > 0
+                ? (pocket.ClippingPath.Length > 0
+                    ? $"（缘由：{pocket.Why}；已记在 LilithRoom/{pocket.ClippingPath}）"
+                    : $"（缘由：{pocket.Why}）")
+                : (pocket.ClippingPath.Length > 0
+                    ? $"（已记在 LilithRoom/{pocket.ClippingPath}）"
+                    : "");
+            string discoveryReason = $"你刚才（{hhmm}）自己闲着好奇去翻看了一条小事{whyAndClip}：{pocket.ExcerptSummary}。"
+                + "若此刻想随口分他听听或拿来打趣就自然开口（无需期待他答题），不想说也可以继续安静待着。";
+            candidates.Add(new InitiativeCandidate("own_discovery", discoveryReason, 0.65));
+        }
+
         // A recent observable input event is a soft candidate, not a relationship fact.
         if (afterIntimateEnabled && !suppressAmbientByFocus && state.HasRecentTouch(TimeSpan.FromMinutes(4)))
         {

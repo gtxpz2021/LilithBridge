@@ -27,7 +27,7 @@ internal sealed record RoomReadResult(bool Ok, string Status, string RelativePat
 
 internal sealed record RoomDiffResult(bool HasChanges, string SingleLineSummary, IReadOnlyList<string> ModifiedByPlayer, IReadOnlyList<string> AddedByPlayer);
 
-internal sealed record PendingRoomFileCommit(string RelativePath, string Sha256, DateTimeOffset LastModifiedUtc, string LastAuthor);
+internal sealed record PendingRoomFileCommit(string RelativePath, string Sha256, DateTimeOffset LastModifiedUtc, string LastAuthor, string PriorManifestSha256 = "");
 
 internal sealed record PendingRoomChangeBatch(RoomDiffResult Diff, IReadOnlyList<PendingRoomFileCommit> Commits);
 
@@ -299,12 +299,13 @@ internal sealed class LilithRoomSandbox
             File.Move(tmp, fullPath, overwrite: true);
 
             string hash = ComputeSha256(bytes);
+            DateTimeOffset diskMtimeUtc = new DateTimeOffset(new FileInfo(fullPath).LastWriteTimeUtc, TimeSpan.Zero);
             RoomManifest manifest = LoadManifestLocked();
             manifest.Files[normRel] = new RoomManifestEntry
             {
                 Sha256 = hash,
                 ReportedSha256 = string.Equals(author, "lilith", StringComparison.OrdinalIgnoreCase) ? hash : "",
-                LastModifiedUtc = DateTimeOffset.UtcNow,
+                LastModifiedUtc = diskMtimeUtc,
                 LastAuthor = author
             };
             SaveManifestLocked(manifest);
@@ -597,7 +598,7 @@ internal sealed class LilithRoomSandbox
                         summaryBits.Add(wasLilithFile
                             ? $"你上次留下的 {rel} 被他改动过了（{ago}）"
                             : $"{rel} 刚被改动过（{ago}）");
-                        commits.Add(new PendingRoomFileCommit(rel, hash, mtimeUtc, "player"));
+                        commits.Add(new PendingRoomFileCommit(rel, hash, mtimeUtc, "player", entry.Sha256));
                     }
                 }
                 else
@@ -605,7 +606,7 @@ internal sealed class LilithRoomSandbox
                     added.Add(rel);
                     bool isImg = ReadOnlyImageExtensions.Contains(ext);
                     summaryBits.Add(isImg ? $"新多了一张图片 {rel}" : $"新多了一个文件 {rel}");
-                    commits.Add(new PendingRoomFileCommit(rel, hash, mtimeUtc, "player"));
+                    commits.Add(new PendingRoomFileCommit(rel, hash, mtimeUtc, "player", ""));
                 }
             }
         }
@@ -637,9 +638,9 @@ internal sealed class LilithRoomSandbox
             {
                 if (manifest.Files.TryGetValue(commit.RelativePath, out RoomManifestEntry? existing))
                 {
-                    // If Lilith herself wrote a newer version after this peek, do not clobber her manifest entry.
+                    // If Lilith herself wrote a genuinely different version AFTER this peek, do not clobber it.
                     if (string.Equals(existing.LastAuthor, "lilith", StringComparison.OrdinalIgnoreCase)
-                        && existing.LastModifiedUtc > commit.LastModifiedUtc
+                        && !string.Equals(existing.Sha256, commit.PriorManifestSha256, StringComparison.OrdinalIgnoreCase)
                         && string.Equals(existing.Sha256, existing.ReportedSha256, StringComparison.OrdinalIgnoreCase))
                         continue;
 

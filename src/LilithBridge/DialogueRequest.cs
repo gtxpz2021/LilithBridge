@@ -169,6 +169,8 @@ internal sealed partial class DialogueRequest : IDisposable
     internal bool SkipNaturalMemory { get; set; }
     internal PendingRoomChangeBatch? PendingRoomChanges { get; set; }
     internal string ConsumedStageInteractionLine { get; set; } = "";
+    internal PocketDiscovery? ConsumedPocketDiscovery { get; set; }
+    internal PendingCraftReveal? ConsumedCraftReveal { get; set; }
     internal bool PresentChoicesCalledThisTurn { get; set; }
     internal bool ScheduleAmbushCalledThisTurn { get; set; }
     internal int WebForageCallsThisTurn { get; set; }

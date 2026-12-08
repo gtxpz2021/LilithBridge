@@ -124,12 +124,18 @@ internal sealed partial class BridgeController
         using var memoCapture = new NativeMemoCapture(enabled: requestConfig.MemoWriteEnabled && requestConfig.MemoAnnotationEnabled);
         dialogueRequest?.BeginInitialExperiencePreparation();
         PreparePlacementForDialogueTurn();
-        RefreshRoomDynamicNotice();
-        CapturePendingRoomDeliverySnapshot(out PendingRoomChangeBatch? pendingRoomBatch, out string consumedStageLine);
+        RefreshRoomDynamicNotice(includePocketHint: !_proactiveRequest, includeCraftRevealHint: !_proactiveRequest);
+        CapturePendingRoomDeliverySnapshot(
+            out PendingRoomChangeBatch? pendingRoomBatch,
+            out string consumedStageLine,
+            out PocketDiscovery? consumedPocketDiscovery,
+            out PendingCraftReveal? consumedCraftReveal);
         if (dialogueRequest != null)
         {
             dialogueRequest.PendingRoomChanges = pendingRoomBatch;
             dialogueRequest.ConsumedStageInteractionLine = consumedStageLine;
+            dialogueRequest.ConsumedPocketDiscovery = consumedPocketDiscovery;
+            dialogueRequest.ConsumedCraftReveal = consumedCraftReveal;
         }
         string context = ContextBuilder.Build(
             _memory,
@@ -256,6 +262,8 @@ internal sealed partial class BridgeController
             result.SkipNaturalMemory = dialogueRequest?.SkipNaturalMemory == true;
             result.PendingRoomChanges = pendingRoomBatch;
             result.ConsumedStageInteractionLine = consumedStageLine;
+            result.ConsumedPocketDiscovery = consumedPocketDiscovery;
+            result.ConsumedCraftReveal = consumedCraftReveal;
             result.NativeLinkage = nativeAttempt;
             result.ConversationGeneration = conversationGeneration;
             _mainThread.Enqueue(() =>

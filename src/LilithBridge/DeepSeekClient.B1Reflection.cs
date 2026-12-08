@@ -10,7 +10,8 @@ namespace LilithBridge;
 // public content is preserved unchanged before the optional choice is applied.
 internal sealed record B1ReflectionAccepted(string RequestId, string AttemptId, int HttpAttempts,
     string Outcome, string RawContent, B1Choice? Choice, bool ParsedChoice = true, long SelectionGeneration = 0,
-    string OptionalPaper = "", bool RevisesUnreadPaper = false);
+    string OptionalPaper = "", bool RevisesUnreadPaper = false,
+    IdleImpulsePlan? OptionalIdleImpulse = null);
 
 internal sealed partial class DeepSeekClient
 {
@@ -38,31 +39,50 @@ internal sealed partial class DeepSeekClient
         // MAIN transport retry. The attempt count is observed, not caller input.
         B1ReflectionAccepted Invalid() => new(envelope.RequestId, envelope.Response.AttemptId, 1,
             envelope.Response.Outcome, raw, null, false, envelope.SelectionSnapshot?.Generation ?? 0);
+        if (!TryParseB1ReflectionPayload(raw, experienceAnchored, out B1Choice? choice,
+            out string optionalPaper, out bool revisesUnread, out IdleImpulsePlan? optionalIdleImpulse))
+            return Invalid();
+        return new(envelope.RequestId, envelope.Response.AttemptId, 1, envelope.Response.Outcome, raw, choice, true,
+            envelope.SelectionSnapshot?.Generation ?? 0, optionalPaper, revisesUnread, optionalIdleImpulse);
+    }
+
+    internal static bool TryParseB1ReflectionPayload(
+        string raw,
+        bool experienceAnchored,
+        out B1Choice? choice,
+        out string optionalPaper,
+        out bool revisesUnread,
+        out IdleImpulsePlan? optionalIdleImpulse)
+    {
+        choice = null;
+        optionalPaper = "";
+        revisesUnread = false;
+        optionalIdleImpulse = null;
         try
         {
             using var document = JsonDocument.Parse(StripJsonFences(raw).Trim());
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("b1", out var b1)
-                || b1.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null)) return Invalid();
+                || b1.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null))
+                return false;
             var rootNames = root.EnumerateObject().Select(p => p.Name).ToArray();
             if (experienceAnchored)
             {
-                if (rootNames.Any(n => n is not ("b1" or "optional_paper" or "revises_unread_paper")))
-                    return Invalid();
+                if (rootNames.Any(n => n is not ("b1" or "optional_paper" or "revises_unread_paper" or "optional_idle_impulse")))
+                    return false;
             }
             else if (rootNames.Length != 1)
             {
-                return Invalid();
+                return false;
             }
             if (b1.ValueKind == JsonValueKind.Object)
             {
                 var allowed = new[] { "v", "text", "scope", "conditions", "nature", "about", "sources", "relation", "target", "kind" };
                 var names = b1.EnumerateObject().Select(p => p.Name).ToArray();
-                if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || names.Any(n => !allowed.Contains(n))) return Invalid();
+                if (names.Distinct(StringComparer.Ordinal).Count() != names.Length || names.Any(n => !allowed.Contains(n)))
+                    return false;
             }
-            var choice = b1.ValueKind == JsonValueKind.Null ? null : b1.Deserialize<B1Choice>();
-            string optionalPaper = "";
-            bool revisesUnread = false;
+            choice = b1.ValueKind == JsonValueKind.Null ? null : b1.Deserialize<B1Choice>();
             if (experienceAnchored && root.TryGetProperty("optional_paper", out var paperEl)
                 && paperEl.ValueKind == JsonValueKind.String)
             {
@@ -78,9 +98,16 @@ internal sealed partial class DeepSeekClient
             {
                 revisesUnread = true;
             }
-            return new(envelope.RequestId, envelope.Response.AttemptId, 1, envelope.Response.Outcome, raw, choice, true,
-                envelope.SelectionSnapshot?.Generation ?? 0, optionalPaper, revisesUnread);
+            if (experienceAnchored && root.TryGetProperty("optional_idle_impulse", out var impulseEl))
+            {
+                if (!IdleLifeDirector.TryParseImpulseElement(impulseEl, out optionalIdleImpulse))
+                    return false;
+            }
+            return true;
         }
-        catch (JsonException) { return Invalid(); }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 }

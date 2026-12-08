@@ -1239,7 +1239,9 @@ internal sealed partial class BridgeController : MonoBehaviour
             _midSessionLingerFiredSincePlayerActivity = true;
         NativeEventLog.Trace("meta.proactive.send", "mod", "system",
             "proactive message sending", reason);
-        if (string.Equals(dispatchedKind, "mid_session_linger", StringComparison.Ordinal) && _config.EmbodiedVerbsEnabled)
+        if ((string.Equals(dispatchedKind, "mid_session_linger", StringComparison.Ordinal)
+            || string.Equals(dispatchedKind, "own_discovery", StringComparison.Ordinal))
+            && _config.EmbodiedVerbsEnabled)
             SubmitAutonomousImpulse(reason, dispatchedKind);
         else
             SubmitProactive(reason, dispatchedKind);

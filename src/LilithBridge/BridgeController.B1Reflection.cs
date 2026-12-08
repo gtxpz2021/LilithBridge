@@ -179,6 +179,10 @@ internal sealed partial class BridgeController
                     NativeEventLog.Trace("memory.b1_reflection.optional_paper_error", "mod", "system", error.Message);
                 }
             }
+            if (work.Accepted?.OptionalIdleImpulse is { } idleImpulse)
+            {
+                TryDispatchIdleImpulseFromB1(idleImpulse);
+            }
         }
         else if (committed.Outcome is not ("save_failed_or_uncertain" or "store_busy_or_io"))
             memory.InvalidateB1Reflection(work.OperationId, "rejected_" + committed.Outcome, work.DataRoot);

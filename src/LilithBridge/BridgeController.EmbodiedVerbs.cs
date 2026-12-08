@@ -14,6 +14,7 @@ internal sealed partial class BridgeController
     private readonly LilithChoiceGateState _choiceGate = new();
     private readonly AmbushScheduler _ambushScheduler = new();
     private readonly ScreenPlacementThrottle _placementThrottle = new();
+    private readonly IdleLifeDirector _idleLifeDirector = new();
     private string _latestLivePlacementLine = "";
     private PendingRoomChangeBatch? _pendingRoomChangeBatch;
     private string _pendingStageInteractionLine = "";
@@ -25,11 +26,13 @@ internal sealed partial class BridgeController
     private float _nextPlacementSampleAt;
     private float _nextRoomScanAt;
     private float _nextStageEventPollAt;
+    private float _nextQuietIdleCheckAt;
     private bool _stageEventPollInFlight;
     private float _lastIconNudgeSucceededAt = float.NegativeInfinity;
     private LilithRoomSandbox? _roomSandbox;
     private LilithStageClient? _stageClient;
     private WorkbenchExoskeletonClient? _workbenchClient;
+    private LilithCraftWorker? _craftWorker;
     private ILilithCraftQueue? _craftQueue;
     private bool _workbenchProbeInFlight;
 
@@ -42,16 +45,45 @@ internal sealed partial class BridgeController
             _roomSandbox = new LilithRoomSandbox(root);
             _stageClient = new LilithStageClient(root, _roomSandbox.RootPath);
             _workbenchClient = new WorkbenchExoskeletonClient(root);
+            _craftWorker = new LilithCraftWorker(
+                _roomSandbox,
+                (sysPrompt, userPrompt, img, ct) => _client.SendFlashBackgroundAsync(
+                    _config, sysPrompt, userPrompt, 4096, 0.55, false, img, "craft_worker", ct),
+                (relPath, ct) => _stageClient != null && LilithStageClient.IsWebView2RuntimeInstalled()
+                    ? _stageClient.PreviewAsync(relPath, ct)
+                    : Task.FromResult(new StageRenderResult(false, "webview2_runtime_missing", "webview2_runtime_missing", Array.Empty<string>(), false, null)),
+                TryGenerateWorkbenchDraftAsync,
+                reveal => _mainThread.Enqueue(() => RefreshRoomDynamicNotice()));
+            _craftQueue = _craftWorker;
         }
         return _roomSandbox;
+    }
+
+    [HideFromIl2Cpp]
+    private async Task<string?> TryGenerateWorkbenchDraftAsync(LilithCraftJobRequest job, CancellationToken token)
+    {
+        if (!_config.WorkbenchEnabled || _workbenchClient == null || !_workbenchClient.IsHealthyOnline)
+            return null;
+        string draftName = Path.GetFileName(job.TargetPath);
+        if (!WorkbenchExoskeletonClient.TryNormalizeDraftTarget(draftName, out string draftRel, out _))
+            return null;
+        WorkbenchJobResult res = await _workbenchClient.SubmitJobAsync(
+            _config, new WorkbenchDelegateArgs(job.Idea, draftRel, job.SourceContextHint), token).ConfigureAwait(false);
+        if (!res.Ok || _roomSandbox == null)
+            return null;
+        RoomReadResult read = _roomSandbox.ReadFile(res.DraftRelativePath, markDraftReviewed: true);
+        return read.Ok && !read.IsImage ? read.TextContent : null;
     }
 
     [HideFromIl2Cpp]
     internal void DisposeEmbodiedResources()
     {
         _choiceDirector.Destroy();
+        try { _craftWorker?.Dispose(); } catch { }
         try { _stageClient?.Dispose(); } catch { }
         try { _workbenchClient?.Dispose(); } catch { }
+        _craftWorker = null;
+        _craftQueue = null;
         _stageClient = null;
         _workbenchClient = null;
     }
@@ -98,23 +130,33 @@ internal sealed partial class BridgeController
     }
 
     [HideFromIl2Cpp]
-    internal void RefreshRoomDynamicNotice()
+    internal void RefreshRoomDynamicNotice(bool includePocketHint = true, bool includeCraftRevealHint = true)
     {
-        var parts = new List<string>(2);
+        var parts = new List<string>(4);
         if (_pendingRoomChangeBatch is { Diff.HasChanges: true } batch && batch.Diff.SingleLineSummary.Length > 0)
             parts.Add(batch.Diff.SingleLineSummary);
         if (_pendingStageInteractionLine.Length > 0)
             parts.Add(_pendingStageInteractionLine);
+        if (_craftWorker is { IsBusy: true } cw && cw.ActiveTargetPath.Length > 0)
+            parts.Add(LilithCraftWorker.FormatInProgressNotice(cw.ActiveTargetPath));
+        else if (includeCraftRevealHint && _craftWorker?.PeekPendingReveal() is { } pendingReveal)
+            parts.Add(LilithCraftWorker.FormatPendingRevealNotice(pendingReveal));
+        if (includePocketHint && _sessionState.PocketDiscovery is { } pocket)
+            parts.Add(IdleLifeDirector.FormatPocketDiscoveryDynamicHint(pocket));
         _sessionState.RoomDynamicNotice = parts.Count == 0 ? "" : string.Join(Environment.NewLine, parts);
     }
 
     [HideFromIl2Cpp]
     internal void CapturePendingRoomDeliverySnapshot(
         out PendingRoomChangeBatch? batch,
-        out string stageInteractionLine)
+        out string stageInteractionLine,
+        out PocketDiscovery? pocketDiscovery,
+        out PendingCraftReveal? craftReveal)
     {
         batch = _pendingRoomChangeBatch is { Diff.HasChanges: true } pending ? pending : null;
         stageInteractionLine = _pendingStageInteractionLine;
+        pocketDiscovery = _sessionState.PocketDiscovery;
+        craftReveal = _craftWorker?.PeekPendingReveal();
     }
 
     [HideFromIl2Cpp]
@@ -124,6 +166,8 @@ internal sealed partial class BridgeController
         string stageLine = reply.ConsumedStageInteractionLine.Length > 0
             ? reply.ConsumedStageInteractionLine
             : (reply.DialogueRequest?.ConsumedStageInteractionLine ?? "");
+        PocketDiscovery? pocket = reply.ConsumedPocketDiscovery ?? reply.DialogueRequest?.ConsumedPocketDiscovery;
+        PendingCraftReveal? craftReveal = reply.ConsumedCraftReveal ?? reply.DialogueRequest?.ConsumedCraftReveal;
 
         if (batch != null && batch.Commits.Count > 0)
         {
@@ -133,10 +177,52 @@ internal sealed partial class BridgeController
         }
         if (stageLine.Length > 0 && string.Equals(_pendingStageInteractionLine, stageLine, StringComparison.Ordinal))
             _pendingStageInteractionLine = "";
+        if (pocket != null && ReferenceEquals(_sessionState.PocketDiscovery, pocket))
+            _sessionState.PocketDiscovery = null;
+        if (craftReveal != null)
+            _craftWorker?.ClearPendingRevealIfMatches(craftReveal.RelativePath);
 
         RefreshRoomDynamicNotice();
         if (_sessionState.RoomDynamicNotice.Length == 0)
             _lastLoggedRoomNotice = "";
+    }
+
+    [HideFromIl2Cpp]
+    internal void TryDispatchIdleImpulseFromB1(IdleImpulsePlan impulse)
+    {
+        if (!_idleLifeDirector.CanAcceptPiggybackImpulse(_config, _sessionState.PocketDiscovery, DateTimeOffset.UtcNow))
+            return;
+        LilithRoomSandbox room = EnsureRoomSandbox();
+        BridgeConfig cfgSnap = _config;
+        ILilithCraftQueue? craftQ = _craftQueue;
+        Task.Run(async () =>
+        {
+            try
+            {
+                IdleExecutionOutcome outcome = await _idleLifeDirector.ExecuteImpulseAsync(
+                    impulse,
+                    room,
+                    (wfArgs, ct) => _client.ExecuteWebForageAsync(cfgSnap, wfArgs, ct),
+                    craftQ,
+                    DateTimeOffset.UtcNow,
+                    CancellationToken.None).ConfigureAwait(false);
+                if (outcome.Executed && outcome.Discovery != null)
+                {
+                    _mainThread.Enqueue(() =>
+                    {
+                        if (_sessionState.PocketDiscovery == null)
+                        {
+                            _sessionState.PocketDiscovery = outcome.Discovery;
+                            RefreshRoomDynamicNotice();
+                        }
+                    });
+                }
+            }
+            catch (Exception err)
+            {
+                NativeEventLog.Trace("idle_life.b1_piggyback_error", "mod", "system", err.GetType().Name);
+            }
+        });
     }
 
     [HideFromIl2Cpp]
@@ -507,6 +593,92 @@ internal sealed partial class BridgeController
                     try { await wbRef.ProbeHealthAsync(cfgSnap, CancellationToken.None).ConfigureAwait(false); }
                     catch { }
                     finally { _workbenchProbeInFlight = false; }
+                });
+            }
+        }
+
+        if (_systemReady && _config.EmbodiedVerbsEnabled && _config.EmbodiedRoomEnabled && _craftWorker != null)
+        {
+            PendingCraftReveal? pendingReveal = _craftWorker.PeekPendingReveal();
+            if (pendingReveal != null)
+            {
+                SensorySnapshot craftSensory = _config.SensoryEnabled ? _sensoryClient.Latest : SensorySnapshot.Empty;
+                bool craftHighFocus = _config.SensoryProactiveGateEnabled && craftSensory.Available
+                    && string.Equals(craftSensory.InterruptCost, "high_focus", StringComparison.Ordinal);
+                bool craftBlocked = craftHighFocus || _listening || _choiceDirector.IsAiChoiceActive
+                    || NativeStateInspector.IsSleeping || NativeStateInspector.IsNativeQuietForMod()
+                    || HasActiveNativeStoryForProactive() || NativeWidgetBridge.IsPomodoroWorkActive()
+                    || _requestPending || _storyRecallInProgress || _queuedReply != null
+                    || _aiSpeechActive || NativeBubblePresenter.HasPendingReply
+                    || SharedActivityRunning || SharedActivityUiBusy;
+                bool quietWindowReached = (now - _lastAiSpeechEndAt) >= 8.0f
+                    && NativeStateInspector.TimeSinceLastInteractionSeconds >= 8.0;
+                if (!craftBlocked && quietWindowReached)
+                {
+                    PendingCraftReveal? consumed = _craftWorker.ConsumePendingReveal();
+                    if (consumed != null)
+                    {
+                        RefreshRoomDynamicNotice();
+                        NativeEventLog.Trace("craft.reveal_wake", "mod", "lilith", consumed.RelativePath);
+                        SubmitAutonomousImpulse(LilithCraftWorker.BuildCraftReadyContext(consumed), "craft_ready");
+                    }
+                }
+            }
+        }
+
+        // Channel 2 quiet coexistence presence fallback (AFK > 600s => 0 HTTP requests!).
+        if (_systemReady && _config.EmbodiedVerbsEnabled && _config.EmbodiedIdleLifeEnabled
+            && now >= _nextQuietIdleCheckAt)
+        {
+            _nextQuietIdleCheckAt = now + 60.0f;
+            bool qSleeping = NativeStateInspector.IsSleeping || NativeStateInspector.IsNativeQuietForMod();
+            bool qNativeStory = HasActiveNativeStoryForProactive() || NativeWidgetBridge.IsPomodoroWorkActive();
+            bool qBusy = _listening || _choiceDirector.IsAiChoiceActive || _requestPending
+                || _storyRecallInProgress || _queuedReply != null || _aiSpeechActive
+                || NativeBubblePresenter.HasPendingReply || SharedActivityRunning || SharedActivityUiBusy;
+            double humanIdleSec = IdleLifeDirector.GetSystemIdleSeconds();
+            double quietChatSec = NativeStateInspector.TimeSinceLastInteractionSeconds;
+            DateTimeOffset utcNow = DateTimeOffset.UtcNow;
+            if (_idleLifeDirector.ShouldOfferQuietPresenceOpportunity(
+                _config, humanIdleSec, quietChatSec, qSleeping, qBusy, qNativeStory, _sessionState.PocketDiscovery, utcNow))
+            {
+                LilithRoomSandbox room = EnsureRoomSandbox();
+                BridgeConfig cfgSnap = _config;
+                ILilithCraftQueue? craftQ = _craftQueue;
+                var topicSnippets = new List<string>();
+                if (!string.IsNullOrWhiteSpace(_sessionState.ConversationTopic))
+                    topicSnippets.Add(_sessionState.ConversationTopic);
+                if (!string.IsNullOrWhiteSpace(_sessionState.LastUserText))
+                    topicSnippets.Add(_sessionState.LastUserText);
+                Task.Run(async () =>
+                {
+                    try
+                    {
+                        IdleExecutionOutcome outcome = await _idleLifeDirector.RunQuietPresenceCheckAsync(
+                            (sysPrompt, mat, ct) => _client.SendFlashBackgroundAsync(
+                                cfgSnap, sysPrompt, mat, 220, 0.35, true, null, "idle_life_quiet_check", ct),
+                            topicSnippets,
+                            room,
+                            (wfArgs, ct) => _client.ExecuteWebForageAsync(cfgSnap, wfArgs, ct),
+                            craftQ,
+                            DateTimeOffset.UtcNow,
+                            CancellationToken.None).ConfigureAwait(false);
+                        if (outcome.Executed && outcome.Discovery != null)
+                        {
+                            _mainThread.Enqueue(() =>
+                            {
+                                if (_sessionState.PocketDiscovery == null)
+                                {
+                                    _sessionState.PocketDiscovery = outcome.Discovery;
+                                    RefreshRoomDynamicNotice();
+                                }
+                            });
+                        }
+                    }
+                    catch (Exception err)
+                    {
+                        NativeEventLog.Trace("idle_life.quiet_check_error", "mod", "system", err.GetType().Name);
+                    }
                 });
             }
         }

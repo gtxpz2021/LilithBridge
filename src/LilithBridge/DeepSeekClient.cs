@@ -134,6 +134,8 @@ internal sealed partial class ApiResult
     internal bool SkipNaturalMemory { get; set; }
     internal PendingRoomChangeBatch? PendingRoomChanges { get; set; }
     internal string ConsumedStageInteractionLine { get; set; } = "";
+    internal PocketDiscovery? ConsumedPocketDiscovery { get; set; }
+    internal PendingCraftReveal? ConsumedCraftReveal { get; set; }
     internal string ProactiveCandidateKind { get; set; } = "";
     internal IReadOnlyList<string>? ProactiveProposalVersions { get; set; }
     public string RequestId { get; set; } = Guid.NewGuid().ToString("N");
@@ -234,6 +236,8 @@ internal sealed partial class ApiResult
         SkipNaturalMemory |= original.SkipNaturalMemory;
         PendingRoomChanges ??= original.PendingRoomChanges;
         if (ConsumedStageInteractionLine.Length == 0) ConsumedStageInteractionLine = original.ConsumedStageInteractionLine;
+        ConsumedPocketDiscovery ??= original.ConsumedPocketDiscovery;
+        ConsumedCraftReveal ??= original.ConsumedCraftReveal;
         if (ProactiveCandidateKind.Length == 0) ProactiveCandidateKind = original.ProactiveCandidateKind;
         ProactiveProposalVersions ??= original.ProactiveProposalVersions;
         if (RequestSourcePermission == null)
@@ -1482,6 +1486,49 @@ internal sealed partial class DeepSeekClient : IDisposable
         if (patch.Text.Length == 0 && patch.Target.Length == 0)
             return;
         target.Add(patch);
+    }
+
+    internal static string StripJsonFencesPublic(string raw) => StripJsonFences(raw);
+
+    /// <summary>
+    /// Isolated background helper unconditionally locked to DeepSeekModels.Flash + thinking:disabled
+    /// for LilithCraftWorker (drafting / visual self-heal) and IdleLifeDirector (quiet presence).
+    /// </summary>
+    internal async Task<string?> SendFlashBackgroundAsync(
+        BridgeConfig config,
+        string systemPrompt,
+        string userPrompt,
+        int maxTokens,
+        double temperature,
+        bool jsonObject,
+        VisionImage? image,
+        string requestKind,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(config.ApiKey) || string.IsNullOrWhiteSpace(userPrompt))
+            return null;
+        bool attachImage = image is { DataUrl.Length: > 0 } && DeepSeekModels.AllowsImages(config);
+        object userContent = attachImage ? BuildImageContent(userPrompt, new[] { image! }) : userPrompt;
+        var payload = new Dictionary<string, object?>
+        {
+            ["model"] = DeepSeekModels.Flash,
+            ["messages"] = new object[]
+            {
+                new { role = "system", content = systemPrompt },
+                new { role = "user", content = userContent }
+            },
+            ["temperature"] = temperature,
+            ["max_tokens"] = Math.Clamp(maxTokens, 64, 4096),
+            ["thinking"] = new { type = "disabled" },
+            ["stream"] = false
+        };
+        if (jsonObject)
+            payload["response_format"] = new { type = "json_object" };
+        string json = JsonSerializer.Serialize(payload);
+        var envelope = new ApiResult { RequestId = Guid.NewGuid().ToString("N") };
+        CaptureSelection(config, envelope);
+        return await SendCompletionAsync(config, DeepSeekModels.Flash, json, requestKind, requestKind, envelope,
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<string?> SendTextAsync(
