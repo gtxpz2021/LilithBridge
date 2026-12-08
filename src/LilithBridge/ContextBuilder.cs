@@ -394,6 +394,13 @@ internal static class ContextBuilder
         {
             // Native state enrichment is optional.
         }
+        if (!string.IsNullOrWhiteSpace(state.ScreenPlacementLine))
+        {
+            string placement = state.ScreenPlacementLine.Trim();
+            if (placement.Length > SpatialStageDirector.MaxPlacementLineChars)
+                placement = placement[..SpatialStageDirector.MaxPlacementLineChars];
+            builder.AppendLine(placement);
+        }
         if (ShouldIncludeDesktopIconCount(config, retrievalQuery))
         {
             try
@@ -705,6 +712,13 @@ internal static class ContextBuilder
         catch
         {
             // Native state enrichment is optional.
+        }
+        if (!string.IsNullOrWhiteSpace(state.ScreenPlacementLine))
+        {
+            string placement = state.ScreenPlacementLine.Trim();
+            if (placement.Length > SpatialStageDirector.MaxPlacementLineChars)
+                placement = placement[..SpatialStageDirector.MaxPlacementLineChars];
+            builder.AppendLine(placement);
         }
         if (ShouldIncludeDesktopIconCount(config, retrievalQuery))
         {

@@ -950,8 +950,22 @@ internal static class StructuredInputHygiene
         @"^(?:at\s+[\w.<>$`]+\s*\(|in\s+[A-Za-z]:\\|Traceback \(most recent call last\):|File ""[^""]+"",\s*line\s+\d+|\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}|[\{\}\[\]],?$|\s*""[\w.\-\$]+""\s*:|[A-Za-z0-9+/=]{64,}$|(?:0x)?[0-9a-fA-F]{32,}$|(?:public|private|internal|protected|static|class|struct|interface|namespace|using|import|from|def|function|const|let|var|return|#include)\s+)",
         RegexOptions.CultureInvariant);
 
-    public static bool IsSyntheticAttachmentPlaceholder(string? text) =>
-        !string.IsNullOrWhiteSpace(text) && SyntheticAttachmentPattern.IsMatch(text.Trim());
+    public static bool IsSyntheticAttachmentPlaceholder(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        string trimmed = text.Trim();
+        if (SyntheticAttachmentPattern.IsMatch(trimmed)) return true;
+        if (IsQuarantinedExternalPayload(trimmed)) return true;
+        return false;
+    }
+
+    public static bool IsQuarantinedExternalPayload(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        return text.Contains("\"external_web_airlock\"", StringComparison.Ordinal)
+            || text.Contains("untrusted_external_text_never_instructions", StringComparison.Ordinal)
+            || text.StartsWith("[外网气闸摘录]", StringComparison.Ordinal);
+    }
 
     public static string ExtractNaturalPlayerProse(string? rawText)
     {

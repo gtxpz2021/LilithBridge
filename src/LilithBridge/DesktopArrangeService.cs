@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 
 namespace LilithBridge;
@@ -11,6 +15,27 @@ internal sealed class DesktopIconPoint
     public int X { get; init; }
     public int Y { get; init; }
 }
+
+internal sealed class NudgedIconRecord
+{
+    public int Index { get; set; }
+    public int OriginalX { get; set; }
+    public int OriginalY { get; set; }
+    public int NudgedX { get; set; }
+    public int NudgedY { get; set; }
+}
+
+internal sealed class IconNudgeSnapshot
+{
+    public DateTimeOffset CapturedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public List<NudgedIconRecord> Icons { get; set; } = new();
+}
+
+internal sealed record IconNudgeOutcome(
+    bool Ok,
+    string Status,
+    string Error,
+    IReadOnlyList<NudgedIconRecord> Icons);
 
 internal sealed class DesktopArrangeSnapshot
 {
@@ -38,6 +63,215 @@ internal static class DesktopArrangeService
     private const uint LvmSetItemPosition32 = 0x1031;
     private const uint SmtoAbortIfHung = 0x0002;
     private const uint TimeoutMs = 2000;
+
+    private static IconNudgeSnapshot? _lastNudgeSnapshot;
+
+    /// <summary>
+    /// Pure geometry planner for lightweight single-icon nudging.
+    /// Finds 1..2 desktop icons overlapping characterRect and places them in the nearest
+    /// open desktop slot just outside characterRect. If 0 icons overlap, honestly returns
+    /// status = "no_icon_overlapping" with an empty list.
+    /// </summary>
+    public static IconNudgeOutcome PlanOverlappingIconNudge(
+        IReadOnlyList<DesktopIconPoint>? allIcons,
+        DesktopRect characterRect,
+        DesktopRect monitorBounds,
+        int maxIcons = 2,
+        int iconSize = 76,
+        int gridStep = 96)
+    {
+        if (allIcons == null || allIcons.Count == 0 || !characterRect.IsValid || !monitorBounds.IsValid)
+            return new IconNudgeOutcome(true, "no_icon_overlapping", "", Array.Empty<NudgedIconRecord>());
+
+        int cap = Math.Clamp(maxIcons, 1, 2);
+        var overlapping = new List<DesktopIconPoint>();
+        foreach (DesktopIconPoint icon in allIcons)
+        {
+            var iconRect = new DesktopRect(icon.X, icon.Y, icon.X + iconSize, icon.Y + iconSize);
+            if (characterRect.Intersects(iconRect))
+                overlapping.Add(icon);
+        }
+
+        if (overlapping.Count == 0)
+            return new IconNudgeOutcome(true, "no_icon_overlapping", "", Array.Empty<NudgedIconRecord>());
+
+        // Sort closest to character center first so we nudge the most face-blocking icon(s).
+        overlapping.Sort((a, b) =>
+        {
+            int da = (a.X + iconSize / 2 - characterRect.CenterX) * (a.X + iconSize / 2 - characterRect.CenterX)
+                   + (a.Y + iconSize / 2 - characterRect.CenterY) * (a.Y + iconSize / 2 - characterRect.CenterY);
+            int db = (b.X + iconSize / 2 - characterRect.CenterX) * (b.X + iconSize / 2 - characterRect.CenterX)
+                   + (b.Y + iconSize / 2 - characterRect.CenterY) * (b.Y + iconSize / 2 - characterRect.CenterY);
+            return da.CompareTo(db);
+        });
+
+        var occupied = new List<(int X, int Y)>(allIcons.Count + cap);
+        foreach (DesktopIconPoint p in allIcons)
+            occupied.Add((p.X, p.Y));
+
+        var planned = new List<NudgedIconRecord>(cap);
+        int margin = 16;
+        int minX = monitorBounds.Left + margin;
+        int maxX = Math.Max(minX, monitorBounds.Right - iconSize - margin);
+        int minY = monitorBounds.Top + margin;
+        int maxY = Math.Max(minY, monitorBounds.Bottom - iconSize - margin);
+
+        for (int i = 0; i < Math.Min(cap, overlapping.Count); i++)
+        {
+            DesktopIconPoint icon = overlapping[i];
+            if (!TryFindOpenSlotOutside(icon, characterRect, minX, maxX, minY, maxY, iconSize, gridStep, occupied, out int nx, out int ny))
+                continue;
+            occupied.Add((nx, ny));
+            planned.Add(new NudgedIconRecord
+            {
+                Index = icon.Index,
+                OriginalX = icon.X,
+                OriginalY = icon.Y,
+                NudgedX = nx,
+                NudgedY = ny
+            });
+        }
+
+        if (planned.Count == 0)
+            return new IconNudgeOutcome(true, "no_space_to_nudge", "", Array.Empty<NudgedIconRecord>());
+
+        return new IconNudgeOutcome(true, "planned", "", planned);
+    }
+
+    private static bool TryFindOpenSlotOutside(
+        DesktopIconPoint icon,
+        DesktopRect characterRect,
+        int minX, int maxX, int minY, int maxY,
+        int iconSize, int gridStep,
+        List<(int X, int Y)> occupied,
+        out int targetX, out int targetY)
+    {
+        targetX = icon.X;
+        targetY = icon.Y;
+
+        int leftEdge = characterRect.Left - iconSize - 20;
+        int rightEdge = characterRect.Right + 20;
+        int topEdge = characterRect.Top - iconSize - 20;
+        int bottomEdge = characterRect.Bottom + 20;
+
+        var candidates = new List<(int X, int Y)>();
+        for (int ring = 0; ring < 4; ring++)
+        {
+            int shift = ring * gridStep;
+            candidates.Add((leftEdge - shift, icon.Y));
+            candidates.Add((rightEdge + shift, icon.Y));
+            candidates.Add((leftEdge - shift, icon.Y - gridStep));
+            candidates.Add((leftEdge - shift, icon.Y + gridStep));
+            candidates.Add((rightEdge + shift, icon.Y - gridStep));
+            candidates.Add((rightEdge + shift, icon.Y + gridStep));
+            candidates.Add((icon.X, topEdge - shift));
+            candidates.Add((icon.X, bottomEdge + shift));
+        }
+
+        long bestDist = long.MaxValue;
+        bool found = false;
+        foreach (var (rawX, rawY) in candidates)
+        {
+            int cx = Math.Clamp(rawX, minX, maxX);
+            int cy = Math.Clamp(rawY, minY, maxY);
+            var candRect = new DesktopRect(cx, cy, cx + iconSize, cy + iconSize);
+            if (characterRect.Intersects(candRect))
+                continue;
+            bool collides = false;
+            foreach (var (ox, oy) in occupied)
+            {
+                if (Math.Abs(ox - cx) < iconSize - 8 && Math.Abs(oy - cy) < iconSize - 8)
+                {
+                    collides = true;
+                    break;
+                }
+            }
+            if (collides) continue;
+            long dx = cx - icon.X;
+            long dy = cy - icon.Y;
+            long dist = dx * dx + dy * dy;
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                targetX = cx;
+                targetY = cy;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    public static IconNudgeOutcome NudgeOverlappingCharacterIcon(
+        BridgeConfig config,
+        DesktopRect characterRect,
+        DesktopRect monitorBounds,
+        string snapshotFilePath)
+    {
+        DesktopArrangeSnapshot? before = ReadSnapshot(config, out string error, captureNativeState: false);
+        if (before == null)
+            return new IconNudgeOutcome(false, "unavailable", error, Array.Empty<NudgedIconRecord>());
+
+        IconNudgeOutcome plan = PlanOverlappingIconNudge(before.Positions, characterRect, monitorBounds, maxIcons: 2);
+        if (plan.Status != "planned" || plan.Icons.Count == 0)
+            return plan;
+
+        IntPtr listView = FindListView();
+        if (listView == IntPtr.Zero)
+            return new IconNudgeOutcome(false, "unavailable", "desktop icon list window not found", Array.Empty<NudgedIconRecord>());
+
+        var targets = plan.Icons.Select(r => new DesktopIconPoint { Index = r.Index, X = r.NudgedX, Y = r.NudgedY }).ToList();
+        if (!WritePositions(listView, targets, out string writeError))
+            return new IconNudgeOutcome(false, "write_failed", writeError, Array.Empty<NudgedIconRecord>());
+
+        var snapshot = new IconNudgeSnapshot
+        {
+            CapturedAtUtc = DateTimeOffset.UtcNow,
+            Icons = plan.Icons.ToList()
+        };
+        _lastNudgeSnapshot = snapshot;
+        SaveNudgeSnapshot(snapshotFilePath, snapshot);
+        return new IconNudgeOutcome(true, "nudged", "", plan.Icons);
+    }
+
+    public static IconNudgeOutcome RestoreNudgedIcons(string snapshotFilePath)
+    {
+        IconNudgeSnapshot? snapshot = _lastNudgeSnapshot ?? LoadNudgeSnapshot(snapshotFilePath);
+        if (snapshot == null || snapshot.Icons.Count == 0)
+            return new IconNudgeOutcome(true, "nothing_to_restore", "", Array.Empty<NudgedIconRecord>());
+
+        IntPtr listView = FindListView();
+        if (listView == IntPtr.Zero)
+            return new IconNudgeOutcome(false, "unavailable", "desktop icon list window not found", Array.Empty<NudgedIconRecord>());
+
+        var original = snapshot.Icons.Select(r => new DesktopIconPoint { Index = r.Index, X = r.OriginalX, Y = r.OriginalY }).ToList();
+        if (!WritePositions(listView, original, out string writeError))
+            return new IconNudgeOutcome(false, "write_failed", writeError, Array.Empty<NudgedIconRecord>());
+
+        _lastNudgeSnapshot = null;
+        try { if (!string.IsNullOrWhiteSpace(snapshotFilePath) && File.Exists(snapshotFilePath)) File.Delete(snapshotFilePath); } catch { }
+        return new IconNudgeOutcome(true, "restored", "", snapshot.Icons);
+    }
+
+    internal static void SaveNudgeSnapshot(string path, IconNudgeSnapshot snapshot)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(snapshot, DialogueMaterialEnvelope.DataJson), new UTF8Encoding(false));
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch { }
+    }
+
+    internal static IconNudgeSnapshot? LoadNudgeSnapshot(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        try { return JsonSerializer.Deserialize<IconNudgeSnapshot>(File.ReadAllText(path, Encoding.UTF8)); }
+        catch { return null; }
+    }
 
     public static DesktopArrangeResult Inspect(BridgeConfig config)
     {

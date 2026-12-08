@@ -44,25 +44,50 @@ internal static class NativeWindowPeekDirector
     public static bool IsActive => _phase != Phase.Idle;
 
     public static bool IsSuppressed =>
-        Time.unscaledTime < _suppressUntil;
+        IsSuppressedAt(SafeUnscaledTime());
 
-    public static void SuppressFor(float seconds)
+    internal static bool IsSuppressedAt(float now) =>
+        now < _suppressUntil;
+
+    internal static bool ShouldBlockBySuppression(float now, bool allowIntentionalOverride) =>
+        !allowIntentionalOverride && IsSuppressedAt(now);
+
+    public static void SuppressFor(float seconds) =>
+        SuppressFor(seconds, SafeUnscaledTime());
+
+    internal static void SuppressFor(float seconds, float now)
     {
-        float until = Time.unscaledTime + Math.Max(0f, seconds);
+        float until = now + Math.Max(0f, seconds);
         _suppressUntil = Math.Max(_suppressUntil, until);
     }
 
+    private static float SafeUnscaledTime()
+    {
+        try { return Time.unscaledTime; }
+        catch { return 0f; }
+    }
+
     public static bool TryPeek(CharacterController controller, string reason)
+        => TryPeek(controller, reason, allowIntentionalOverride: false);
+
+    public static bool TryPeek(CharacterController controller, string reason, bool allowIntentionalOverride)
     {
         if (_phase != Phase.Idle || controller == null)
             return false;
-        if (IsSuppressed)
+        float now = SafeUnscaledTime();
+        if (ShouldBlockBySuppression(now, allowIntentionalOverride))
         {
             NativeEventLog.Trace("window_peek.suppressed", "mod", "lilith",
                 "screen peek suppressed by state-transition cooldown",
                 "reason=" + reason
-                + ";left=" + Math.Max(0f, _suppressUntil - Time.unscaledTime).ToString("0.0"));
+                + ";left=" + Math.Max(0f, _suppressUntil - now).ToString("0.0"));
             return false;
+        }
+        if (allowIntentionalOverride && IsSuppressedAt(now))
+        {
+            NativeEventLog.Trace("window_peek.intentional_override", "mod", "lilith",
+                "intentional stage_act peek bypassed passive post-dialogue cooldown",
+                "reason=" + reason);
         }
         if (controller.IsScreenPeeking || controller.IsNeglectHidden)
             return false;
@@ -76,7 +101,7 @@ internal static class NativeWindowPeekDirector
 
         if (NativePoseGate.IsPoseBlocked)
         {
-            NativePoseGate.Request(() => TryPeek(controller, reason));
+            NativePoseGate.Request(() => TryPeek(controller, reason, allowIntentionalOverride));
             return true;
         }
         if (NativeStateInspector.IsNativeQuietForMod())

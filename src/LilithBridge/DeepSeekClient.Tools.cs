@@ -7,23 +7,27 @@ using System.Threading.Tasks;
 namespace LilithBridge;
 
 // Kept only inside a completion transaction; never persisted as character state.
-internal enum NativeToolKind { Screen, Review, RejectAll, MethodManage, MethodRead, WorkReference, ExpressionYield, RevisitAction, PresentChoices, ScheduleAmbush }
+internal enum NativeToolKind { Screen, Review, RejectAll, MethodManage, MethodRead, WorkReference, ExpressionYield, RevisitAction, PresentChoices, ScheduleAmbush, WebForage, StageAct }
 
 // Actual declarations of this single HTTP, never copied into another completion.
 internal sealed record NativeToolOffer(bool Screen, bool Review, ReviewProcess? StopTarget,
     ReviewProcess? Budget, bool SelectionAllowed, MethodOffer? Methods = null, bool WorkReference = false,bool Reconsider = false, bool Archive = false,
     bool ExpressionYield = false, ThoughtRevisitTarget[]? RevisitTargets = null,
-    bool PresentChoices = false, bool ScheduleAmbush = false);
+    bool PresentChoices = false, bool ScheduleAmbush = false, bool WebForage = false, bool StageAct = false);
 internal sealed record RejectedToolCall(string Id, string Message, string Reason = "");
 
 internal sealed record PendingNativeCall(NativeToolKind Kind, string Id, JsonElement AssistantMessage,
     ReviewToolArgs? Review = null, string Error = "",
     IReadOnlyList<RejectedToolCall>? RejectedExtras = null, ReviewProcess? DeclaredStopTarget = null,
     MethodAction? Method = null, MethodOffer? MethodSnapshot = null, string WorkQuery = "", ExpressionYieldArgs? Expression = null, ThoughtRevisitChoice? Revisit = null,
-    LilithChoicePlan? ChoicePlan = null, int AmbushDelaySeconds = 0, string AmbushNote = "");
+    LilithChoicePlan? ChoicePlan = null, int AmbushDelaySeconds = 0, string AmbushNote = "",
+    WebForageArgs? WebForage = null, StageActArgs? StageAct = null);
 
 internal sealed partial class DeepSeekClient
 {
+    internal Task<string> ExecuteWebForageAsync(BridgeConfig config, WebForageArgs args, CancellationToken token) =>
+        DeepSeekWebForage.ExecuteAsync(_http, config, args, token);
+
     internal const string ScreenToolName = "capture_current_screen";
     internal const string PresentChoicesToolName = "present_choices";
     internal const string ScheduleAmbushToolName = "schedule_ambush";
@@ -139,7 +143,11 @@ internal sealed partial class DeepSeekClient
         if (presentChoices) tools.Add(PresentChoicesToolDefinition());
         bool scheduleAmbush = !autonomous && request.ScheduleAmbushHandler != null && !request.IsCancelled;
         if (scheduleAmbush) tools.Add(ScheduleAmbushToolDefinition());
-        offer = new NativeToolOffer(screen, review && (newReviewRead || retainedResult.Length > 0 || stop != null), stop, request.ReviewBudget, request.CanChooseNativeTool, autonomous ? null : request.MethodHttpOffer, workReference, Reconsider: review && request.CanStartReviewReconsider, Archive: newReviewRead && request.ReviewStore?.HasLegacyArchive == true, ExpressionYield: expressionYield, RevisitTargets: revisitTargets, PresentChoices: presentChoices, ScheduleAmbush: scheduleAmbush);
+        bool webForage = request.WebForageHandler != null && !request.IsCancelled;
+        if (webForage) tools.Add(DeepSeekWebForage.ToolDefinition());
+        bool stageAct = request.StageActHandler != null && !request.IsCancelled;
+        if (stageAct) tools.Add(SpatialStageDirector.ToolDefinition());
+        offer = new NativeToolOffer(screen, review && (newReviewRead || retainedResult.Length > 0 || stop != null), stop, request.ReviewBudget, request.CanChooseNativeTool, autonomous ? null : request.MethodHttpOffer, workReference, Reconsider: review && request.CanStartReviewReconsider, Archive: newReviewRead && request.ReviewStore?.HasLegacyArchive == true, ExpressionYield: expressionYield, RevisitTargets: revisitTargets, PresentChoices: presentChoices, ScheduleAmbush: scheduleAmbush, WebForage: webForage, StageAct: stageAct);
         return tools.ToArray();
     }
 
@@ -701,6 +709,50 @@ internal sealed partial class DeepSeekClient
             envelope.Response.Outcome = "accepted_tool_call";
             return "";
         }
+        if (toolName == DeepSeekWebForage.ToolName)
+        {
+            if (!offer.WebForage || request.WebForageHandler == null)
+            {
+                if (TryBatchReject(envelope, calls, message, id.GetString()!, "web_forage was not declared for this HTTP")) return "";
+                return RejectCompletion(envelope, "rejected_tool_request", "web_forage was not declared for this HTTP");
+            }
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            if (!DeepSeekWebForage.TryParseArguments(args.GetString()!, out WebForageArgs? forageArgs, out string forageErr))
+            {
+                envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.WebForage, id.GetString()!, message.Clone(),
+                    Error: "invalid_arguments:" + forageErr, RejectedExtras: extras);
+                envelope.Response.Outcome = "accepted_tool_call_invalid";
+                return "";
+            }
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.WebForage, id.GetString()!, message.Clone(),
+                RejectedExtras: extras, WebForage: forageArgs);
+            envelope.Response.Outcome = "accepted_tool_call";
+            return "";
+        }
+        if (toolName == SpatialStageDirector.ToolName)
+        {
+            if (!offer.StageAct || request.StageActHandler == null)
+            {
+                if (TryBatchReject(envelope, calls, message, id.GetString()!, "stage_act was not declared for this HTTP")) return "";
+                return RejectCompletion(envelope, "rejected_tool_request", "stage_act was not declared for this HTTP");
+            }
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            if (!SpatialStageDirector.TryParseArguments(args.GetString()!, out StageActArgs? stageArgs, out string stageErr))
+            {
+                envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.StageAct, id.GetString()!, message.Clone(),
+                    Error: "invalid_arguments:" + stageErr, RejectedExtras: extras);
+                envelope.Response.Outcome = "accepted_tool_call_invalid";
+                return "";
+            }
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.StageAct, id.GetString()!, message.Clone(),
+                RejectedExtras: extras, StageAct: stageArgs);
+            envelope.Response.Outcome = "accepted_tool_call";
+            return "";
+        }
         if (toolName == ScreenToolName)
         {
             if (!offer.Screen || !request.ScreenshotNative || !request.CanRequestScreen)
@@ -1006,6 +1058,37 @@ internal sealed partial class DeepSeekClient
                     {
                         request.ScheduleAmbushCalledThisTurn = true;
                         receipt = request.ScheduleAmbushHandler!(call.AmbushDelaySeconds, call.AmbushNote, request.IsAutonomousImpulse);
+                    }
+                    messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
+                    continue;
+                }
+                if (call.Kind == NativeToolKind.WebForage)
+                {
+                    string receipt;
+                    if (call.Error.Length > 0 || call.WebForage == null)
+                        receipt = ReviewContext.Serialize(new { status = "invalid_arguments", reason = ReviewErrorReason(call.Error) });
+                    else if (request.WebForageCallsThisTurn >= 2)
+                        receipt = ReviewContext.Serialize(new { status = "limit_reached", reason = "max_web_forage_calls_per_turn" });
+                    else
+                    {
+                        request.WebForageCallsThisTurn++;
+                        // Runs in isolated cloud sub-call; transient result never enters MemoryStore/Profile/B1.
+                        receipt = await request.WebForageHandler!(call.WebForage, token).ConfigureAwait(false);
+                    }
+                    messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
+                    continue;
+                }
+                if (call.Kind == NativeToolKind.StageAct)
+                {
+                    string receipt;
+                    if (call.Error.Length > 0 || call.StageAct == null)
+                        receipt = ReviewContext.Serialize(new { status = "invalid_arguments", reason = ReviewErrorReason(call.Error) });
+                    else if (request.StageActCalledThisTurn)
+                        receipt = ReviewContext.Serialize(new { status = "limit_reached", reason = "one_stage_act_per_turn" });
+                    else
+                    {
+                        request.StageActCalledThisTurn = true;
+                        receipt = await request.StageActHandler!(call.StageAct, token).ConfigureAwait(false);
                     }
                     messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
                     continue;

@@ -157,10 +157,15 @@ internal sealed partial class DialogueRequest : IDisposable
     internal bool IsAutonomousImpulse { get; init; }
     internal Func<LilithChoicePlan, string>? PresentChoicesHandler { get; set; }
     internal Func<int, string, bool, string>? ScheduleAmbushHandler { get; set; }
+    internal Func<WebForageArgs, CancellationToken, Task<string>>? WebForageHandler { get; set; }
+    internal Func<StageActArgs, CancellationToken, Task<string>>? StageActHandler { get; set; }
     internal LilithChoicePlan? StagedChoicePlan { get; set; }
     internal bool PresentChoicesCalledThisTurn { get; set; }
     internal bool ScheduleAmbushCalledThisTurn { get; set; }
-    internal bool HasEmbodiedVerbHandlers => PresentChoicesHandler != null || ScheduleAmbushHandler != null;
+    internal int WebForageCallsThisTurn { get; set; }
+    internal bool StageActCalledThisTurn { get; set; }
+    internal bool HasEmbodiedVerbHandlers => PresentChoicesHandler != null || ScheduleAmbushHandler != null
+        || WebForageHandler != null || StageActHandler != null;
     internal bool DeliveryCompleted { get; set; }
     internal NativeMemoTarget? MemoAnnotationTarget { get; set; }
     internal B1Packet? B1Packet { get; set; }

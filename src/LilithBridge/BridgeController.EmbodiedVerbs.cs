@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Il2CppInterop.Runtime.Attributes;
 using UnityEngine;
 
@@ -14,6 +17,8 @@ internal sealed partial class BridgeController
     private string _lastDismissedChoiceNote = "";
     private bool _midSessionLingerFiredSincePlayerActivity;
     private float _nextAmbushPollAt;
+    private float _nextPlacementSampleAt;
+    private float _lastIconNudgeSucceededAt = float.NegativeInfinity;
 
     [HideFromIl2Cpp]
     internal LilithChoiceDirector ChoiceDirector => _choiceDirector;
@@ -36,6 +41,8 @@ internal sealed partial class BridgeController
         owner.PresentChoicesHandler = plan => HandlePresentChoicesToolCall(owner, plan);
         if (allowAmbush && !owner.IsAutonomousImpulse)
             owner.ScheduleAmbushHandler = (delay, note, fromImpulse) => HandleScheduleAmbushToolCall(delay, note, fromImpulse);
+        owner.WebForageHandler = (args, ct) => _client.ExecuteWebForageAsync(owner.RequestConfig, args, ct);
+        owner.StageActHandler = (args, ct) => ExecuteStageActOnMainThreadAsync(owner, args, ct);
     }
 
     [HideFromIl2Cpp]
@@ -153,10 +160,152 @@ internal sealed partial class BridgeController
     }
 
     [HideFromIl2Cpp]
+    private async Task<string> ExecuteStageActOnMainThreadAsync(DialogueRequest owner, StageActArgs args, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        // Landmine 6: all Unity/Win32 UI stage actions MUST marshal onto Unity main thread Update().
+        var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var reg = token.Register(() => completion.TrySetCanceled(token));
+        _mainThread.Enqueue(() =>
+        {
+            if (token.IsCancellationRequested || !IsCurrentDialogue(owner))
+            {
+                completion.TrySetCanceled(token);
+                return;
+            }
+            try
+            {
+                completion.TrySetResult(ExecuteStageActOnMainThreadCore(args));
+            }
+            catch (Exception error)
+            {
+                completion.TrySetResult(ReviewContext.Serialize(new
+                {
+                    status = "unavailable",
+                    move = args.Move,
+                    reason = error.GetType().Name
+                }));
+            }
+        });
+        return await completion.Task.ConfigureAwait(false);
+    }
+
+    [HideFromIl2Cpp]
+    private string ExecuteStageActOnMainThreadCore(StageActArgs args)
+    {
+        SensorySnapshot sensory = _config.SensoryEnabled ? _sensoryClient.Latest : SensorySnapshot.Empty;
+        bool isHighFocus = _config.SensoryProactiveGateEnabled && sensory.Available
+            && string.Equals(sensory.InterruptCost, "high_focus", StringComparison.Ordinal);
+        if (isHighFocus)
+        {
+            NativeEventLog.Trace("stage_act.suppressed", "mod", "system",
+                args.Move, "reason=suppressed_by_player_focus");
+            return ReviewContext.Serialize(new
+            {
+                status = "suppressed_by_player_focus",
+                move = args.Move,
+                meaning = "玩家当前处于高专注状态，本次物理越界动作已自动避让，没有执行。"
+            });
+        }
+
+        if (args.Move == "peek_from_edge")
+        {
+            if (NativeStateInspector.IsSleeping || NativeStateInspector.IsNativeQuietForMod() || HasActiveNativeStoryForProactive())
+            {
+                return ReviewContext.Serialize(new
+                {
+                    status = "blocked_by_state",
+                    move = args.Move,
+                    meaning = "当前处于睡眠或原版剧情态，无法执行边缘探头。"
+                });
+            }
+            CharacterController? cc = CharacterController.instance;
+            if (cc == null)
+                return ReviewContext.Serialize(new { status = "unavailable", move = args.Move, reason = "character_controller_missing" });
+
+            // Landmine 4: intentional stage_act bypasses the 60s passive post-dialogue suppression.
+            bool ok = NativeWindowPeekDirector.TryPeek(cc, "ai_intentional:" + args.Reason, allowIntentionalOverride: true);
+            NativeEventLog.Trace("stage_act.peek", "mod", "lilith", args.Reason, "ok=" + ok);
+            return ReviewContext.Serialize(new
+            {
+                status = ok ? "executed" : "busy",
+                move = args.Move,
+                meaning = ok ? "已开始向屏幕边缘隐藏并探头偷看。" : "当前正在别的动作过渡中，未执行探头。"
+            });
+        }
+
+        string snapshotPath = Path.Combine(DataPaths.Root(), "state", "last-icon-nudge.json");
+        if (args.Move == "nudge_blocking_icon")
+        {
+            float now = SafeUnscaledTime();
+            if (_lastIconNudgeSucceededAt > float.NegativeInfinity
+                && now - _lastIconNudgeSucceededAt < SpatialStageDirector.IconNudgeCooldownSeconds)
+            {
+                return ReviewContext.Serialize(new
+                {
+                    status = "cooldown",
+                    move = args.Move,
+                    retry_after_seconds = (int)Math.Ceiling(SpatialStageDirector.IconNudgeCooldownSeconds - (now - _lastIconNudgeSucceededAt)),
+                    meaning = "桌面图标拨动仍在冷却期，未移动任何图标。"
+                });
+            }
+            if (!SpatialStageDirector.TryCaptureCharacterAndMonitorRects(out DesktopRect monitor, out DesktopRect character))
+            {
+                return ReviewContext.Serialize(new
+                {
+                    status = "unavailable",
+                    move = args.Move,
+                    reason = "character_rect_unavailable",
+                    meaning = "暂时无法读取你的桌面坐标，未移动任何图标。"
+                });
+            }
+            IconNudgeOutcome outcome = DesktopArrangeService.NudgeOverlappingCharacterIcon(_config, character, monitor, snapshotPath);
+            if (outcome.Status == "nudged")
+                _lastIconNudgeSucceededAt = now;
+            NativeEventLog.Trace("stage_act.nudge_icon", "mod", "lilith", outcome.Status, "count=" + outcome.Icons.Count);
+            return ReviewContext.Serialize(new
+            {
+                status = outcome.Status,
+                move = args.Move,
+                moved_count = outcome.Icons.Count,
+                error = outcome.Error,
+                meaning = outcome.Status == "nudged"
+                    ? $"已把挡在你身上的 {outcome.Icons.Count} 个桌面图标轻拨到旁边空位，并保存了精确还原快照。"
+                    : outcome.Status == "no_icon_overlapping"
+                        ? "检查发现目前并没有桌面图标挡在你身上，所以没有动任何图标（切勿假装拨开了图标）。"
+                        : "本次未能移动图标。"
+            });
+        }
+
+        if (args.Move == "restore_nudged_icons")
+        {
+            IconNudgeOutcome outcome = DesktopArrangeService.RestoreNudgedIcons(snapshotPath);
+            NativeEventLog.Trace("stage_act.restore_icon", "mod", "lilith", outcome.Status, "count=" + outcome.Icons.Count);
+            return ReviewContext.Serialize(new
+            {
+                status = outcome.Status,
+                move = args.Move,
+                restored_count = outcome.Icons.Count,
+                meaning = outcome.Status == "restored"
+                    ? $"已将上次拨开的 {outcome.Icons.Count} 个图标精确归位。"
+                    : "当前没有待归位的图标记录。"
+            });
+        }
+
+        return ReviewContext.Serialize(new { status = "invalid_move", move = args.Move });
+    }
+
+    [HideFromIl2Cpp]
     private void TickEmbodiedVerbs()
     {
         float now = SafeUnscaledTime();
         _choiceDirector.Tick(now);
+
+        if (_systemReady && now >= _nextPlacementSampleAt)
+        {
+            _nextPlacementSampleAt = now + 2.0f;
+            _sessionState.ScreenPlacementLine = SpatialStageDirector.CaptureLivePlacementLine(_sessionState.ForegroundApp);
+        }
 
         if (!_systemReady || !_config.EmbodiedVerbsEnabled || !_config.ProactiveEnabled)
             return;
