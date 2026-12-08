@@ -154,6 +154,13 @@ internal sealed record DialogueGeneration(bool Thinking, string Effort, int MaxT
 internal sealed partial class DialogueRequest : IDisposable
 {
     private readonly object _b1Ownership = new();
+    internal bool IsAutonomousImpulse { get; init; }
+    internal Func<LilithChoicePlan, string>? PresentChoicesHandler { get; set; }
+    internal Func<int, string, bool, string>? ScheduleAmbushHandler { get; set; }
+    internal LilithChoicePlan? StagedChoicePlan { get; set; }
+    internal bool PresentChoicesCalledThisTurn { get; set; }
+    internal bool ScheduleAmbushCalledThisTurn { get; set; }
+    internal bool HasEmbodiedVerbHandlers => PresentChoicesHandler != null || ScheduleAmbushHandler != null;
     internal bool DeliveryCompleted { get; set; }
     internal NativeMemoTarget? MemoAnnotationTarget { get; set; }
     internal B1Packet? B1Packet { get; set; }
@@ -261,6 +268,7 @@ internal sealed partial class DialogueRequest : IDisposable
     {
         get
         {
+            if (IsAutonomousImpulse) return false;
             if (B1DisabledForRequest) return false;
             if (!_b1InitiallyEnabled || !B1CapabilityOwner.Enabled(_b1Config)
                 || _b1CapabilityOwner?.Permits(_b1CapabilityGeneration) == false)
@@ -297,7 +305,7 @@ internal sealed partial class DialogueRequest : IDisposable
             : _b1CapabilityOwner == null ? commit() : _b1CapabilityOwner.WithBoundary(commit);
     }
     public RequestWaitStatus WaitStatus { get; } = new();
-    internal bool StoryToolEnabled => !IsCancelled && PreviousStoryArchive.CanSupply(RequestConfig)
+    internal bool StoryToolEnabled => !IsAutonomousImpulse && !IsCancelled && PreviousStoryArchive.CanSupply(RequestConfig)
         && PreviousStoryArchive.IsAvailable(RequestConfig);
     // A supplied work excerpt retains its live source/consent guard across every
     // continuation belonging to this request, including legacy recall paths.
@@ -334,7 +342,7 @@ internal sealed partial class DialogueRequest : IDisposable
     public DialogueGeneration Generation { get; }
     public int ReviewNoteMaxTokens { get; }
     private readonly bool _nativeToolsInitiallyEnabled;
-    public bool NativeTools => _nativeToolsInitiallyEnabled || ScreenshotNative || CanStopReview;
+    public bool NativeTools => _nativeToolsInitiallyEnabled || ScreenshotNative || CanStopReview || HasEmbodiedVerbHandlers;
     // This is the selected carrier, not permission to capture. Vision and the
     // one-attempt/cancellation guards still live in CanRequestScreen.
     public bool ScreenshotNative { get; private set; }
@@ -436,7 +444,7 @@ internal sealed partial class DialogueRequest : IDisposable
     internal bool ReviewPriorThoughtSupplied { get; private set; }
     internal void MarkReviewPriorThoughtSupplied() => ReviewPriorThoughtSupplied = true;
     internal void ResetReviewPriorThoughtSupply() => ReviewPriorThoughtSupplied = false;
-    public bool ReviewToolEnabled { get { string mode=ReviewContextModes.Normalize((ReviewHandoff?.Config(this)??_b1Config).ReviewContextMode);
+    public bool ReviewToolEnabled { get { if (IsAutonomousImpulse) return false; string mode=ReviewContextModes.Normalize((ReviewHandoff?.Config(this)??_b1Config).ReviewContextMode);
         return mode != ReviewContextModes.Off && (mode == ReviewContextModes.OnDemand || ReviewAuthorizedTurn); } }
     internal string ReviewControlOperationId => !IsCancelled && ReviewStore!=null
         ? ReviewHandoff?.Cancellable(this,ReviewStore)?.Id??"" : "";
@@ -450,7 +458,7 @@ internal sealed partial class DialogueRequest : IDisposable
             return process?.HasPermittedCompletedResult(ReviewStore, this) == true ? process.Id : "";
         }
     }
-    public bool AnyNativeToolAvailable => (ScreenshotNative && CanRequestScreen) || ReviewToolEnabled || CanStopReview;
+    public bool AnyNativeToolAvailable => (ScreenshotNative && CanRequestScreen) || ReviewToolEnabled || CanStopReview || HasEmbodiedVerbHandlers;
     internal int RemainingHttpAttempts => Math.Min(MaxHttpAttempts-HttpAttempts,ReviewBudget?.RemainingHttp??MaxHttpAttempts);
     internal bool CanChooseNativeTool => RemainingHttpAttempts>1 && ReviewBudget?.AllowsNewSteps!=false;
     internal bool CanExecuteNativeTool => RemainingHttpAttempts>0 && ReviewBudget?.AllowsNewSteps!=false;
@@ -518,7 +526,7 @@ internal sealed partial class DialogueRequest : IDisposable
         SourceEnvelope = true;
     }
 
-    public bool CanRequestScreen => _capture != null && !ScreenRequested && !IsCancelled;
+    public bool CanRequestScreen => !IsAutonomousImpulse && _capture != null && !ScreenRequested && !IsCancelled;
 
     public bool TryBeginHttp(bool reviewExecution=false)
     {

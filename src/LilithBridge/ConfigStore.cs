@@ -110,6 +110,8 @@ internal sealed partial class BridgeConfig
     public bool MetaAutoVision { get; set; } = false;
     public bool AutoActionEnabled { get; set; } = false;
     public bool ProactiveEnabled { get; set; } = true;
+    public bool EmbodiedVerbsEnabled { get; set; } = true;
+    public int ChoiceTimeoutSeconds { get; set; } = 35;
     public string PacingPreset { get; set; } = "balanced";
     public bool AfterbeatEnabled { get; set; } = true;
     public int AfterbeatMinTurnGap { get; set; } = 5;

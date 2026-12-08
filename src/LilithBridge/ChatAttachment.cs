@@ -939,7 +939,7 @@ internal static class ChatAttachmentLoader
 internal static class StructuredInputHygiene
 {
     private static readonly Regex SyntheticAttachmentPattern = new(
-        @"^\[递过来一(?:张图|个小文件)：[^\]]+\]$",
+        @"^(?:\[递过来一(?:张图|个小文件)：[^\]]+\]|\[舞台(?:选择|选项回应|反馈)\].*)$",
         RegexOptions.CultureInvariant);
 
     private static readonly Regex FencedCodeBlockPattern = new(

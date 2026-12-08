@@ -8,7 +8,7 @@ internal sealed partial class BridgeController
 {
     private void SubmitRequest(string text, string extraContext = "",
         string userEventId = "", UserMemoryOperationResult? memoryOperation = null,
-        bool reviewAuthorized = false, VisionImage? attachedImage = null)
+        bool reviewAuthorized = false, VisionImage? attachedImage = null, bool autonomousImpulse = false)
     {
         if (_requestPending || _storyRecallInProgress)
         {
@@ -61,7 +61,8 @@ internal sealed partial class BridgeController
             ? new SensoryRoutingHint(sensorySnapshot.RecommendedEffort, sensorySnapshot.RecommendedEffortReason)
             : null;
         DialogueRequest? dialogueRequest = !_proactiveRequest
-            ? BeginDialogueRequest(requestConfig, userEventId, text, reviewAuthorized: reviewAuthorized, sensoryHint: sensoryHint) : null;
+            ? BeginDialogueRequest(requestConfig, userEventId, text, reviewAuthorized: reviewAuthorized, sensoryHint: sensoryHint)
+            : autonomousImpulse ? BeginAutonomousImpulseRequest(requestConfig, text) : null;
         if (dialogueRequest != null && sensorySnapshot.Available && sensorySnapshot.TailText.Length > 0)
         {
             dialogueRequest.SensoryTailText = sensorySnapshot.TailText;

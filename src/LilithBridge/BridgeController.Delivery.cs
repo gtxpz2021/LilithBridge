@@ -305,8 +305,10 @@ internal sealed partial class BridgeController
     {
         if (!NativeStateInspector.IsSleeping) return false;
         if (receivingResult || _requestPending || _storyRecallInProgress || _memoryRecallInProgress
-            || _queuedReply != null || NativeBubblePresenter.HasPendingReply || TemporaryOutputBlocksFinal)
+            || _queuedReply != null || NativeBubblePresenter.HasPendingReply || TemporaryOutputBlocksFinal
+            || _choiceDirector.IsAiChoiceActive)
         {
+            _choiceDirector.DismissSilently(timedOut: false, invokeCallback: false);
             CancelPendingDialogue(reason: "sleep");
             _proactiveRequest = false;
             _pendingProactiveReason = null;
@@ -471,6 +473,8 @@ internal sealed partial class BridgeController
                     _temporaryExpressions.RetireDeliveredCarry(deliveredReq.CarriedTemporaryOperationIds);
                 if (outcome == "completed" && reply.Afterbeat is { Text.Length: > 0 } afterbeatPlan)
                     TryStageAfterbeat(reply, afterbeatPlan, reply.Delivery.ShownChunks.Count);
+                if (outcome == "completed" && reply.DialogueRequest?.StagedChoicePlan != null)
+                    TryPresentStagedChoices(reply, waitForLineDone: _aiSpeechActive || NativeBubblePresenter.HasPendingReply);
             }
         }
         if (reply.IsProactiveTurn && !reply.IsAfterbeat && reply.DeliveredText.Length > 0)

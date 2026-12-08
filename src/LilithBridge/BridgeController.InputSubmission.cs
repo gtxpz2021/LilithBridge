@@ -150,7 +150,7 @@ internal sealed partial class BridgeController
             && !NativeStateInspector.IsSleeping
             && (_requestPending || _storyRecallInProgress || _queuedReply != null || _config.ReplyWindowSeconds <= 0
                 || (_replyWindowUntil > 0f && Time.unscaledTime <= _replyWindowUntil))
-            && !_sessionState.PlayerOptionsShowing
+            && LilithChoiceDirector.AllowsEnterWhenOptionsShowing(_sessionState.PlayerOptionsShowing, _choiceDirector.IsAiChoiceActive)
             && (_aiSpeechActive
                 || _sessionState.NativeDialogueActive
                 || _sessionState.BusyOrAwaitingResponse
@@ -180,7 +180,7 @@ internal sealed partial class BridgeController
         SubmitPlayerText(text, reviewAuthorized, attachment);
     }
     [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
-    internal void SubmitPlayerText(string text, bool reviewAuthorized = false, PendingChatAttachment? attachment = null)
+    internal void SubmitPlayerText(string text, bool reviewAuthorized = false, PendingChatAttachment? attachment = null, bool skipProfileCapture = false)
     {
         // Settings UI changes must apply to the very next submission, not a later reload tick.
         _config = ConfigStore.Load();
@@ -238,11 +238,16 @@ internal sealed partial class BridgeController
         }
         // Formal nonempty input, never opening/draft/IME, transfers ownership.
         NativeStateInspector.NotifyPlayerInteraction();
+        NotifyPlayerActivityForEmbodiedVerbs("player_submit", isFormalSubmission: true);
+        string stageFeedback = ConsumeEmbodiedStageContext(isFormalPlayerSubmission: true);
+        if (stageFeedback.Length > 0)
+            extraContext = extraContext.Length > 0 ? extraContext + Environment.NewLine + stageFeedback : stageFeedback;
         CancelPendingDialogue(preserveReview:true);
         ValidPlayerSubmission();
         CancelAiSpeech("input_submit");
         _proactiveRequest=false;_pendingProactiveReason=null;
-        _memory.CaptureProfile(text);
+        if (!skipProfileCapture)
+            _memory.CaptureProfile(text);
         MemoryTurn? userTurn;
         using(PreparationTiming.Measure("input.archive"))userTurn=_memory.AddHistory("user",text);
         PreparationTiming.Current?.Mark("input.archived");

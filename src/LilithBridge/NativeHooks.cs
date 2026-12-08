@@ -408,6 +408,9 @@ internal static class NativeHooks
             _choiceEntryId = 0;
             _choiceIndex = -1;
             _choiceText="";
+            _choiceActive = false;
+            if (LilithChoiceDirector.IsAiChoiceActiveStatic)
+                return;
             _choiceActive = true;
             try
             {
@@ -437,7 +440,18 @@ internal static class NativeHooks
         { _choiceEntryId = 0; _choiceIndex = -1; _choiceText=""; _choiceActive = false; return __exception; }
         private static void Postfix(int index)
         {
+            if (LilithChoiceDirector.IsAiChoiceActiveStatic) return;
             if(_choiceText.Length>0)BridgeController.Instance?.OnNativeOptionClick(_choiceText,index);
+        }
+    }
+
+    [HarmonyPatch(typeof(OptionButtonAnim), nameof(OptionButtonAnim.OnPointerEnter), new[] { typeof(UnityEngine.EventSystems.PointerEventData) })]
+    private static class OptionButtonHoverPatch
+    {
+        private static void Postfix(OptionButtonAnim __instance)
+        {
+            if (LilithChoiceDirector.IsAiChoiceActiveStatic)
+                LilithChoiceDirector.NotifyNativeOptionPointerEnter(__instance);
         }
     }
 

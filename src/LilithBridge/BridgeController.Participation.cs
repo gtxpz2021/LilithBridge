@@ -145,7 +145,8 @@ internal sealed partial class BridgeController
     internal bool TrySettleProactiveSilence(ApiResult result)
     {
         bool quietOrPaperOnly = result.ExplicitEmptyText || result.NoteSupplement.Count > 0;
-        if (!_proactiveRequest || result.DialogueRequest != null
+        bool allowedRequestOwner = result.DialogueRequest == null || result.DialogueRequest.IsAutonomousImpulse;
+        if (!_proactiveRequest || !allowedRequestOwner || result.DialogueRequest?.StagedChoicePlan != null
             || !quietOrPaperOnly || !string.IsNullOrWhiteSpace(result.Text)
             || result.Error.Length != 0 || result.Response.Outcome != "accepted")
             return false;

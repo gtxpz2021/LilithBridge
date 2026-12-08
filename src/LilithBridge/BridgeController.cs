@@ -168,6 +168,7 @@ internal sealed partial class BridgeController : MonoBehaviour
         _saveStatus.Destroy();
         _historyWindow.Destroy();
         _b1SelectionWindow.Destroy();
+        _choiceDirector.Destroy();
         NativeUiViewport.Clear();
         ActionExecutor.Clear();
         NativeWindowPeekDirector.Clear();
@@ -218,6 +219,7 @@ internal sealed partial class BridgeController : MonoBehaviour
         TrackNativeDialogue();
         NativeBubblePresenter.Tick();
         TickStagedAfterbeat();
+        TickEmbodiedVerbs();
         TrackCharacterState();
         MaybeSavePersonaState();
         MaybeSaveLastSceneSummary();
@@ -237,7 +239,8 @@ internal sealed partial class BridgeController : MonoBehaviour
         _requestStatus.Tick(transform, _inputField.StyleText, _activeDialogue,
             _requestPending && !_historyWindow.IsOpen && !_b1SelectionWindow.IsOpen
             && !_sharedWindow.OwnsKeyboard && !_inputField.UiConsumesKeyboard
-            && !_sessionState.PlayerOptionsShowing && !NativeStateInspector.IsSleeping
+            && LilithChoiceDirector.AllowsEnterWhenOptionsShowing(_sessionState.PlayerOptionsShowing, _choiceDirector.IsAiChoiceActive)
+            && !NativeStateInspector.IsSleeping
             && NativeInput.IsGameForeground(), _listening ? _inputField : null);
         _saveStatus.Tick(transform, _inputField.StyleText, _memory, NativeInput.IsGameForeground());
         NativeUiViewport.Tick();
@@ -361,6 +364,8 @@ internal sealed partial class BridgeController : MonoBehaviour
         {
             if (gameHasInputFocus && CanOpenReplyWindow())
             {
+                if (_choiceDirector.IsAiChoiceActive)
+                    _choiceDirector.HandleEnterTableFlip();
                 OpenInput();
             }
             else
@@ -427,6 +432,7 @@ internal sealed partial class BridgeController : MonoBehaviour
         }
         _memory.AddEvent("player.option", "selected native option: " + value, "index=" + index);
         NotifyDirectCharacterInteraction();
+        NotifyPlayerActivityForEmbodiedVerbs("native_option", isFormalSubmission: false);
         if (_snackSessionActive)
         {
             _memory.AddMemory(
@@ -472,6 +478,7 @@ internal sealed partial class BridgeController : MonoBehaviour
     internal void OnNativeMenuAction(string kind, string text, string details = "")
     {
         NotifyDirectCharacterInteraction();
+        NotifyPlayerActivityForEmbodiedVerbs("native_option", isFormalSubmission: false);
         // Opening a menu is an event, not evidence that snack-time began.
         _memory.AddEvent("native.menu." + kind, text, details, "player");
         _sessionState.AddSceneEvent(new LilithSceneEvent
@@ -1187,8 +1194,13 @@ internal sealed partial class BridgeController : MonoBehaviour
             int sensoryProactiveSeq = sensory.Available ? (sensory.PendingProactive?.Seq ?? 0) : 0;
             string? sensoryInterruptCost = _config.SensoryProactiveGateEnabled && sensory.Available ? sensory.InterruptCost : null;
             HashSet<string> suppressedKinds = _proactivePacing.BuildSuppressedKinds(Time.unscaledTime, DateTime.Now);
+            if (_midSessionLingerFiredSincePlayerActivity)
+                suppressedKinds.Add("mid_session_linger");
             bool returnSettled = _config.ProactiveOnReturn
                 && (_lastReturnAt <= 0f || Time.unscaledTime - _lastReturnAt >= ProactiveReturnSettleSeconds);
+            double quietSeconds = _sessionState.HasStartedConversation()
+                ? NativeStateInspector.TimeSinceLastInteractionSeconds
+                : -1;
             InitiativeCandidate? candidate = InitiativeSource.PickNextFiltered(
                 _sessionState,
                 _memory.GetLastSceneSummary(),
@@ -1201,7 +1213,8 @@ internal sealed partial class BridgeController : MonoBehaviour
                 sensoryProactiveKind,
                 sensoryProactiveReason,
                 sensoryInterruptCost,
-                suppressedKinds);
+                suppressedKinds,
+                quietSeconds);
             if (candidate != null)
             {
                 _pendingProactiveReason = candidate.Reason;
@@ -1222,9 +1235,14 @@ internal sealed partial class BridgeController : MonoBehaviour
         _pendingProactiveKind = "";
         _lastProactiveAt = Time.unscaledTime;
         _proactivePacing.MarkDispatched(Time.unscaledTime, dispatchedKind, DateTime.Now, _config);
+        if (string.Equals(dispatchedKind, "mid_session_linger", StringComparison.Ordinal))
+            _midSessionLingerFiredSincePlayerActivity = true;
         NativeEventLog.Trace("meta.proactive.send", "mod", "system",
             "proactive message sending", reason);
-        SubmitProactive(reason, dispatchedKind);
+        if (string.Equals(dispatchedKind, "mid_session_linger", StringComparison.Ordinal) && _config.EmbodiedVerbsEnabled)
+            SubmitAutonomousImpulse(reason, dispatchedKind);
+        else
+            SubmitProactive(reason, dispatchedKind);
     }
 
     private static bool HasActiveNativeStoryForProactive()
@@ -1582,7 +1600,7 @@ internal sealed partial class BridgeController : MonoBehaviour
         string reason =
             _aiSpeechActive ? "ai_speech_active"
             : _sessionState.NativeDialogueActive ? "native_dialogue_active"
-            : _sessionState.PlayerOptionsShowing ? "native_options_showing"
+            : (_sessionState.PlayerOptionsShowing && !_choiceDirector.IsAiChoiceActive) ? "native_options_showing"
             : _requestPending ? "request_pending"
             : _storyRecallInProgress ? "story_recall_in_progress"
             : _listening ? "player_listening"
@@ -1631,6 +1649,7 @@ internal sealed partial class BridgeController : MonoBehaviour
     }
 
     internal bool BlocksNativePointerInput => NativeUiInputGate.PointerClaimed || _b1SelectionWindow.IsOpen || _historyWindow.IsOpen || _sharedWindow.BlocksPointer(Input.mousePosition)
+        || _choiceDirector.BlocksPointer(Input.mousePosition)
         || _inputField.IsMenuOpen || _inputField.ContainsPointer(Input.mousePosition);
 
 
@@ -1652,6 +1671,7 @@ internal sealed partial class BridgeController : MonoBehaviour
         if (_listening || _b1SelectionWindow.IsOpen)
             return;
         CancelStagedAfterbeat("input_opened");
+        NotifyPlayerActivityForEmbodiedVerbs("input_opened", isFormalSubmission: false);
         // Every input session starts unauthorized; the visible control arms only
         // this session and the next submitted input consumes it.
         _reviewAuthorization.Reset();
@@ -1880,6 +1900,23 @@ internal sealed partial class BridgeController : MonoBehaviour
         if (TrySettleProactiveSilence(result)) return;
         if (string.IsNullOrWhiteSpace(result.Text) && !NativeMemoReplySegments.AwaitingSettlement(result))
         {
+            if (result.DialogueRequest?.StagedChoicePlan is { } silentChoices)
+            {
+                if (silentChoices.PromptHint.Length > 0)
+                {
+                    result.Text = silentChoices.PromptHint;
+                }
+                else
+                {
+                    TryPresentStagedChoices(result, waitForLineDone: false);
+                    _proactiveRequest = false;
+                    _activeProactiveKind = "";
+                    _memory.EndReflectionDelivery(result.SourceUserEventId, result.DialogueRequest.Id, "completed", true);
+                    return;
+                }
+            }
+            else
+            {
             NativeEventLog.Trace("api.empty", "mod", "system", "model returned empty content");
             if (_config.ApiFallbackEnabled)
             {
@@ -1893,6 +1930,7 @@ internal sealed partial class BridgeController : MonoBehaviour
             else
                 _memory.EndReflectionDelivery(result.SourceUserEventId, result.DialogueRequest?.Id ?? result.RequestId, "failed_or_empty", false);
             return;
+            }
         }
 
         try

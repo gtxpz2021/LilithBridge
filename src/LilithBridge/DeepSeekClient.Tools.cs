@@ -7,22 +7,85 @@ using System.Threading.Tasks;
 namespace LilithBridge;
 
 // Kept only inside a completion transaction; never persisted as character state.
-internal enum NativeToolKind { Screen, Review, RejectAll, MethodManage, MethodRead, WorkReference, ExpressionYield, RevisitAction }
+internal enum NativeToolKind { Screen, Review, RejectAll, MethodManage, MethodRead, WorkReference, ExpressionYield, RevisitAction, PresentChoices, ScheduleAmbush }
 
 // Actual declarations of this single HTTP, never copied into another completion.
 internal sealed record NativeToolOffer(bool Screen, bool Review, ReviewProcess? StopTarget,
     ReviewProcess? Budget, bool SelectionAllowed, MethodOffer? Methods = null, bool WorkReference = false,bool Reconsider = false, bool Archive = false,
-    bool ExpressionYield = false, ThoughtRevisitTarget[]? RevisitTargets = null);
+    bool ExpressionYield = false, ThoughtRevisitTarget[]? RevisitTargets = null,
+    bool PresentChoices = false, bool ScheduleAmbush = false);
 internal sealed record RejectedToolCall(string Id, string Message, string Reason = "");
 
 internal sealed record PendingNativeCall(NativeToolKind Kind, string Id, JsonElement AssistantMessage,
     ReviewToolArgs? Review = null, string Error = "",
     IReadOnlyList<RejectedToolCall>? RejectedExtras = null, ReviewProcess? DeclaredStopTarget = null,
-    MethodAction? Method = null, MethodOffer? MethodSnapshot = null, string WorkQuery = "", ExpressionYieldArgs? Expression = null, ThoughtRevisitChoice? Revisit = null);
+    MethodAction? Method = null, MethodOffer? MethodSnapshot = null, string WorkQuery = "", ExpressionYieldArgs? Expression = null, ThoughtRevisitChoice? Revisit = null,
+    LilithChoicePlan? ChoicePlan = null, int AmbushDelaySeconds = 0, string AmbushNote = "");
 
 internal sealed partial class DeepSeekClient
 {
     internal const string ScreenToolName = "capture_current_screen";
+    internal const string PresentChoicesToolName = "present_choices";
+    internal const string ScheduleAmbushToolName = "schedule_ambush";
+
+    private static object PresentChoicesToolDefinition() => new
+    {
+        type = "function",
+        function = new
+        {
+            name = PresentChoicesToolName,
+            description = "在调侃、起哄、替对方递台阶或给荒诞二选一时，在桌面弹出 2~3 个原版互动选项框。极少使用（切忌变成选择题机器）；最多允许 1 个选项带恶作剧（strike_rewrite 悬停划掉改字，或 strike_block 悬停划掉变灰）。调用后直接自然说出本轮开场白即可，选项会在台词落定后弹出。",
+            parameters = new
+            {
+                type = "object",
+                properties = new
+                {
+                    prompt_hint = new { type = "string", description = "可选，简短铺垫（<=60字）" },
+                    choices = new
+                    {
+                        type = "array",
+                        minItems = 2,
+                        maxItems = 3,
+                        items = new
+                        {
+                            type = "object",
+                            properties = new
+                            {
+                                label = new { type = "string", description = "选项文字（1~28字）" },
+                                trick = new { type = "string", @enum = new[] { "none", "strike_rewrite", "strike_block" } },
+                                rewrite_label = new { type = "string", description = "仅当 trick=strike_rewrite 时必填（1~28字）" }
+                            },
+                            required = new[] { "label" },
+                            additionalProperties = false
+                        }
+                    }
+                },
+                required = new[] { "choices" },
+                additionalProperties = false
+            }
+        }
+    };
+
+    private static object ScheduleAmbushToolDefinition() => new
+    {
+        type = "function",
+        function = new
+        {
+            name = ScheduleAmbushToolName,
+            description = "给自己埋一个几分钟后的单槽短延时小伏笔（90~600秒）：若这段时间玩家一直没再开口，到点时会把你留给自己的念头递回来让你决定要不要逗他一下或静默略过；只要玩家中途开口或互动，旧伏笔自动焚毁。严禁用来催促玩家回复。",
+            parameters = new
+            {
+                type = "object",
+                properties = new
+                {
+                    delay_seconds = new { type = "integer", description = "延时秒数（夹紧在 90..600）" },
+                    note_to_self = new { type = "string", description = "留给几分钟后自己的私密小念头（1~80字）" }
+                },
+                required = new[] { "delay_seconds", "note_to_self" },
+                additionalProperties = false
+            }
+        }
+    };
 
     private static object ScreenToolDefinition() => new
     {
@@ -44,33 +107,39 @@ internal sealed partial class DeepSeekClient
     private static object[] NativeToolDefinitions(DialogueRequest request, out NativeToolOffer offer)
     {
         var tools = new List<object>();
-        bool screen = request.ScreenshotNative && request.CanRequestScreen;
-        bool review = request.ReviewToolEnabled;
-        bool newReviewRead=review&&request.CanStartReviewRead;
-        var stop = request.ReviewStore == null || request.IsCancelled ? null
+        bool autonomous = request.IsAutonomousImpulse;
+        bool screen = !autonomous && request.ScreenshotNative && request.CanRequestScreen;
+        bool review = !autonomous && request.ReviewToolEnabled;
+        bool newReviewRead = review && request.CanStartReviewRead;
+        var stop = autonomous || request.ReviewStore == null || request.IsCancelled ? null
             : request.ReviewHandoff?.Cancellable(request, request.ReviewStore);
         if (screen) tools.Add(ScreenToolDefinition());
-        bool workReference = request.StoryToolEnabled;
+        bool workReference = !autonomous && request.StoryToolEnabled;
         if (workReference) tools.Add(WorkReferenceToolDefinition(request));
         string retainedResult = review ? request.ReviewResultOperationId : "";
-        if (review && (newReviewRead||retainedResult.Length>0||stop!=null))
+        if (review && (newReviewRead || retainedResult.Length > 0 || stop != null))
             tools.Add(request.RequestConfig.ReviewContextSlimSchema
                 ? ReviewContext.ToolDefinitionSlim(retainedResult.Length > 0 ? retainedResult : stop?.Id ?? "",
                     completedResultOnly: retainedResult.Length > 0 && stop == null, allowNewReads: newReviewRead,
-                    allowArchive: request.ReviewStore?.HasLegacyArchive==true)
+                    allowArchive: request.ReviewStore?.HasLegacyArchive == true)
                 : ReviewContext.ToolDefinition(retainedResult.Length > 0 ? retainedResult : stop?.Id ?? "",
                     completedResultOnly: retainedResult.Length > 0 && stop == null, allowNewReads: newReviewRead,
-                    allowReconsider: request.CanStartReviewReconsider, allowArchive: request.ReviewStore?.HasLegacyArchive==true));
+                    allowReconsider: request.CanStartReviewReconsider, allowArchive: request.ReviewStore?.HasLegacyArchive == true));
         else if (stop != null) tools.Add(ReviewContext.StopToolDefinition(stop.Id));
-        if(request.MethodHttpOffer!=null) {tools.Add(MethodToolDefinition(true));tools.Add(MethodToolDefinition(false));}
+        if (!autonomous && request.MethodHttpOffer != null) { tools.Add(MethodToolDefinition(true)); tools.Add(MethodToolDefinition(false)); }
         bool expressionYield = request.WorkPrototype?.CanYield == true && request.CanChooseNativeTool;
         if (expressionYield) tools.Add(ExpressionYieldToolDefinition());
-        var revisitTargets = request.RevisitActionOffer();
-        bool staticRevisitTool = revisitTargets.Length > 0
+        var revisitTargets = autonomous ? Array.Empty<ThoughtRevisitTarget>() : request.RevisitActionOffer();
+        bool staticRevisitTool = !autonomous && (revisitTargets.Length > 0
             || (request.RevisitAction != null && !request.RevisitAttempt.Used
-                && !request.IsCancelled && request.RequestConfig.ReflectionEnabled && request.CanChooseNativeTool);
+                && !request.IsCancelled && request.RequestConfig.ReflectionEnabled && request.CanChooseNativeTool));
         if (staticRevisitTool) tools.Add(RevisitActionToolDefinition());
-        offer = new NativeToolOffer(screen, review&&(newReviewRead||retainedResult.Length>0||stop!=null), stop, request.ReviewBudget, request.CanChooseNativeTool,request.MethodHttpOffer,workReference,Reconsider:review&&request.CanStartReviewReconsider,Archive:newReviewRead&&request.ReviewStore?.HasLegacyArchive==true,ExpressionYield:expressionYield, RevisitTargets:revisitTargets);
+        // Deterministic, static schema ordering for KV-cache prefix stability (Invariant 2).
+        bool presentChoices = request.PresentChoicesHandler != null && !request.IsCancelled;
+        if (presentChoices) tools.Add(PresentChoicesToolDefinition());
+        bool scheduleAmbush = !autonomous && request.ScheduleAmbushHandler != null && !request.IsCancelled;
+        if (scheduleAmbush) tools.Add(ScheduleAmbushToolDefinition());
+        offer = new NativeToolOffer(screen, review && (newReviewRead || retainedResult.Length > 0 || stop != null), stop, request.ReviewBudget, request.CanChooseNativeTool, autonomous ? null : request.MethodHttpOffer, workReference, Reconsider: review && request.CanStartReviewReconsider, Archive: newReviewRead && request.ReviewStore?.HasLegacyArchive == true, ExpressionYield: expressionYield, RevisitTargets: revisitTargets, PresentChoices: presentChoices, ScheduleAmbush: scheduleAmbush);
         return tools.ToArray();
     }
 
@@ -588,6 +657,50 @@ internal sealed partial class DeepSeekClient
             return ReadRevisitActionCall(args.GetString()!, id.GetString()!, message, extras, envelope);
         if (toolName == ExpressionYieldToolName)
             return ReadExpressionYieldCall(args.GetString()!, id.GetString()!, message, extras, envelope);
+        if (toolName == PresentChoicesToolName)
+        {
+            if (!offer.PresentChoices || request.PresentChoicesHandler == null)
+            {
+                if (TryBatchReject(envelope, calls, message, id.GetString()!, "present_choices was not declared for this HTTP")) return "";
+                return RejectCompletion(envelope, "rejected_tool_request", "present_choices was not declared for this HTTP");
+            }
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            if (!LilithChoicePlan.TryParse(args.GetString()!, out LilithChoicePlan? plan, out string choiceErr))
+            {
+                envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.PresentChoices, id.GetString()!, message.Clone(),
+                    Error: "invalid_arguments:" + choiceErr, RejectedExtras: extras);
+                envelope.Response.Outcome = "accepted_tool_call_invalid";
+                return "";
+            }
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.PresentChoices, id.GetString()!, message.Clone(),
+                RejectedExtras: extras, ChoicePlan: plan);
+            envelope.Response.Outcome = "accepted_tool_call";
+            return "";
+        }
+        if (toolName == ScheduleAmbushToolName)
+        {
+            if (!offer.ScheduleAmbush || request.ScheduleAmbushHandler == null)
+            {
+                if (TryBatchReject(envelope, calls, message, id.GetString()!, "schedule_ambush was not declared for this HTTP")) return "";
+                return RejectCompletion(envelope, "rejected_tool_request", "schedule_ambush was not declared for this HTTP");
+            }
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            if (!AmbushScheduler.TryParseArguments(args.GetString()!, out int delaySeconds, out string ambushNote, out string ambushErr))
+            {
+                envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.ScheduleAmbush, id.GetString()!, message.Clone(),
+                    Error: "invalid_arguments:" + ambushErr, RejectedExtras: extras);
+                envelope.Response.Outcome = "accepted_tool_call_invalid";
+                return "";
+            }
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.ScheduleAmbush, id.GetString()!, message.Clone(),
+                RejectedExtras: extras, AmbushDelaySeconds: delaySeconds, AmbushNote: ambushNote);
+            envelope.Response.Outcome = "accepted_tool_call";
+            return "";
+        }
         if (toolName == ScreenToolName)
         {
             if (!offer.Screen || !request.ScreenshotNative || !request.CanRequestScreen)
@@ -864,6 +977,36 @@ internal sealed partial class DeepSeekClient
                 if (call.Kind == NativeToolKind.ExpressionYield)
                 {
                     string receipt = ExecuteExpressionYield(request, call, current, memoryOwner);
+                    messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
+                    continue;
+                }
+                if (call.Kind == NativeToolKind.PresentChoices)
+                {
+                    string receipt;
+                    if (call.Error.Length > 0 || call.ChoicePlan == null)
+                        receipt = ReviewContext.Serialize(new { status = "invalid_arguments", reason = ReviewErrorReason(call.Error) });
+                    else if (request.PresentChoicesCalledThisTurn)
+                        receipt = ReviewContext.Serialize(new { status = "already_staged", reason = "one_choice_prompt_per_turn" });
+                    else
+                    {
+                        request.PresentChoicesCalledThisTurn = true;
+                        receipt = request.PresentChoicesHandler!(call.ChoicePlan);
+                    }
+                    messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
+                    continue;
+                }
+                if (call.Kind == NativeToolKind.ScheduleAmbush)
+                {
+                    string receipt;
+                    if (call.Error.Length > 0)
+                        receipt = ReviewContext.Serialize(new { status = "invalid_arguments", reason = ReviewErrorReason(call.Error) });
+                    else if (request.ScheduleAmbushCalledThisTurn)
+                        receipt = ReviewContext.Serialize(new { status = "already_scheduled", reason = "one_ambush_per_turn" });
+                    else
+                    {
+                        request.ScheduleAmbushCalledThisTurn = true;
+                        receipt = request.ScheduleAmbushHandler!(call.AmbushDelaySeconds, call.AmbushNote, request.IsAutonomousImpulse);
+                    }
                     messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
                     continue;
                 }

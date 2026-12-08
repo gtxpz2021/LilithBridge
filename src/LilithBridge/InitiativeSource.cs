@@ -55,7 +55,8 @@ internal static class InitiativeSource
         string? sensoryProactiveKind,
         string? sensoryProactiveReason,
         string? sensoryInterruptCost,
-        IReadOnlySet<string>? suppressedKinds)
+        IReadOnlySet<string>? suppressedKinds,
+        double secondsSinceLastInteraction = -1)
     {
         var candidates = new List<InitiativeCandidate>();
         bool suppressAmbientByFocus = string.Equals(sensoryInterruptCost, "high_focus", StringComparison.Ordinal);
@@ -132,6 +133,18 @@ internal static class InitiativeSource
                 "late_night",
                 lateReason,
                 0.45));
+        }
+
+        // Mid-session quiet-companionship opportunity: bridges dead silence after an active session
+        // without nagging or mislabeling past topics as unfinished tasks.
+        if (!suppressAmbientByFocus
+            && state.HasStartedConversation()
+            && secondsSinceLastInteraction >= 360.0)
+        {
+            candidates.Add(new InitiativeCandidate(
+                "mid_session_linger",
+                AmbushPrompt.BuildMidSessionLingerReason(secondsSinceLastInteraction),
+                0.42));
         }
 
         if (candidates.Count == 0)

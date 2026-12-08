@@ -666,7 +666,7 @@ internal sealed partial class DeepSeekClient : IDisposable
                     b1Context.Length > 0 ? dialogueRequest?.B1Packet : null);
             if (claimBoundary.RequiresSourceCheck)
                 systemPrompt += Environment.NewLine + BuildClaimSourceContext(claimBoundary);
-            if (dialogueRequest != null && memoResultInput == null)
+            if (dialogueRequest != null && !dialogueRequest.IsAutonomousImpulse && memoResultInput == null)
             {
                 systemPrompt += Environment.NewLine + dialogueRequest.ScreenContract();
                 string reviewContract = dialogueRequest.ReviewContract();
@@ -688,7 +688,7 @@ internal sealed partial class DeepSeekClient : IDisposable
             string revisitOfferTail = dialogueRequest != null && dialogueRequest.RevisitActionOffer() is { Length: > 0 } revTargets
                 ? Environment.NewLine + Environment.NewLine + RevisitActionOfferContext(revTargets)
                 : "";
-            dynamicContext = BuildDynamicContext(dialogueRequest != null
+            dynamicContext = BuildDynamicContext(dialogueRequest != null && !dialogueRequest.IsAutonomousImpulse
                 ? dialogueRequest.ApplyVisualContext(nativeContext + dialogueRequest.MemoryOperationContext() + b1Context + revisitOfferTail + dialogueRequest.HandoffContext + (initialExperience?.BlockFor(nativeContext) ?? ""))
                 : nativeContext + (proactiveSupply == null ? "" : Environment.NewLine + proactiveSupply.Material));
             if (!sourceEnvelope && UtteranceAttribution.Reported("user", userText) is { } report)
