@@ -11,6 +11,8 @@
     "proactive_read_only_enabled": true
   },
   "dialogue": {
+    "expression_yield_tool_enabled": false,
+    "revisit_thought_tool_enabled": false,
     "afterbeat": {
       "enabled": true,
       "min_turn_gap": 5,
@@ -19,6 +21,18 @@
       "min_delay_seconds": 2.2,
       "max_delay_seconds": 4.5
     }
+  },
+  "embodied": {
+    "enabled": true,
+    "choices_enabled": true,
+    "choice_min_turn_gap": 6,
+    "choice_cooldown_seconds": 360,
+    "choice_timeout_backoff_seconds": 720,
+    "ambush_enabled": true,
+    "web_forage_enabled": true,
+    "stage_act_enabled": true,
+    "room_enabled": true,
+    "idle_life_enabled": true
   },
   "semantic_recall": {
     "enabled": false,

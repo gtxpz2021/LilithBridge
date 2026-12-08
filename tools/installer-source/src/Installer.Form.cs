@@ -50,6 +50,8 @@ namespace LilithSetup
             install.Click += delegate { Run(delegate
             {
                 SetupCore.Require(plan != null, "LBINSTALL_CHECK_FIRST"); LastResult = InstallerCore.Install(manifest, plan, confirm.Checked); confirm.Checked = false;
+                string deployedDataRoot = plan.DataRoot;
+                if (!String.IsNullOrEmpty(deployedDataRoot)) StageRuntimeProvisioning.Deploy(manifest.PackageRoot, deployedDataRoot);
                 string outcome = LastResult.NoChange ? "版本相同，未覆盖文件。" : "插件已安装并保留备份。"; plan = null; summary.Text = outcome + "\r\n" + LoginGuidance.InGame;
                 try { OpenConfiguration(); }
                 catch (Exception error) { LastError = InstallerCore.Explain(error); summary.Text = outcome + "\r\n配置器未打开：" + LastError + "\r\n安装状态已提交；请核对配置器支持的插件身份后使用“仅打开配置器”，不要当作未安装重复覆盖。"; }

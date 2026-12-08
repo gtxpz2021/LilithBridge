@@ -5,6 +5,7 @@
 | `setup/story/first-game.collection.jsonl`，1794674字节 | `Lilith_Original_Corpus_20260826.zip`内`origins/first_game_all.jsonl`；hash、2076条记录一致性及包装别名说明见`setup/story/SOURCE.json` | 第一作原作脚本文本整理；不属于项目MIT，既有再分发授权证据为not_established。仅作用户选择后有限片段本地检索，不是用户相处记录 |
 | `PersonaDefaults.cs`及产品常量内四段原作示例、作品与角色引用 | 当前源码25–29行的原作标注及作品名 | 原作部分权利保留；不虚构逐句脚本映射或额外许可 |
 | `setup/Mono.Cecil.dll`，0.11.4 | 完整MIT许可`LICENSES/Mono.Cecil.txt`；官方版本许可来源 `https://github.com/jbevain/cecil/blob/0.11.4/LICENSE.txt` | 按其MIT许可保留版权和通知 |
+| `setup/payload/stage-runtime/` 内 `Microsoft.Web.WebView2.Core.dll`、`Microsoft.Web.WebView2.WinForms.dll`、`WebView2Loader.dll`（1.0.2903.40） | Microsoft WebView2 SDK 官方 NuGet 包，许可全文见 `LICENSES/Microsoft.Web.WebView2.txt` | 仅用于独立进程 `LilithStageHost.exe`（.NET Framework 4.8）渲染断网桌角微舞台，不归入项目 MIT |
 | 可选worker与锁文件说明 | `setup/optional/semantic-worker/NOTICE-REFERENCES.md`、`MODEL-ACQUISITION.md`；`setup/optional-recall/wheels.lock.json`等 | 普通cn19单EXE内嵌Python、25个小wheel及10个小模型文件；thin更新ZIP只内嵌Python；BGE大权重及9个大wheel不内嵌。各依赖原有许可独立，来源记录不替代许可 |
 
 语料来源说明按原README改写为相对文件名，没有复制历史本机输出路径。源README对第一作角色/说话人的高低置信判断仍只是整理推断；全部未核标记保持，不将它包装成已核实原作事实、执行分支或当前玩家经历。

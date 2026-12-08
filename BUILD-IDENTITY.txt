@@ -1,46 +1,71 @@
 {
-  "product_version": "0.4.6",
-  "product_sha256": "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef",
+  "product_version": "0.5.0-beta",
+  "product_sha256": "d866948c8311e017c29fff1d5482472719c2fb96e85c7f4c37376ec93485a9ae",
   "product_artifacts": {
     "LilithBridge.deps.json": {
-      "sha256": "9f7d65969ee6aacb07b310f3306db980cc41d901296a9a94a4179debe2574ab5",
-      "bytes": 428
+      "sha256": "095a729bea4e3d30e6591a3b5d83375a3e3719fdc28190982a09f648231546b8",
+      "bytes": 438
     },
     "LilithBridge.dll": {
-      "sha256": "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef",
-      "bytes": 4663296
+      "sha256": "d866948c8311e017c29fff1d5482472719c2fb96e85c7f4c37376ec93485a9ae",
+      "bytes": 5077504
     },
     "LilithBridge.pdb": {
-      "sha256": "eba599aa988fde88a560d92984ab3b2bed635d601930b208c110ebf8e2e45019",
-      "bytes": 849280
+      "sha256": "822b728f5a7473be4d14643a6dd4727a65164226f87e4eb84bb19285d9b2f04c",
+      "bytes": 932628
     }
   },
-  "product_source_files": 355,
-  "product_source_tree_sha256": "022ce4b668f8e8d54c5fdc12b7287ad20fd4e415fd7be8d3fef88468e06b8c50",
-  "installer_build": "0.1.4.30-v0.4.6.release.1",
-  "installer_sha256": "41e371bd26ab705249d82d015caeded9b08c1bc5fe1eefb51682138607caba24",
-  "handoff_sha256": "07740e9306b67d58d3b7828e64c792aa2518af231d3ecc2ba20b224df4e717b0",
-  "manifest_sha256": "d71b53cab2154de5b69ca8479671dff37eef0667273f61126b9a71de895dd033",
-  "profile_sha256": "99860a5b5eb969980ed88eff7afbf33dc6f4f9fe0135be29706bfb8c30cf8757",
+  "stage_runtime_net48": [
+    {
+      "name": "LilithStageHost.exe",
+      "bytes": 44544,
+      "sha256": "7575fc5030211f35df08ed6ce027632200e674c1ff87cdaa809f6975c5d7995f"
+    },
+    {
+      "name": "LilithStageHost.exe.config",
+      "bytes": 174,
+      "sha256": "051099983b896673909e01a1f631b6652abb88da95c9f06f3efef4be033091fa"
+    },
+    {
+      "name": "Microsoft.Web.WebView2.Core.dll",
+      "bytes": 603712,
+      "sha256": "88a3b62f45225a811cdb85df6dfd95c2bff9a0e43e3b04f813b125eaca56cc9f"
+    },
+    {
+      "name": "Microsoft.Web.WebView2.WinForms.dll",
+      "bytes": 38488,
+      "sha256": "29fc954c3fde1749817d158f3dd5ebe9efd3b3ce9708d86092fb1e9f023a1cb0"
+    },
+    {
+      "name": "WebView2Loader.dll",
+      "bytes": 165968,
+      "sha256": "462b36fd1be6ca9f7563466a89e57c41ef4a4def3e0a84fa885d203aea4a3aaf"
+    }
+  ],
+  "product_source_files": 372,
+  "product_source_tree_sha256": "98fba63819e463a416cadf7d254f6f24fedc1b323b7fd379ac9fe87b40fca376",
+  "installer_build": "0.1.5.31-v0.5.0-beta.1",
+  "installer_sha256": "c319876cb153d2a782605e8aa96fa3531aaa76cd076332a8d555987746533192",
+  "handoff_sha256": "19791c539df57cd4e478d07cb5aa7ce3dc10700cdc4ee531d37c31a76b15625c",
+  "manifest_sha256": "1ae46916839fd396e0de39a388e4f7fe8b234ebdeb49a149b314cf347cde4c81",
+  "profile_sha256": "0b28c0e7829a3e77fc273c839e5b99bcc5db430f9e1c6542cb930af149163627",
   "installer_schema": 18,
   "config_schema": 1,
   "supported_config_schema": 1,
   "handoff_protocol": 1,
   "runtime_integrity_checks_weakened": false,
   "product_unit_eval_checks_passed": {
-    "verify_all": "passed",
+    "verify_all_include_semantic_ab": "passed",
     "eval_dll": 134,
     "freeze_carry_tests": 262,
     "perf_bench": "exit_0",
     "dedup_verify": "passed",
     "optional_recall_fixture": 3,
-    "static_cleanliness": "passed"
-  },
-  "recorded_on_business_commit_9c658f4_not_rerun_on_this_dll": {
-    "bugfix_tests": 204,
-    "tts_worker_tests": 18,
-    "stt_worker_tests": 11,
-    "semantic_geometry_tests": 13
+    "static_cleanliness": "passed",
+    "semantic_geometry_tests": 13,
+    "semantic_ab_golden_bench": "passed",
+    "real_bge_probe": "passed",
+    "bugfix_tests": 288
   },
   "installer_wizard_ui_run": false,
   "source_contains_no_daily_backups_or_private_data": true,

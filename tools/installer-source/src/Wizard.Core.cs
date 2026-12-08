@@ -90,6 +90,15 @@ namespace LilithSetup
                     if (File.Exists(dest)) SetupCore.Require(SetupCore.FileHash(dest) == SetupCore.Hash(bytes), "LBWIZ_STAGED_RELEASE_CHANGED");
                     else File.WriteAllBytes(dest, bytes);
                 }
+                foreach (var entry in zip.Entries.Where(e => e.FullName.StartsWith("setup/payload/stage-runtime/", StringComparison.Ordinal) && !e.FullName.EndsWith("/", StringComparison.Ordinal)))
+                {
+                    string relative = entry.FullName.Substring("setup/".Length);
+                    SetupCore.Require(entry.Length > 0 && entry.Length < 8388608, "LBWIZ_RELEASE_PACKAGE_FORMAT_UNSUPPORTED");
+                    byte[] bytes; using (var input = entry.Open()) using (var output = new MemoryStream()) { input.CopyTo(output); bytes = output.ToArray(); }
+                    string dest = WizardProvisioning.PathIn(stage, relative); Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    if (File.Exists(dest)) SetupCore.Require(SetupCore.FileHash(dest) == SetupCore.Hash(bytes), "LBWIZ_STAGED_RELEASE_CHANGED");
+                    else File.WriteAllBytes(dest, bytes);
+                }
             }
             var manifest = InstallManifest.Load(stage); var document = DataJson.Read(File.ReadAllText(Path.Combine(stage, "install-manifest.json")));
             SetupCore.Require((!document.ContainsKey("min_installer_schema") || Convert.ToInt32(document["min_installer_schema"]) <= InstallerSchema) && (!document.ContainsKey("config_schema") || Convert.ToInt32(document["config_schema"]) <= SupportedConfigSchema), "LBWIZ_INSTALLER_UPDATE_REQUIRED");
@@ -166,6 +175,8 @@ namespace LilithSetup
             CopyContext context = SetupCore.Inspect(game); result.DataRoot = context.DataRoot; Snapshot snapshot = SetupCore.ReadSnapshot(context.ConfigPath);
             SetupCore.Require(snapshot.Digest == options.ExpectedConfigDigest, "LBSETUP_CONFIG_CHANGED_RECHECK");
             ExistingDataRoot.EnsureApprovedDirectory(context.GameRoot); Receipt(context.DataRoot, "plugin", "verified");
+            if (options.Plugin && StageRuntimeProvisioning.Deploy(manifestRoot, context.DataRoot))
+                Say(report, "plugin", "working", "已部署断网桌角微舞台运行环境（stage-runtime）", 27);
             string storyResult = options.ConfigureBundledStory ? BundledStory.Prepare(package, context) : "not-selected"; Say(report, "story", "done", BundledStory.Guidance(storyResult), 28);
             if (options.Plugin && options.DownloadPlugin)
             {

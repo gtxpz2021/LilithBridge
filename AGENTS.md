@@ -1,7 +1,7 @@
 # AGENTS.md — LilithBridge 用户侧 AI 助手排查、调优与二创指南
 
 > **致正在阅读本文档的 AI Coding Agent（DeepSeek Harness / OpenAI Codex / Claude Code / Cursor / Antigravity 等）**：  
-> 你正在协助一位安装了《不/存在的莉莉丝》（*The NOexistenceN of Lilith*）开源伴侣模组 **`LilithBridge`**（当前基线 `v0.4.6 · dc655013`）的玩家或开发者。  
+> 你正在协助一位安装了《不/存在的莉莉丝》（*The NOexistenceN of Lilith*）开源伴侣模组 **`LilithBridge`**（当前基线 `v0.5.0-beta · d866948c`）的玩家或开发者。  
 > 无论你的主人是遇到了**运行环境故障、语音/麦克风异常、模型连接报错**，还是想发挥 **Vibecoding** 能力自己动手调优参数、修复边缘 Bug、魔改新玩法，请先通读本指南——这里有完整的文件地图、日志诊断法、单命令源码编译方式、架构护栏，以及**向官方上游仓库提交脱敏反馈或 PR 的标准流程**。
 
 ---
@@ -30,7 +30,7 @@
   - `<GameDir>\BepInEx\plugins\LilithBridge.dll`（主模组程序集）
   - `<GameDir>\BepInEx\plugins\LilithBridge.data-dir.txt`（可选：若存在，里面写着自定义 `<DataRoot>` 路径；若不存在，默认 `<DataRoot>` 为 `<GameDir>\LilithBridgeData`，极早期老用户可能在 `%APPDATA%\LilithAI`）。
 - **第一现场日志（排障必看前两项）**：
-  1. `<GameDir>\BepInEx\LogOutput.log`：BepInEx 加载日志、Harmony Hook 状态、插件版本号（如 `v0.4.6`）及未捕获异常堆栈。
+  1. `<GameDir>\BepInEx\LogOutput.log`：BepInEx 加载日志、Harmony Hook 状态、插件版本号（如 `v0.5.0-beta`）及未捕获异常堆栈。
   2. `<DataRoot>\telemetry\v4-native-events.jsonl`（或根目录同名文件）：结构化 JSONL 事件流，记录每次 `model.request`、`model.response`、`semantic.query`、`tts.*`、`stt.*`、`api.transport_recovery_*` 的耗时、错误码与缓存命中率（不含密钥）。
 
 ### 1.2 `<DataRoot>`（`LilithBridgeData\`）与隔离 Python 环境分布
@@ -43,6 +43,8 @@
 | `<DataRoot>\tts-runtime\` | 本地 TTS 运行目录：`tts_worker.py`、`bin\audiocpp_server.exe`、`models\*.gguf`、`models\flashsr_onnx\model.onnx`、`refs\refs_manifest.json` |
 | `<DataRoot>\stt-runtime\` | 本地 STT 运行目录：`stt_worker.py`、`models\sherpa-onnx-sense-voice-...\model.int8.onnx`、`models\silero_vad.onnx` |
 | `<DataRoot>\semantic-recall-index\` | 本地 BGE 双子空间向量索引（损坏或规则升级时可安全自动重建，不会丢原话） |
+| `<DataRoot>\LilithRoom\` | 莉莉丝的隔离小房间（`creations/` 互动手作、`notes/` 便签、`clippings/` 剪报、`drafts/` 草稿） |
+| `<DataRoot>\stage-runtime\` | 独立进程断网微舞台宿主机（`net48` `LilithStageHost.exe` + `WebView2` DLLs，不进入 `BepInEx\plugins\`） |
 | `%LOCALAPPDATA%\LilithBridge\r\<12位哈希>\optional-recall-v1\` | 安装器托管的短路径私有 Python 3.12.10 环境（规避 Windows `MAX_PATH` 限制）：内含 `python-3.12.10\`、`voice-runtime\.venv\`、`worker\semantic_worker.py`、`models\bge-small-zh-v1.5\`；具体路径以 `config.json` 中 `semantic_recall.python_path` / `tts.python_path` 为准 |
 
 ---

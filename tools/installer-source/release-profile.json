@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "assembly_version": "0.1.4.30",
-  "build": "0.1.4.30-v0.4.6.release.1",
-  "caption": "LilithBridge · v0.4.6 (dc655013) · 一键安装器 .30",
-  "launcher_caption": "LilithBridge 安装 · 一键版 v0.4.6 / dc655013",
-  "manifest_id": "lilithbridge-0.4.6-dc655013",
+  "assembly_version": "0.1.5.31",
+  "build": "0.1.5.31-v0.5.0-beta.1",
+  "caption": "LilithBridge · v0.5.0-beta (d866948c) · 一键安装器 .31",
+  "launcher_caption": "LilithBridge 安装 · 一键版 v0.5.0-beta / d866948c",
+  "manifest_id": "lilithbridge-0.5.0-beta-d866948c",
   "installer_schema": 18,
   "config_schema": 1,
   "handoff_protocol": 1,
-  "product_sha256": "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef",
+  "product_sha256": "d866948c8311e017c29fff1d5482472719c2fb96e85c7f4c37376ec93485a9ae",
   "model_revision": "7999e1d3359715c523056ef9478215996d62a620",
   "model_manifest_sha256": "c0f597c0cd4a19a54e08b3d589633b94154ea6f76df9c23365a9ff212eb07c17",
   "wheel_manifest_sha256": "17f66187aae50df1e0613305b0f1d8f42b2665ea499d8f1952483ca85d566891",
@@ -57,7 +57,7 @@
       "us.aws.cdn.hf.co"
     ]
   },
-  "product_version": "0.4.6",
+  "product_version": "0.5.0-beta",
   "min_installer_schema": 18,
-  "artifact_suffix": "cn30-dc655013"
+  "artifact_suffix": "beta-cn31-d866948c"
 }

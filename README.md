@@ -2,7 +2,7 @@
 
 > To call up a demon, you must learn its name.
 
-[![Version](https://img.shields.io/badge/Version-v0.4.6%20%C2%B7%20dc655013-79677f?style=flat-square)](RELEASE-NOTES.zh-CN.md)
+[![Version](https://img.shields.io/badge/Version-v0.5.0--beta%20%C2%B7%20d866948c-79677f?style=flat-square)](RELEASE-NOTES.zh-CN.md)
 [![Game Target](https://img.shields.io/badge/Game-1.2.1%20%C2%B7%20Windows%20x64-6e7781?style=flat-square)](NORMAL-USE.zh-CN.md)
 [![Voice](https://img.shields.io/badge/Voice-SenseVoice%20%2B%2048kHz%20Qwen3--TTS-5c786b?style=flat-square)](NORMAL-USE.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-3fb950?style=flat-square)](LICENSE)
@@ -11,7 +11,7 @@
 
 LilithBridge 是桌面伴侣游戏[《不/存在的莉莉丝》](https://store.steampowered.com/app/4643090/?l=schinese)的非官方开源 MOD。它把游戏里的莉莉丝、云端大语言模型，以及本机上的连续性记忆、双子空间语义检索和可选的离线 48kHz 双向语音接在一起。真实说出口的话、中途的打断、慢半拍补上的后句、闲下来的回看，以及几天后还能接上的线索，都留在这台电脑上。
 
-[**安装与使用指南**](NORMAL-USE.zh-CN.md) · [**3 步快速开始**](QUICK-START.md) · [**v0.4.6 更新说明**](RELEASE-NOTES.zh-CN.md) · [**架构入门**](ARCHITECTURE.md) · [**升级兼容边界**](UPGRADE-COMPATIBILITY.zh-CN.md) · [**AI 助手接手与二创指南**](AGENTS.md) · [**问题反馈**](FEEDBACK.zh-CN.md)
+[**安装与使用指南**](NORMAL-USE.zh-CN.md) · [**3 步快速开始**](QUICK-START.md) · [**v0.5.0-beta 更新说明**](RELEASE-NOTES.zh-CN.md) · [**架构入门**](ARCHITECTURE.md) · [**升级兼容边界**](UPGRADE-COMPATIBILITY.zh-CN.md) · [**AI 助手接手与二创指南**](AGENTS.md) · [**问题反馈**](FEEDBACK.zh-CN.md)
 
 ---
 
@@ -22,6 +22,7 @@ LilithBridge 是桌面伴侣游戏[《不/存在的莉莉丝》](https://store.s
 - **没有好感度条，却真的会记事、会改口**：严格贯彻 **Anti-Galgame** 原则，不靠好感度进度条或静态标签把人定死。聊完歇口气时，她会在后台安静回看刚才的对话，沉淀自己的理解；被新经历说服后可以自然改口（`revises`）、按情境分支（`qualify`），或把不再合时宜的旧念头温和「合卷留签」（`settles`）。
 - **日常少翻旧账，对上了可以接前几天的话**：可选的本地语义召回把记忆分成具象经历（`X_exp`）和抽象默契（`X_abs`）。打招呼和眼前的琐事不会把很长的旧谈话整段拖进来；话题或心情对上时，字面不一样的旧线索也可以出现。提不提，仍由模型决定。
 - **离线耳朵 + 48kHz 本地专属声带**：可选接入独立本地 **SenseVoice STT**（按 `F8` 或点按钮开口说话，先看再发）与 **Qwen3-TTS 1.7B + FlashSR 48kHz 超分** 本地语音合成，子句平滑合成、声画气泡精准锁步、无静音空拖且游戏退出零进程残留。
+- **桌角小房间、异步手作工坊与云端查证（`v0.5.0-beta` 新增）**：她拥有本地隔离小房间 `LilithRoom/` 与 7 层断网微舞台浮窗（`.NET Framework 4.8` + Edge WebView2），能一边和你聊天一边在后台异步做互动小游戏或手绘 SVG，自己定窗口尺寸、接收你在浮窗里的点按互动，也能在 DeepSeek 官方通道下通过只读气闸联网查证眼前聊到的新鲜事；所有具身能力均可在 `config.json` 的 `embodied.*` 段独立开关。
 - **安装不重下语音包，也不清记忆**：向导识别游戏目录。已经装过 `v0.4.1` 以后语音包的，只运行新的 `Setup.exe`，不用重下约 2.9 GB 分卷。第一次装语音时，把 `.zip.001` / `.002` 和安装器放在同一文件夹，向导跨分卷直装，不用自己解压。覆盖升级保留 `LilithBridgeData`、`config.json`、记忆库、密钥和登录态。先退出游戏。没写完的一轮反思不挡安装；下一回打开时，能收尾的会收尾，收不了的放下。安装器不改这份记录，已经写下的笔记和记忆留着。
 
 ---
@@ -89,7 +90,7 @@ LilithBridge 是桌面伴侣游戏[《不/存在的莉莉丝》](https://store.s
 
 - [**架构入门（ARCHITECTURE）**](ARCHITECTURE.md)：从第一性原理看一次对话如何演化为长期相处，含完整架构图与源码阅读地图。
 - [**安装与使用（NORMAL-USE）**](NORMAL-USE.zh-CN.md)：首次一键安装、分卷语音包使用、模型配置、无损升级与排查表。
-- [**本版更新说明（RELEASE-NOTES）**](RELEASE-NOTES.zh-CN.md)：`v0.4.6` 的内在底色、思考档位、防复读与后台反思 / 日结积压修复。
+- [**本版更新说明（RELEASE-NOTES）**](RELEASE-NOTES.zh-CN.md)：`v0.5.0-beta` 的桌角小房间与断网微舞台、后台异步手作工坊、云端只读联网查证、轻剧场与安静小生活。
 - [**升级与回退边界（UPGRADE-COMPATIBILITY）**](UPGRADE-COMPATIBILITY.zh-CN.md)：老用户无损升级、原地热更脚本与安全回退说明。
 - [**本地依赖说明（DEPENDENCIES）**](docs/DEPENDENCIES.md) · [**技术附录（TECHNICAL-NOTES）**](docs/TECHNICAL-NOTES.md) · [**AI 助手排障与二创指南（AGENTS）**](AGENTS.md) · [**反馈与脱敏指南（FEEDBACK）**](FEEDBACK.zh-CN.md) · [**GitHub Issues**](https://github.com/gtxpz2021/LilithBridge/issues)
 
