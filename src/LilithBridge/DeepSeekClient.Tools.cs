@@ -7,14 +7,15 @@ using System.Threading.Tasks;
 namespace LilithBridge;
 
 // Kept only inside a completion transaction; never persisted as character state.
-internal enum NativeToolKind { Screen, Review, RejectAll, MethodManage, MethodRead, WorkReference, ExpressionYield, RevisitAction, PresentChoices, ScheduleAmbush, WebForage, StageAct, RoomRead, RoomWrite, RoomPreview, RoomPresent, WorkbenchDelegate }
+internal enum NativeToolKind { Screen, Review, RejectAll, MethodManage, MethodRead, WorkReference, ExpressionYield, RevisitAction, PresentChoices, ScheduleAmbush, WebForage, StageAct, RoomRead, RoomWrite, RoomPreview, RoomPresent, WorkbenchDelegate, LilithRoom }
 
 // Actual declarations of this single HTTP, never copied into another completion.
 internal sealed record NativeToolOffer(bool Screen, bool Review, ReviewProcess? StopTarget,
     ReviewProcess? Budget, bool SelectionAllowed, MethodOffer? Methods = null, bool WorkReference = false,bool Reconsider = false, bool Archive = false,
     bool ExpressionYield = false, ThoughtRevisitTarget[]? RevisitTargets = null,
     bool PresentChoices = false, bool ScheduleAmbush = false, bool WebForage = false, bool StageAct = false,
-    bool RoomRead = false, bool RoomWrite = false, bool RoomPreview = false, bool RoomPresent = false, bool WorkbenchDelegate = false);
+    bool RoomRead = false, bool RoomWrite = false, bool RoomPreview = false, bool RoomPresent = false, bool WorkbenchDelegate = false,
+    bool LilithRoom = false);
 internal sealed record RejectedToolCall(string Id, string Message, string Reason = "");
 
 internal sealed record PendingNativeCall(NativeToolKind Kind, string Id, JsonElement AssistantMessage,
@@ -24,7 +25,7 @@ internal sealed record PendingNativeCall(NativeToolKind Kind, string Id, JsonEle
     LilithChoicePlan? ChoicePlan = null, int AmbushDelaySeconds = 0, string AmbushNote = "",
     WebForageArgs? WebForage = null, StageActArgs? StageAct = null,
     string RoomPath = "", string RoomContent = "", string RoomTitle = "", int RoomWidth = 380, int RoomHeight = 320,
-    WorkbenchDelegateArgs? Workbench = null);
+    WorkbenchDelegateArgs? Workbench = null, LilithRoomToolArgs? RoomTool = null);
 
 internal sealed partial class DeepSeekClient
 {
@@ -221,12 +222,15 @@ internal sealed partial class DeepSeekClient
                     allowReconsider: request.CanStartReviewReconsider, allowArchive: request.ReviewStore?.HasLegacyArchive == true));
         else if (stop != null) tools.Add(ReviewContext.StopToolDefinition(stop.Id));
         if (!autonomous && request.MethodHttpOffer != null) { tools.Add(MethodToolDefinition(true)); tools.Add(MethodToolDefinition(false)); }
-        bool expressionYield = request.WorkPrototype?.CanYield == true && request.CanChooseNativeTool;
+        bool expressionYield = request.RequestConfig.ExpressionYieldToolEnabled
+            && request.WorkPrototype?.CanYield == true && request.CanChooseNativeTool;
         if (expressionYield) tools.Add(ExpressionYieldToolDefinition());
-        var revisitTargets = autonomous ? Array.Empty<ThoughtRevisitTarget>() : request.RevisitActionOffer();
-        bool staticRevisitTool = !autonomous && (revisitTargets.Length > 0
-            || (request.RevisitAction != null && !request.RevisitAttempt.Used
-                && !request.IsCancelled && request.RequestConfig.ReflectionEnabled && request.CanChooseNativeTool));
+        var revisitTargets = (autonomous || !request.RequestConfig.RevisitThoughtToolEnabled)
+            ? Array.Empty<ThoughtRevisitTarget>() : request.RevisitActionOffer();
+        bool staticRevisitTool = !autonomous && request.RequestConfig.RevisitThoughtToolEnabled
+            && (revisitTargets.Length > 0
+                || (request.RevisitAction != null && !request.RevisitAttempt.Used
+                    && !request.IsCancelled && request.RequestConfig.ReflectionEnabled && request.CanChooseNativeTool));
         if (staticRevisitTool) tools.Add(RevisitActionToolDefinition());
         // Deterministic, static schema ordering for KV-cache prefix stability (Invariant 2).
         bool presentChoices = request.PresentChoicesHandler != null && !request.IsCancelled;
@@ -237,17 +241,19 @@ internal sealed partial class DeepSeekClient
         if (webForage) tools.Add(DeepSeekWebForage.ToolDefinition());
         bool stageAct = request.StageActHandler != null && !request.IsCancelled;
         if (stageAct) tools.Add(SpatialStageDirector.ToolDefinition());
-        bool roomRead = request.RoomReadHandler != null && !request.IsCancelled;
+        bool lilithRoom = request.UnifiedRoomHandler != null && !request.IsCancelled;
+        if (lilithRoom) tools.Add(LilithRoomTool.ToolDefinition());
+        bool roomRead = !lilithRoom && request.RoomReadHandler != null && !request.IsCancelled;
         if (roomRead) tools.Add(RoomReadToolDefinition());
-        bool roomWrite = request.RoomWriteHandler != null && !request.IsCancelled;
+        bool roomWrite = !lilithRoom && request.RoomWriteHandler != null && !request.IsCancelled;
         if (roomWrite) tools.Add(RoomWriteToolDefinition());
-        bool roomPreview = request.RoomPreviewHandler != null && !request.IsCancelled;
+        bool roomPreview = !lilithRoom && request.RoomPreviewHandler != null && !request.IsCancelled;
         if (roomPreview) tools.Add(RoomPreviewToolDefinition());
-        bool roomPresent = request.RoomPresentHandler != null && !request.IsCancelled;
+        bool roomPresent = !lilithRoom && request.RoomPresentHandler != null && !request.IsCancelled;
         if (roomPresent) tools.Add(RoomPresentToolDefinition());
-        bool workbench = request.WorkbenchDelegateHandler != null && !request.IsCancelled;
+        bool workbench = !lilithRoom && request.WorkbenchDelegateHandler != null && !request.IsCancelled;
         if (workbench) tools.Add(WorkbenchExoskeletonClient.ToolDefinition());
-        offer = new NativeToolOffer(screen, review && (newReviewRead || retainedResult.Length > 0 || stop != null), stop, request.ReviewBudget, request.CanChooseNativeTool, autonomous ? null : request.MethodHttpOffer, workReference, Reconsider: review && request.CanStartReviewReconsider, Archive: newReviewRead && request.ReviewStore?.HasLegacyArchive == true, ExpressionYield: expressionYield, RevisitTargets: revisitTargets, PresentChoices: presentChoices, ScheduleAmbush: scheduleAmbush, WebForage: webForage, StageAct: stageAct, RoomRead: roomRead, RoomWrite: roomWrite, RoomPreview: roomPreview, RoomPresent: roomPresent, WorkbenchDelegate: workbench);
+        offer = new NativeToolOffer(screen, review && (newReviewRead || retainedResult.Length > 0 || stop != null), stop, request.ReviewBudget, request.CanChooseNativeTool, autonomous ? null : request.MethodHttpOffer, workReference, Reconsider: review && request.CanStartReviewReconsider, Archive: newReviewRead && request.ReviewStore?.HasLegacyArchive == true, ExpressionYield: expressionYield, RevisitTargets: revisitTargets, PresentChoices: presentChoices, ScheduleAmbush: scheduleAmbush, WebForage: webForage, StageAct: stageAct, RoomRead: roomRead, RoomWrite: roomWrite, RoomPreview: roomPreview, RoomPresent: roomPresent, WorkbenchDelegate: workbench, LilithRoom: lilithRoom);
         return tools.ToArray();
     }
 
@@ -853,6 +859,28 @@ internal sealed partial class DeepSeekClient
             envelope.Response.Outcome = "accepted_tool_call";
             return "";
         }
+        if (toolName == LilithRoomTool.ToolName)
+        {
+            if (!offer.LilithRoom || request.UnifiedRoomHandler == null)
+            {
+                if (TryBatchReject(envelope, calls, message, id.GetString()!, "lilith_room was not declared for this HTTP")) return "";
+                return RejectCompletion(envelope, "rejected_tool_request", "lilith_room was not declared for this HTTP");
+            }
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            if (!LilithRoomTool.TryParseArguments(args.GetString()!, out LilithRoomToolArgs? roomArgs, out string roomErr))
+            {
+                envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.LilithRoom, id.GetString()!, message.Clone(),
+                    Error: "invalid_arguments:" + roomErr, RejectedExtras: extras);
+                envelope.Response.Outcome = "accepted_tool_call_invalid";
+                return "";
+            }
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.LilithRoom, id.GetString()!, message.Clone(),
+                RejectedExtras: extras, RoomTool: roomArgs);
+            envelope.Response.Outcome = "accepted_tool_call";
+            return "";
+        }
         if (toolName == RoomReadToolName)
         {
             if (!offer.RoomRead || request.RoomReadHandler == null)
@@ -1306,6 +1334,30 @@ internal sealed partial class DeepSeekClient
                         receipt = await request.StageActHandler!(call.StageAct, token).ConfigureAwait(false);
                     }
                     messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
+                    continue;
+                }
+                if (call.Kind == NativeToolKind.LilithRoom)
+                {
+                    if (call.Error.Length > 0 || call.RoomTool == null)
+                    {
+                        messages.Add(new { role = "tool", tool_call_id = call.Id, content = ReviewContext.Serialize(new { status = "invalid_arguments", reason = ReviewErrorReason(call.Error) }) });
+                        continue;
+                    }
+                    if (request.RoomCallsThisTurn >= 4)
+                    {
+                        messages.Add(new { role = "tool", tool_call_id = call.Id, content = ReviewContext.Serialize(new { status = "limit_reached", reason = "max_room_calls_per_turn" }) });
+                        continue;
+                    }
+                    request.RoomCallsThisTurn++;
+                    (string roomReceipt, VisionImage? roomImg) = await request.UnifiedRoomHandler!(call.RoomTool, token).ConfigureAwait(false);
+                    bool attachImg = roomImg is { DataUrl.Length: > 0 } && DeepSeekModels.AllowsImages(config);
+                    messages.Add(new
+                    {
+                        role = "tool",
+                        tool_call_id = call.Id,
+                        content = attachImg ? (object)BuildImageContent(roomReceipt, new[] { roomImg! }) : roomReceipt
+                    });
+                    if (attachImg) imageAttached = true;
                     continue;
                 }
                 if (call.Kind is NativeToolKind.RoomRead or NativeToolKind.RoomWrite or NativeToolKind.RoomPreview or NativeToolKind.RoomPresent)

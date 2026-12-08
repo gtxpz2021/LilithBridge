@@ -37,7 +37,8 @@ internal sealed record PendingRoomChangeBatch(RoomDiffResult Diff, IReadOnlyList
 /// </summary>
 internal sealed class LilithRoomSandbox
 {
-    public const int MaxFileBytes = 256 * 1024;          // 256 KB per file
+    public const int MaxFileBytes = 256 * 1024;          // 256 KB per text file
+    public const long MaxReadImageBytes = 4L * 1024 * 1024; // 4 MB per read-only image
     public const long MaxTotalRoomBytes = 32L * 1024 * 1024; // 32 MB total quota
     public const int MaxReadTextChars = 24000;
 
@@ -46,9 +47,14 @@ internal sealed class LilithRoomSandbox
         ".html", ".svg", ".css", ".js", ".md", ".txt", ".json", ".canvas"
     };
 
+    private static readonly HashSet<string> NoteWritableExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".md", ".txt", ".json", ".canvas"
+    };
+
     private static readonly HashSet<string> ReadOnlyImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".png", ".jpg", ".jpeg", ".webp"
+        ".png", ".jpg", ".jpeg", ".webp", ".gif"
     };
 
     private static readonly HashSet<string> PresentableExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -255,6 +261,12 @@ internal sealed class LilithRoomSandbox
     public static bool IsPresentablePath(string normalizedRel) =>
         PresentableExtensions.Contains(Path.GetExtension(normalizedRel));
 
+    public static bool IsNoteExtension(string? ext) =>
+        !string.IsNullOrWhiteSpace(ext) && NoteWritableExtensions.Contains(ext);
+
+    public static bool IsImageExtension(string? ext) =>
+        !string.IsNullOrWhiteSpace(ext) && ReadOnlyImageExtensions.Contains(ext);
+
     public static bool IsDraftPath(string normalizedRel) =>
         normalizedRel.StartsWith("drafts/", StringComparison.OrdinalIgnoreCase);
 
@@ -334,6 +346,126 @@ internal sealed class LilithRoomSandbox
         if (text.Length > MaxReadTextChars)
             text = text[..MaxReadTextChars] + "\n...[已截断]";
         return new RoomReadResult(true, "ok", normRel, false, text, bytes.Length, hash, "");
+    }
+
+    /// <summary>
+    /// Reads a whitelisted room image (.png/.jpg/.jpeg/.webp/.gif, <= 4MB) in pure .NET
+    /// (zero UnityEngine.Texture2D dependency), validates path isolation and real file magic
+    /// headers against spoofed extensions, and wraps it as a VisionImage for role="tool".
+    /// </summary>
+    public bool ReadImageAsVisionImage(string relativePath, out VisionImage? image, out string error)
+    {
+        image = null;
+        error = "";
+        if (!ResolveSafePath(relativePath, forWrite: false, out string fullPath, out string normRel, out string pathErr))
+        {
+            error = pathErr;
+            return false;
+        }
+        string ext = Path.GetExtension(normRel).ToLowerInvariant();
+        if (!ReadOnlyImageExtensions.Contains(ext))
+        {
+            error = "extension_not_allowed";
+            return false;
+        }
+        if (!File.Exists(fullPath))
+        {
+            error = "file_not_found";
+            return false;
+        }
+        var fi = new FileInfo(fullPath);
+        if (fi.Length <= 0 || fi.Length > MaxReadImageBytes)
+        {
+            error = "image_exceeds_4mb_or_empty";
+            return false;
+        }
+        byte[] bytes = File.ReadAllBytes(fullPath);
+        if (!TryValidateImageHeader(ext, bytes, out string mime, out int width, out int height))
+        {
+            error = "invalid_image_magic_header";
+            return false;
+        }
+        image = new VisionImage
+        {
+            DataUrl = $"data:{mime};base64,{Convert.ToBase64String(bytes)}",
+            Width = width,
+            Height = height,
+            CapturedAt = new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero),
+            CaptureOutcome = "room_image",
+            Sha256 = ComputeSha256(bytes)
+        };
+        return true;
+    }
+
+    private static bool TryValidateImageHeader(string ext, byte[] bytes, out string mime, out int width, out int height)
+    {
+        mime = "";
+        width = 0;
+        height = 0;
+        switch (ext)
+        {
+            case ".png":
+                if (bytes.Length < 24
+                    || bytes[0] != 0x89 || bytes[1] != 0x50 || bytes[2] != 0x4E || bytes[3] != 0x47
+                    || bytes[4] != 0x0D || bytes[5] != 0x0A || bytes[6] != 0x1A || bytes[7] != 0x0A)
+                    return false;
+                mime = "image/png";
+                width = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+                height = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+                return width > 0 && height > 0;
+
+            case ".jpg":
+            case ".jpeg":
+                if (bytes.Length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 || bytes[2] != 0xFF)
+                    return false;
+                mime = "image/jpeg";
+                TryReadJpegDimensions(bytes, out width, out height);
+                return true;
+
+            case ".gif":
+                if (bytes.Length < 10
+                    || bytes[0] != (byte)'G' || bytes[1] != (byte)'I' || bytes[2] != (byte)'F'
+                    || bytes[3] != (byte)'8' || (bytes[4] != (byte)'7' && bytes[4] != (byte)'9')
+                    || bytes[5] != (byte)'a')
+                    return false;
+                mime = "image/gif";
+                width = bytes[6] | (bytes[7] << 8);
+                height = bytes[8] | (bytes[9] << 8);
+                return width > 0 && height > 0;
+
+            case ".webp":
+                if (bytes.Length < 12
+                    || bytes[0] != (byte)'R' || bytes[1] != (byte)'I' || bytes[2] != (byte)'F' || bytes[3] != (byte)'F'
+                    || bytes[8] != (byte)'W' || bytes[9] != (byte)'E' || bytes[10] != (byte)'B' || bytes[11] != (byte)'P')
+                    return false;
+                mime = "image/webp";
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    private static void TryReadJpegDimensions(byte[] bytes, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        int i = 2;
+        while (i + 9 < bytes.Length)
+        {
+            if (bytes[i] != 0xFF) { i++; continue; }
+            byte marker = bytes[i + 1];
+            if (marker == 0xD9 || marker == 0xDA) break;
+            int segLen = (bytes[i + 2] << 8) | bytes[i + 3];
+            if (segLen < 2) break;
+            if (marker is 0xC0 or 0xC1 or 0xC2 && i + 8 < bytes.Length)
+            {
+                height = (bytes[i + 5] << 8) | bytes[i + 6];
+                width = (bytes[i + 7] << 8) | bytes[i + 8];
+                return;
+            }
+            i += 2 + segLen;
+        }
     }
 
     public bool MarkDraftReviewed(string relativePath)
@@ -484,7 +616,7 @@ internal sealed class LilithRoomSandbox
         string joined = string.Join("；另外", summaryBits.Take(3));
         if (summaryBits.Count > 3)
             joined += $"（共 {summaryBits.Count} 处变动）";
-        string line = $"[你的小房间动态] 发现 LilithRoom 里有变动：{joined}。需要看具体内容可调 room_read。";
+        string line = $"[你的小房间动态] 发现 LilithRoom 里有变动：{joined}。需要看具体内容或图片可调 lilith_room(action=\"inspect\")。";
         return new PendingRoomChangeBatch(new RoomDiffResult(true, line, modified, added), commits);
     }
 

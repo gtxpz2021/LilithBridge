@@ -30,6 +30,7 @@ internal sealed partial class BridgeController
     private LilithRoomSandbox? _roomSandbox;
     private LilithStageClient? _stageClient;
     private WorkbenchExoskeletonClient? _workbenchClient;
+    private ILilithCraftQueue? _craftQueue;
     private bool _workbenchProbeInFlight;
 
     [HideFromIl2Cpp]
@@ -145,18 +146,37 @@ internal sealed partial class BridgeController
             return;
         SyncChoiceGateConfig();
 
-        owner.PresentChoicesHandler = plan => HandlePresentChoicesToolCall(owner, plan);
-        if (allowAmbush && !owner.IsAutonomousImpulse)
+        if (_config.EmbodiedChoicesEnabled)
+            owner.PresentChoicesHandler = plan => HandlePresentChoicesToolCall(owner, plan);
+        if (allowAmbush && !owner.IsAutonomousImpulse && _config.EmbodiedAmbushEnabled)
             owner.ScheduleAmbushHandler = (delay, note, fromImpulse) => HandleScheduleAmbushToolCall(delay, note, fromImpulse);
-        owner.WebForageHandler = (args, ct) => _client.ExecuteWebForageAsync(owner.RequestConfig, args, ct);
-        owner.StageActHandler = (args, ct) => ExecuteStageActOnMainThreadAsync(owner, args, ct);
-        LilithRoomSandbox room = EnsureRoomSandbox();
-        owner.RoomReadHandler = path => HandleRoomReadToolCall(room, path);
-        owner.RoomWriteHandler = (path, content) => HandleRoomWriteToolCall(room, path, content);
-        owner.RoomPreviewHandler = (path, ct) => HandleRoomStageToolCallAsync(room, path, "", 380, 320, present: false, ct);
-        owner.RoomPresentHandler = (path, title, w, h, ct) => HandleRoomStageToolCallAsync(room, path, title, w, h, present: true, ct);
-        if (_config.WorkbenchEnabled && _workbenchClient?.IsHealthyOnline == true)
-            owner.WorkbenchDelegateHandler = (args, ct) => HandleWorkbenchDelegateAsync(args, ct);
+        if (_config.EmbodiedWebForageEnabled)
+            owner.WebForageHandler = (args, ct) => _client.ExecuteWebForageAsync(owner.RequestConfig, args, ct);
+        if (_config.EmbodiedStageActEnabled)
+            owner.StageActHandler = (args, ct) => ExecuteStageActOnMainThreadAsync(owner, args, ct);
+        if (_config.EmbodiedRoomEnabled)
+        {
+            LilithRoomSandbox room = EnsureRoomSandbox();
+            owner.UnifiedRoomHandler = (args, ct) => HandleUnifiedRoomToolCallAsync(owner, room, args, ct);
+        }
+    }
+
+    [HideFromIl2Cpp]
+    private Task<(string Receipt, VisionImage? Image)> HandleUnifiedRoomToolCallAsync(
+        DialogueRequest owner, LilithRoomSandbox room, LilithRoomToolArgs args, CancellationToken token)
+    {
+        bool allowsImages = DeepSeekModels.AllowsImages(owner.RequestConfig);
+        string hint = string.IsNullOrWhiteSpace(owner.ReviewCurrentText)
+            ? _sessionState.ConversationTopic
+            : owner.ReviewCurrentText;
+        return LilithRoomTool.ExecuteAsync(
+            room,
+            args,
+            allowsImages,
+            (path, title, ct) => HandleRoomStageToolCallAsync(room, path, title, 380, 320, present: true, ct),
+            _craftQueue,
+            hint,
+            token);
     }
 
     [HideFromIl2Cpp]
@@ -422,7 +442,7 @@ internal sealed partial class BridgeController
             _latestLivePlacementLine = SpatialStageDirector.CaptureLivePlacementLine(_sessionState.ForegroundApp);
             _sessionState.ScreenPlacementLine = _placementThrottle.PeekForTick(_latestLivePlacementLine);
         }
-        if (_systemReady && _config.EmbodiedVerbsEnabled && now >= _nextRoomScanAt)
+        if (_systemReady && _config.EmbodiedVerbsEnabled && _config.EmbodiedRoomEnabled && now >= _nextRoomScanAt)
         {
             _nextRoomScanAt = now + 15.0f;
             try
@@ -491,7 +511,7 @@ internal sealed partial class BridgeController
             }
         }
 
-        if (!_systemReady || !_config.EmbodiedVerbsEnabled || !_config.ProactiveEnabled)
+        if (!_systemReady || !_config.EmbodiedVerbsEnabled || !_config.EmbodiedAmbushEnabled || !_config.ProactiveEnabled)
             return;
         if (now < _nextAmbushPollAt)
             return;
@@ -683,7 +703,7 @@ internal sealed partial class BridgeController
             if (!room.CanPresentFile(path, out string normRel, out _, out string rejectReason))
             {
                 string msg = rejectReason == "draft_must_be_reviewed_before_present"
-                    ? "这是外部工坊放在 drafts/ 的草稿，请先自己调用 room_read 或 room_preview 过目/改写后再端上桌面。"
+                    ? "这是外部工坊放在 drafts/ 的草稿，请先自己调用 lilith_room(action=\"inspect\") 过目后再端上桌面。"
                     : "无法展示该文件：" + rejectReason;
                 return (ReviewContext.Serialize(new
                 {

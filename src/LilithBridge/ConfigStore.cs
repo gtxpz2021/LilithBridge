@@ -46,6 +46,8 @@ internal sealed partial class BridgeConfig
     public bool DialogueSourceEnvelopeEnabled { get; set; } = false;
     public bool DialogueNativeToolsEnabled { get; set; } = false;
     public bool ExperimentalTemporaryExpressions { get; set; } = false;
+    public bool ExpressionYieldToolEnabled { get; set; } = false;
+    public bool RevisitThoughtToolEnabled { get; set; } = false;
     public bool ExperimentalPublicStreamMessages { get; set; } = false;
     public bool ExperimentalPublicFinalStream {get;set;} = false;
     // Optional review tool: "off" (no tool, no extra old reasoning), "request"
@@ -111,10 +113,16 @@ internal sealed partial class BridgeConfig
     public bool AutoActionEnabled { get; set; } = false;
     public bool ProactiveEnabled { get; set; } = true;
     public bool EmbodiedVerbsEnabled { get; set; } = true;
+    public bool EmbodiedChoicesEnabled { get; set; } = true;
     public int ChoiceMinTurnGap { get; set; } = 6;
     public int ChoiceCooldownSeconds { get; set; } = 360;
     public int ChoiceTimeoutBackoffSeconds { get; set; } = 720;
     public int ChoiceTimeoutSeconds { get; set; } = 35;
+    public bool EmbodiedAmbushEnabled { get; set; } = true;
+    public bool EmbodiedWebForageEnabled { get; set; } = true;
+    public bool EmbodiedStageActEnabled { get; set; } = true;
+    public bool EmbodiedRoomEnabled { get; set; } = true;
+    public bool EmbodiedIdleLifeEnabled { get; set; } = true;
     public bool WorkbenchEnabled { get; set; } = false;
     public string WorkbenchEndpoint { get; set; } = "http://127.0.0.1:6189";
     public string PacingPreset { get; set; } = "balanced";
@@ -591,6 +599,8 @@ internal static partial class ConfigStore
             {
                 config.DialogueThinkingMode = DialogueGeneration.Normalize(ReadString(dialogue, "thinking_mode"));
                 config.ExperimentalTemporaryExpressions = ReadBoolean(dialogue, "temporary_expressions_trial", false);
+                config.ExpressionYieldToolEnabled = ReadBoolean(dialogue, "expression_yield_tool_enabled", config.ExpressionYieldToolEnabled);
+                config.RevisitThoughtToolEnabled = ReadBoolean(dialogue, "revisit_thought_tool_enabled", config.RevisitThoughtToolEnabled);
                 config.ExperimentalPublicStreamMessages = ReadBoolean(dialogue, "public_stream_messages_trial", false);
                 config.ExperimentalPublicFinalStream = ReadBoolean(dialogue,"public_final_stream_trial",false);
                 config.InitialExperienceEnabled = ReadBoolean(dialogue, "initial_experience_enabled", false);
@@ -1241,6 +1251,7 @@ internal static partial class ConfigStore
             ReadSttConfig(config, root);
             ReadTtsConfig(config, root);
             ReadWorkbenchConfig(config, root);
+            ReadEmbodiedConfig(config, root);
         }
         catch
         {
@@ -1299,6 +1310,28 @@ internal static partial class ConfigStore
         string? ep = ReadString(wb, "endpoint");
         if (!string.IsNullOrWhiteSpace(ep) && WorkbenchExoskeletonClient.IsLoopbackEndpoint(ep))
             config.WorkbenchEndpoint = ep.Trim();
+    }
+
+    internal static void ReadEmbodiedConfig(BridgeConfig config, JsonElement root)
+    {
+        config.EmbodiedVerbsEnabled = ReadBoolean(root, "embodied_verbs_enabled", config.EmbodiedVerbsEnabled);
+        if (!root.TryGetProperty("embodied", out JsonElement emb) || emb.ValueKind != JsonValueKind.Object)
+            return;
+        config.EmbodiedVerbsEnabled = ReadBoolean(emb, "enabled", config.EmbodiedVerbsEnabled);
+        config.EmbodiedChoicesEnabled = ReadBoolean(emb, "choices_enabled", config.EmbodiedChoicesEnabled);
+        if (emb.TryGetProperty("choice_min_turns", out JsonElement minT) && minT.TryGetInt32(out int parsedMinT))
+            config.ChoiceMinTurnGap = Math.Clamp(parsedMinT, 1, 30);
+        if (emb.TryGetProperty("choice_cooldown_seconds", out JsonElement cdSec) && cdSec.TryGetInt32(out int parsedCdSec))
+            config.ChoiceCooldownSeconds = Math.Clamp(parsedCdSec, 30, 3600);
+        if (emb.TryGetProperty("choice_timeout_backoff_seconds", out JsonElement backSec) && backSec.TryGetInt32(out int parsedBackSec))
+            config.ChoiceTimeoutBackoffSeconds = Math.Clamp(parsedBackSec, 60, 7200);
+        if (emb.TryGetProperty("choice_timeout_seconds", out JsonElement toSec) && toSec.TryGetInt32(out int parsedToSec))
+            config.ChoiceTimeoutSeconds = Math.Clamp(parsedToSec, 10, 120);
+        config.EmbodiedAmbushEnabled = ReadBoolean(emb, "ambush_enabled", config.EmbodiedAmbushEnabled);
+        config.EmbodiedWebForageEnabled = ReadBoolean(emb, "web_forage_enabled", config.EmbodiedWebForageEnabled);
+        config.EmbodiedStageActEnabled = ReadBoolean(emb, "stage_act_enabled", config.EmbodiedStageActEnabled);
+        config.EmbodiedRoomEnabled = ReadBoolean(emb, "room_enabled", config.EmbodiedRoomEnabled);
+        config.EmbodiedIdleLifeEnabled = ReadBoolean(emb, "idle_life_enabled", config.EmbodiedIdleLifeEnabled);
     }
 
     internal static void ReadAfterbeatConfig(BridgeConfig config, JsonElement dialogue)

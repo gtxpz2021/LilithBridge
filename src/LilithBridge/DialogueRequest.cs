@@ -164,6 +164,7 @@ internal sealed partial class DialogueRequest : IDisposable
     internal Func<string, CancellationToken, Task<(string Receipt, VisionImage? Preview)>>? RoomPreviewHandler { get; set; }
     internal Func<string, string, int, int, CancellationToken, Task<(string Receipt, VisionImage? Preview)>>? RoomPresentHandler { get; set; }
     internal Func<WorkbenchDelegateArgs, CancellationToken, Task<string>>? WorkbenchDelegateHandler { get; set; }
+    internal Func<LilithRoomToolArgs, CancellationToken, Task<(string Receipt, VisionImage? Image)>>? UnifiedRoomHandler { get; set; }
     internal LilithChoicePlan? StagedChoicePlan { get; set; }
     internal bool SkipNaturalMemory { get; set; }
     internal PendingRoomChangeBatch? PendingRoomChanges { get; set; }
@@ -176,6 +177,7 @@ internal sealed partial class DialogueRequest : IDisposable
     internal bool WorkbenchCalledThisTurn { get; set; }
     internal bool HasEmbodiedVerbHandlers => PresentChoicesHandler != null || ScheduleAmbushHandler != null
         || WebForageHandler != null || StageActHandler != null
+        || UnifiedRoomHandler != null
         || RoomReadHandler != null || RoomWriteHandler != null
         || RoomPreviewHandler != null || RoomPresentHandler != null
         || WorkbenchDelegateHandler != null;

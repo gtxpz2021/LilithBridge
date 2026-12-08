@@ -58,6 +58,8 @@ internal sealed partial class DeepSeekClient
         {
             if (call.Kind == NativeToolKind.WebForage && call.WebForage is { Prelude.Length: > 0 } wf)
                 raw = wf.Prelude;
+            else if (call.Kind == NativeToolKind.LilithRoom && call.RoomTool is { Prelude.Length: > 0 } rt)
+                raw = rt.Prelude;
         }
         return raw;
     }
