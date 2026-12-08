@@ -203,6 +203,16 @@ internal sealed partial class BridgeController
         // Preserve the submitted words; command/lookup normalization belongs
         // to its own consumers, not to the archived or outbound user body.
         if (string.IsNullOrWhiteSpace(text) && attachment == null) return;
+        if (attachment == null)
+        {
+            string cmd = text.Trim();
+            if (string.Equals(cmd, "/room", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(cmd, "/房间", StringComparison.Ordinal))
+            {
+                TryOpenLilithRoomFolder("slash_command", fromAutonomousImpulse: false);
+                return;
+            }
+        }
         string extraContext = "";
         VisionImage? attachedImage = null;
         if (attachment != null)

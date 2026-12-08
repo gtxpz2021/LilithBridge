@@ -65,7 +65,7 @@ internal static class LilithRoomTool
         function = new
         {
             name = ToolName,
-            description = "打理你的桌角小房间与小舞台：inspect 查看房间或子目录文件清单、读文本或亲眼看对方放进来的图片；note 随手写短便签或批注（<=4096字，.md/.txt/.json/.canvas）；craft 构思互动小玩意、手绘卡片或小画交由后台制作（不卡对话，做好后通知你，由你自己定画布大小与互动玩法）；present 把做好的 .html/.svg 摆上桌角浮窗给对方玩（可自由指定窗口宽高，drafts/ 草稿须先 inspect 过目）。",
+            description = "打理你的桌角小房间与小舞台：inspect 查看房间或子目录文件清单、读文本或亲眼看对方放进来的图片；note 随手写短便签或批注（<=4096字，.md/.txt/.json/.canvas）；craft 构思互动小玩意、手绘卡片或小画交由后台制作（不卡对话，做好后通知你，由你自己定画布大小与互动玩法）；present 把做好的 .html/.svg 摆上桌角浮窗给对方玩（可自由指定窗口宽高，drafts/ 草稿须先 inspect 过目）；open_folder 当对方想看或打开你的小房间文件夹时，直接帮他在电脑上打开该文件夹。",
             parameters = new
             {
                 type = "object",
@@ -74,8 +74,8 @@ internal static class LilithRoomTool
                     action = new
                     {
                         type = "string",
-                        @enum = new[] { "inspect", "note", "present", "craft" },
-                        description = "动作：inspect（看清单/读文本/看图）、note（写短便签）、present（端上桌角浮窗）、craft（后台异步制作/改版小玩意）"
+                        @enum = new[] { "inspect", "note", "present", "craft", "open_folder" },
+                        description = "动作：inspect（看清单/读文本/看图）、note（写短便签）、present（端上桌角浮窗）、craft（后台异步制作/改版小玩意）、open_folder（直接为对方打开小房间文件夹）"
                     },
                     path = new
                     {
@@ -139,9 +139,9 @@ internal static class LilithRoomTool
                 return false;
             }
             string action = (actEl.GetString() ?? "").Trim().ToLowerInvariant();
-            if (action is not ("inspect" or "note" or "present" or "craft"))
+            if (action is not ("inspect" or "note" or "present" or "craft" or "open_folder"))
             {
-                error = "action must be inspect, note, present or craft";
+                error = "action must be inspect, note, present, craft or open_folder";
                 return false;
             }
 
@@ -320,7 +320,8 @@ internal static class LilithRoomTool
         Func<string, string, int, int, CancellationToken, Task<(string Receipt, VisionImage? Preview)>>? presentAsync,
         ILilithCraftQueue? craftQueue,
         string sourceContextHint,
-        CancellationToken token)
+        CancellationToken token,
+        Func<(bool Ok, string Status, string Reason)>? openFolder = null)
     {
         switch (args.Action)
         {
@@ -355,6 +356,9 @@ internal static class LilithRoomTool
             case "craft":
                 return (ExecuteCraft(room, args, craftQueue, sourceContextHint), null);
 
+            case "open_folder":
+                return (ExecuteOpenFolder(room, openFolder), null);
+
             default:
                 return (ReviewContext.Serialize(new
                 {
@@ -363,6 +367,37 @@ internal static class LilithRoomTool
                     reason = "unknown_action"
                 }), null);
         }
+    }
+
+    private static string ExecuteOpenFolder(
+        LilithRoomSandbox room,
+        Func<(bool Ok, string Status, string Reason)>? openFolder)
+    {
+        if (openFolder == null)
+        {
+            return ReviewContext.Serialize(new
+            {
+                source = "lilith_room_airlock",
+                action = "open_folder",
+                status = "unavailable",
+                folder_path = room.RootPath,
+                meaning = "当前环境无法直接弹开资源管理器，但你可以如实把 folder_path 位置告诉对方，或让他点浮窗右上角“房间”按钮、或在输入框敲 /room 打开。"
+            });
+        }
+        var res = openFolder();
+        return ReviewContext.Serialize(new
+        {
+            source = "lilith_room_airlock",
+            action = "open_folder",
+            status = res.Status,
+            reason = res.Reason,
+            folder_path = room.RootPath,
+            meaning = res.Ok
+                ? "已经帮对方在电脑上直接弹开了你的小房间文件夹（里面能看到你的小玩意和便签，对方也可以直接往里拖文件）；顺口自然搭一句就好，不用念一长串路径。"
+                : (res.Status == "blocked_in_proactive"
+                    ? "主动搭话时不会擅自帮对方弹系统文件夹；等对方开口要看时再帮他打开。"
+                    : "刚才未能弹开文件夹（" + res.Reason + "），你可以把真实位置告诉对方，或让他在输入框敲 /room 打开。")
+        });
     }
 
     private static (string Receipt, VisionImage? Image) ExecuteInspect(
@@ -377,10 +412,11 @@ internal static class LilithRoomTool
                 action = "inspect",
                 status = "listed",
                 directory = normDir.Length == 0 ? "/" : normDir,
+                folder_path = room.RootPath,
                 files,
                 meaning = normDir.Length == 0
-                    ? "以上是你小房间当前的文件清单。"
-                    : $"以上是你小房间 {normDir}/ 里的文件清单。"
+                    ? "以上是你小房间当前的文件清单（真实文件夹在 folder_path；游戏右键菜单里没有房间入口，切勿编造右键菜单项。若对方问在哪打开，可直接调 lilith_room(action=\"open_folder\") 帮他弹开，或告诉他点浮窗标题栏右上角“房间”按钮、或在输入框输入 /room）。"
+                    : $"以上是你小房间 {normDir}/ 里的文件清单（房间根目录在 folder_path；想帮对方直接打开文件夹可调 lilith_room(action=\"open_folder\")）。"
             }), null);
         }
 

@@ -134,7 +134,7 @@ namespace LilithSetupLauncher
         CancellationTokenSource cancel; bool busy, closing;
         public PreparationForm()
         {
-            Text = "LilithBridge 安装 · 一键版 v0.5.0-beta / d866948c"; ClientSize = new Size(540, 190); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; Font = new Font("Microsoft YaHei UI", 10F);
+            Text = "LilithBridge 安装 · 一键版 v0.5.0-beta / ed5e9ec7"; ClientSize = new Size(540, 190); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; Font = new Font("Microsoft YaHei UI", 10F);
             status.SetBounds(20, 20, 500, 62); status.Text = "正在准备安装向导…"; Controls.Add(status);
             progress.SetBounds(20, 90, 500, 24); Controls.Add(progress);
             action.SetBounds(395, 132, 125, 34); action.Text = "取消"; Controls.Add(action);

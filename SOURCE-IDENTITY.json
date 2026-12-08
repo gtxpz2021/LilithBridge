@@ -1,25 +1,25 @@
 {
   "product_version": "0.5.0-beta",
-  "product_sha256": "d866948c8311e017c29fff1d5482472719c2fb96e85c7f4c37376ec93485a9ae",
+  "product_sha256": "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04",
   "product_artifacts": {
     "LilithBridge.deps.json": {
       "sha256": "095a729bea4e3d30e6591a3b5d83375a3e3719fdc28190982a09f648231546b8",
       "bytes": 438
     },
     "LilithBridge.dll": {
-      "sha256": "d866948c8311e017c29fff1d5482472719c2fb96e85c7f4c37376ec93485a9ae",
-      "bytes": 5077504
+      "sha256": "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04",
+      "bytes": 5085696
     },
     "LilithBridge.pdb": {
-      "sha256": "822b728f5a7473be4d14643a6dd4727a65164226f87e4eb84bb19285d9b2f04c",
-      "bytes": 932628
+      "sha256": "829d5513ca761a7be4dd48a90f307f8df59b06e56540fa70c7f7ac0535971c34",
+      "bytes": 933428
     }
   },
   "stage_runtime_net48": [
     {
       "name": "LilithStageHost.exe",
-      "bytes": 44544,
-      "sha256": "7575fc5030211f35df08ed6ce027632200e674c1ff87cdaa809f6975c5d7995f"
+      "bytes": 52224,
+      "sha256": "cc4fa35a14813ff2a2cfc44af5917f683258132640e2e48dfd5a11cd4c3f75e5"
     },
     {
       "name": "LilithStageHost.exe.config",
@@ -43,12 +43,12 @@
     }
   ],
   "product_source_files": 372,
-  "product_source_tree_sha256": "98fba63819e463a416cadf7d254f6f24fedc1b323b7fd379ac9fe87b40fca376",
+  "product_source_tree_sha256": "0d9d71fef2119ce55b8f9814b433f49f60a2e0f66c5756a931cfe44895f103f2",
   "installer_build": "0.1.5.31-v0.5.0-beta.1",
-  "installer_sha256": "c319876cb153d2a782605e8aa96fa3531aaa76cd076332a8d555987746533192",
-  "handoff_sha256": "19791c539df57cd4e478d07cb5aa7ce3dc10700cdc4ee531d37c31a76b15625c",
-  "manifest_sha256": "1ae46916839fd396e0de39a388e4f7fe8b234ebdeb49a149b314cf347cde4c81",
-  "profile_sha256": "0b28c0e7829a3e77fc273c839e5b99bcc5db430f9e1c6542cb930af149163627",
+  "installer_sha256": "4786cfe4f4f307912d9aeb28c1224455c0091b703487467b94d5051d0da57db6",
+  "handoff_sha256": "045c17980647f5b03ea6187ed4dce4283f9446981681d9df553681e28400da37",
+  "manifest_sha256": "8d39cd176fd761c5eb33a6ad0cb6b61134652a9b610e2cf83dda5ed2e357633f",
+  "profile_sha256": "f979671f1deae252b49c5c8a5c9ec15e76a79f9b5c3ed751d98ee5c13b8dce5c",
   "installer_schema": 18,
   "config_schema": 1,
   "supported_config_schema": 1,

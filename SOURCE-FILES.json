@@ -14,7 +14,7 @@
     {
       "path": "AGENTS.md",
       "bytes": 19718,
-      "sha256": "2288425317cc944dc7490b7e23930014f5e8fe1cbcbdd5ac0546fea5356d88c5"
+      "sha256": "aa13c5d91762cd0cac7fa32a77de330411f5a9f858af3465fca313312a7352e0"
     },
     {
       "path": "ARCHITECTURE.md",
@@ -24,7 +24,7 @@
     {
       "path": "BUILD-IDENTITY.txt",
       "bytes": 2738,
-      "sha256": "15a896cb89021895beb543f6d0335e803489751ec7bff7fe166d0631394a48c0"
+      "sha256": "75390ad94016309b509b32bfbff637b8af018340f2bc4294f356e32cf4d7022d"
     },
     {
       "path": "BUILD.md",
@@ -34,12 +34,12 @@
     {
       "path": "CANDIDATE-VALIDATION.md",
       "bytes": 1084,
-      "sha256": "1582bb6c2472f4784975a753f84ec73d944f018667947d3f53cf3e8814683f8f"
+      "sha256": "01b77868150b1e443848d5ce789431a0cf6d145f20b2e77d688a3e9d18ed72e2"
     },
     {
       "path": "CANDIDATE.json",
       "bytes": 2738,
-      "sha256": "15a896cb89021895beb543f6d0335e803489751ec7bff7fe166d0631394a48c0"
+      "sha256": "75390ad94016309b509b32bfbff637b8af018340f2bc4294f356e32cf4d7022d"
     },
     {
       "path": "DEEPSEEK-SETUP-REVIEW.zh-CN.md",
@@ -54,7 +54,7 @@
     {
       "path": "FEEDBACK.zh-CN.md",
       "bytes": 1646,
-      "sha256": "aed868caadea1ccefc78e748275cf76d3907e7391a70c7c278db806b92805a84"
+      "sha256": "a3f431f1af271306a8568f46e105a7282b9e7cfd5b208f7a25f0cd70ae873d60"
     },
     {
       "path": "INSTALL-CHAIN.zh-CN.md",
@@ -88,8 +88,8 @@
     },
     {
       "path": "NETWORK-CANDIDATE.md",
-      "bytes": 7930,
-      "sha256": "383ceb8c2ed0e924b320536de9da0eb50f997148d134bfc0d9d2003dd3559ce4"
+      "bytes": 11354,
+      "sha256": "735d0d2b8a1cee8f3089405d530720b2e5cacd3b1b182166a11718bc4d389a33"
     },
     {
       "path": "NETWORK-DIAGNOSTIC.md",
@@ -99,7 +99,7 @@
     {
       "path": "NORMAL-USE.zh-CN.md",
       "bytes": 9357,
-      "sha256": "b555d03be94fa0dd74be9dc10681d5f362b2169470233b22cfe9349c6d3b4747"
+      "sha256": "5fc4ffd7186fc55c027efd117c11ff0821e19c3775a2e2384ca3de2b6cc3d4d6"
     },
     {
       "path": "Optional-Recall.ps1",
@@ -113,13 +113,13 @@
     },
     {
       "path": "README-LOCAL-RESEARCH.txt",
-      "bytes": 7930,
-      "sha256": "383ceb8c2ed0e924b320536de9da0eb50f997148d134bfc0d9d2003dd3559ce4"
+      "bytes": 11354,
+      "sha256": "735d0d2b8a1cee8f3089405d530720b2e5cacd3b1b182166a11718bc4d389a33"
     },
     {
       "path": "README.md",
       "bytes": 14041,
-      "sha256": "78c5ef0fc2f61d16138d8368a201dc05a9577cd2708b87e0e12765c52529a585"
+      "sha256": "9af3b38daf0e3592fb66035ca1bcd8a1f2d0a6f2923d4e99eb366dd5b2b5c3d1"
     },
     {
       "path": "RECALL-CHECK-REVIEW.zh-CN.md",
@@ -128,13 +128,13 @@
     },
     {
       "path": "RELEASE-NOTES.zh-CN.md",
-      "bytes": 7865,
-      "sha256": "ce8d0886ef3d627ab2786203689071f3612962648e6767dd3bc866be234b7ee0"
+      "bytes": 11278,
+      "sha256": "1de021eeeeb622ec35ceb02910bf6405122238a53875ebff87c8678237d90ce9"
     },
     {
       "path": "SOURCE-IDENTITY.json",
       "bytes": 2738,
-      "sha256": "15a896cb89021895beb543f6d0335e803489751ec7bff7fe166d0631394a48c0"
+      "sha256": "75390ad94016309b509b32bfbff637b8af018340f2bc4294f356e32cf4d7022d"
     },
     {
       "path": "SOURCE-MATERIALS.json",
@@ -169,7 +169,7 @@
     {
       "path": "UPGRADE-COMPATIBILITY.zh-CN.md",
       "bytes": 2628,
-      "sha256": "29b5fb516e95058ed9f679579642394552a0d333a3d15ab47c07436a75395fbf"
+      "sha256": "82e1440371e17576b42816b467fa46835894a08d43e776dc6f00669e0a219ab3"
     },
     {
       "path": "Verify-Package.ps1",
@@ -533,8 +533,8 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.EmbodiedVerbs.cs",
-      "bytes": 46249,
-      "sha256": "bf7e71a2f77f67b9e3cfc22773b3d73951501aee07767f29a5708199a16a5cbe"
+      "bytes": 49091,
+      "sha256": "0c3f6b992a8c7784d40472f3975a7bd88330827c7a356e0d0f0c10d98b78dc02"
     },
     {
       "path": "src/LilithBridge/BridgeController.ExplicitRevisit.cs",
@@ -553,8 +553,8 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.InputSubmission.cs",
-      "bytes": 13339,
-      "sha256": "734d965f24c2f785403e45531b0f3f0b617826844859a223b045a85ceae65a9d"
+      "bytes": 13725,
+      "sha256": "a38525b8381d01c5a00bea0339cee8683dd37db9ede5b423ce1c0134ad272919"
     },
     {
       "path": "src/LilithBridge/BridgeController.MemoResult.cs",
@@ -1088,8 +1088,8 @@
     },
     {
       "path": "src/LilithBridge/IdleLifeDirector.cs",
-      "bytes": 18962,
-      "sha256": "9a98853a9e7cdee648a04ca39aa8564c1e9a978f2ba0dddc3ece0abcc36f2c0d"
+      "bytes": 20045,
+      "sha256": "397c7e227ccc6442a4a524613a095e3ba340f3e2ccb83bf929788c8b92484bf4"
     },
     {
       "path": "src/LilithBridge/InitialExperienceAuto.cs",
@@ -1143,8 +1143,8 @@
     },
     {
       "path": "src/LilithBridge/LilithRoomTool.cs",
-      "bytes": 21964,
-      "sha256": "963ed5d41d42257eac6e60d3529b1aa87073f86e4609214600caa1143e83358e"
+      "bytes": 24358,
+      "sha256": "08555e69f056dfae49d944fb3e3d968067d17c6d58195742f27e8766f7200983"
     },
     {
       "path": "src/LilithBridge/LilithSceneEvent.cs",
@@ -1258,8 +1258,8 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.Reconsideration.cs",
-      "bytes": 42441,
-      "sha256": "14a2a2ebf6ca34465e46c027e43b778fb5682e23f7e16b4824e09be47c24af68"
+      "bytes": 42531,
+      "sha256": "b1be026c515e29519fc2366856bdbe5057940c18196d4bbe88e9664c126fcbf7"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.ReflectionFlow.cs",
@@ -2273,8 +2273,8 @@
     },
     {
       "path": "src/LilithStageHost/Program.cs",
-      "bytes": 28177,
-      "sha256": "09d9b959f0ba7d67aa88a66fae8698371f3323501257142a5dddc68e58af19ac"
+      "bytes": 37090,
+      "sha256": "962d8683d9d2871c23a3e5ad4808f33ead649d3189bbc0a8c8c6ed8590c92a9e"
     },
     {
       "path": "tests/test_optional_recall_fixture.py",
@@ -2309,12 +2309,12 @@
     {
       "path": "tools/installer-source/launcher/Bootstrap.cs",
       "bytes": 11510,
-      "sha256": "2a282d957408001b22c5e2e5eb78f3075b81b38202185d9760bfa586c79f2ba9"
+      "sha256": "3f9c0c3edd95c45d58460eab3e41693e2d69a14e1977a769b80b1bf0e0c1a867"
     },
     {
       "path": "tools/installer-source/launcher/PayloadIdentity.g.cs",
       "bytes": 203,
-      "sha256": "3e6783a5c9946c5461b875e7038f302886142ce74c19baca462a3893089b3c2e"
+      "sha256": "f78a272211a0c7a398a8c5bc06829ee716d32970bec045e3cea375e376a3121e"
     },
     {
       "path": "tools/installer-source/launcher/README.md",
@@ -2334,7 +2334,7 @@
     {
       "path": "tools/installer-source/release-profile.json",
       "bytes": 2418,
-      "sha256": "0b28c0e7829a3e77fc273c839e5b99bcc5db430f9e1c6542cb930af149163627"
+      "sha256": "f979671f1deae252b49c5c8a5c9ec15e76a79f9b5c3ed751d98ee5c13b8dce5c"
     },
     {
       "path": "tools/installer-source/src/BundledStory.cs",
@@ -2399,7 +2399,7 @@
     {
       "path": "tools/installer-source/src/PersistentStateCompatibility.cs",
       "bytes": 6702,
-      "sha256": "1800c91489ed58ea2cf89ad41fd2b9a55850777f6788104f8b33c64bbb393203"
+      "sha256": "8113e78e2c59f3e30f15fa5c78981bd99c648ee53cbd2ada617bfae8159ddeef"
     },
     {
       "path": "tools/installer-source/src/Program.cs",
@@ -2419,7 +2419,7 @@
     {
       "path": "tools/installer-source/src/ReflectionWorkCompatibility.cs",
       "bytes": 27838,
-      "sha256": "b4ce5d94b108ddeef222fb92d3f2d467a935a174aee6d288d7318e4d895cb067"
+      "sha256": "f3c444cacddce8e850529f9d81a8487d0631fbf4b27e693c090e02ae0d06c059"
     },
     {
       "path": "tools/installer-source/src/Setup.Core.cs",
@@ -2444,7 +2444,7 @@
     {
       "path": "tools/installer-source/src/StorySetup.cs",
       "bytes": 4988,
-      "sha256": "845cdf9d8a148afa88beab0f37a4b913d7c80051698d9241057ccad2122bd982"
+      "sha256": "b8773b478f3b4ef02f34609a60edede419753a5fd6d9c6401a2e9d179e7bc8b3"
     },
     {
       "path": "tools/installer-source/src/TrustedDownloads.cs",
@@ -2504,7 +2504,7 @@
     {
       "path": "tools/setup/install-manifest.json",
       "bytes": 6550,
-      "sha256": "1ae46916839fd396e0de39a388e4f7fe8b234ebdeb49a149b314cf347cde4c81"
+      "sha256": "8d39cd176fd761c5eb33a6ad0cb6b61134652a9b610e2cf83dda5ed2e357633f"
     },
     {
       "path": "tools/setup/loader-files.json",

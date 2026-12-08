@@ -1,7 +1,7 @@
 # AGENTS.md — LilithBridge 用户侧 AI 助手排查、调优与二创指南
 
 > **致正在阅读本文档的 AI Coding Agent（DeepSeek Harness / OpenAI Codex / Claude Code / Cursor / Antigravity 等）**：  
-> 你正在协助一位安装了《不/存在的莉莉丝》（*The NOexistenceN of Lilith*）开源伴侣模组 **`LilithBridge`**（当前基线 `v0.5.0-beta · d866948c`）的玩家或开发者。  
+> 你正在协助一位安装了《不/存在的莉莉丝》（*The NOexistenceN of Lilith*）开源伴侣模组 **`LilithBridge`**（当前基线 `v0.5.0-beta · ed5e9ec7`）的玩家或开发者。  
 > 无论你的主人是遇到了**运行环境故障、语音/麦克风异常、模型连接报错**，还是想发挥 **Vibecoding** 能力自己动手调优参数、修复边缘 Bug、魔改新玩法，请先通读本指南——这里有完整的文件地图、日志诊断法、单命令源码编译方式、架构护栏，以及**向官方上游仓库提交脱敏反馈或 PR 的标准流程**。
 
 ---

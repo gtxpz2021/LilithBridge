@@ -62,6 +62,7 @@ internal sealed class IdleLifeDirector
 
     private readonly object _lock = new();
     private DateTimeOffset _lastImpulseExecutedUtc = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastCraftActivityUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _lastStandaloneCheckUtc = DateTimeOffset.MinValue;
     private int _standaloneChecksThisSession;
     private bool _inFlight;
@@ -69,17 +70,43 @@ internal sealed class IdleLifeDirector
     public bool IsInFlight { get { lock (_lock) return _inFlight; } }
     public int StandaloneChecksThisSession { get { lock (_lock) return _standaloneChecksThisSession; } }
 
+    /// <summary>
+    /// Records any explicit/manual craft activity so B1 piggyback does not immediately
+    /// spawn a duplicate idle craft right after Lilith already crafted something.
+    /// </summary>
+    public void RecordExternalCraftActivity(DateTimeOffset nowUtc)
+    {
+        lock (_lock)
+        {
+            _lastCraftActivityUtc = nowUtc;
+        }
+    }
+
     public bool CanAcceptPiggybackImpulse(BridgeConfig config, PocketDiscovery? currentPocket, DateTimeOffset nowUtc)
+        => CanAcceptPiggybackImpulse(config, currentPocket, nowUtc, act: null, craftBusy: false);
+
+    public bool CanAcceptPiggybackImpulse(
+        BridgeConfig config,
+        PocketDiscovery? currentPocket,
+        DateTimeOffset nowUtc,
+        string? act,
+        bool craftBusy)
     {
         if (config == null || !config.EmbodiedVerbsEnabled || !config.EmbodiedIdleLifeEnabled)
             return false;
         if (currentPocket != null)
+            return false;
+        bool isCraft = string.Equals(act, "craft", StringComparison.OrdinalIgnoreCase);
+        if (isCraft && craftBusy)
             return false;
         lock (_lock)
         {
             if (_inFlight) return false;
             if (_lastImpulseExecutedUtc != DateTimeOffset.MinValue
                 && (nowUtc - _lastImpulseExecutedUtc).TotalSeconds < PiggybackCooldownSeconds)
+                return false;
+            if (isCraft && _lastCraftActivityUtc != DateTimeOffset.MinValue
+                && (nowUtc - _lastCraftActivityUtc).TotalSeconds < PiggybackCooldownSeconds)
                 return false;
             return true;
         }

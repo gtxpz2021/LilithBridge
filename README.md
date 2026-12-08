@@ -2,7 +2,7 @@
 
 > To call up a demon, you must learn its name.
 
-[![Version](https://img.shields.io/badge/Version-v0.5.0--beta%20%C2%B7%20d866948c-79677f?style=flat-square)](RELEASE-NOTES.zh-CN.md)
+[![Version](https://img.shields.io/badge/Version-v0.5.0--beta%20%C2%B7%20ed5e9ec7-79677f?style=flat-square)](RELEASE-NOTES.zh-CN.md)
 [![Game Target](https://img.shields.io/badge/Game-1.2.1%20%C2%B7%20Windows%20x64-6e7781?style=flat-square)](NORMAL-USE.zh-CN.md)
 [![Voice](https://img.shields.io/badge/Voice-SenseVoice%20%2B%2048kHz%20Qwen3--TTS-5c786b?style=flat-square)](NORMAL-USE.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-3fb950?style=flat-square)](LICENSE)

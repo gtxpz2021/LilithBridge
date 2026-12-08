@@ -29,6 +29,8 @@ internal sealed partial class BridgeController
     private float _nextStageEventPollAt;
     private float _nextQuietIdleCheckAt;
     private bool _stageEventPollInFlight;
+    private float _lastStageInteractionAt = float.NegativeInfinity;
+    private float _lastRoomFolderOpenAt = float.NegativeInfinity;
     private float _lastIconNudgeSucceededAt = float.NegativeInfinity;
     private LilithRoomSandbox? _roomSandbox;
     private LilithStageClient? _stageClient;
@@ -197,7 +199,16 @@ internal sealed partial class BridgeController
     [HideFromIl2Cpp]
     internal void TryDispatchIdleImpulseFromB1(IdleImpulsePlan impulse)
     {
-        if (!_idleLifeDirector.CanAcceptPiggybackImpulse(_config, _sessionState.PocketDiscovery, DateTimeOffset.UtcNow))
+        bool craftBusy = _craftWorker?.IsBusy == true;
+        if (string.Equals(impulse.Act, "craft", StringComparison.OrdinalIgnoreCase)
+            && _lastStageInteractionAt > float.NegativeInfinity
+            && (SafeUnscaledTime() - _lastStageInteractionAt) < 120.0f)
+        {
+            NativeEventLog.Trace("idle_life.craft_skipped", "mod", "system", "player_actively_using_stage");
+            return;
+        }
+        if (!_idleLifeDirector.CanAcceptPiggybackImpulse(
+            _config, _sessionState.PocketDiscovery, DateTimeOffset.UtcNow, impulse.Act, craftBusy))
             return;
         LilithRoomSandbox room = EnsureRoomSandbox();
         BridgeConfig cfgSnap = _config;
@@ -255,21 +266,55 @@ internal sealed partial class BridgeController
     }
 
     [HideFromIl2Cpp]
-    private Task<(string Receipt, VisionImage? Image)> HandleUnifiedRoomToolCallAsync(
+    internal (bool Ok, string Status, string Reason) TryOpenLilithRoomFolder(string source, bool fromAutonomousImpulse = false)
+    {
+        if (fromAutonomousImpulse)
+            return (false, "blocked_in_proactive", "proactive_cannot_pop_explorer");
+        float now = SafeUnscaledTime();
+        if (_lastRoomFolderOpenAt > float.NegativeInfinity && (now - _lastRoomFolderOpenAt) < 5.0f)
+            return (true, "already_opened_recently", "cooldown_5s");
+        try
+        {
+            LilithRoomSandbox room = EnsureRoomSandbox();
+            Directory.CreateDirectory(room.RootPath);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", room.RootPath)
+            {
+                UseShellExecute = true
+            });
+            _lastRoomFolderOpenAt = now;
+            NativeEventLog.Trace("room.open_folder", "mod", source == "slash_command" ? "player" : "lilith", source, room.RootPath);
+            return (true, "opened", "");
+        }
+        catch (Exception ex)
+        {
+            NativeEventLog.Trace("room.open_folder_failed", "mod", "system", source, ex.GetType().Name);
+            return (false, "failed", ex.GetType().Name);
+        }
+    }
+
+    [HideFromIl2Cpp]
+    private async Task<(string Receipt, VisionImage? Image)> HandleUnifiedRoomToolCallAsync(
         DialogueRequest owner, LilithRoomSandbox room, LilithRoomToolArgs args, CancellationToken token)
     {
         bool allowsImages = DeepSeekModels.AllowsImages(owner.RequestConfig);
         string hint = string.IsNullOrWhiteSpace(owner.ReviewCurrentText)
             ? _sessionState.ConversationTopic
             : owner.ReviewCurrentText;
-        return LilithRoomTool.ExecuteSizedAsync(
+        var res = await LilithRoomTool.ExecuteSizedAsync(
             room,
             args,
             allowsImages,
             (path, title, w, h, ct) => HandleRoomStageToolCallAsync(room, path, title, w, h, present: true, ct),
             _craftQueue,
             hint,
-            token);
+            token,
+            openFolder: () => TryOpenLilithRoomFolder("lilith_tool", owner.IsAutonomousImpulse)).ConfigureAwait(false);
+        if (string.Equals(args.Action, "craft", StringComparison.OrdinalIgnoreCase)
+            && res.Receipt.Contains("\"craft_started\"", StringComparison.Ordinal))
+        {
+            _idleLifeDirector.RecordExternalCraftActivity(DateTimeOffset.UtcNow);
+        }
+        return res;
     }
 
     [HideFromIl2Cpp]
@@ -598,6 +643,7 @@ internal sealed partial class BridgeController
                                 }
                                 string summary = string.Join(" → ", _pendingStageInteractionItems);
                                 _pendingStageInteractionLine = $"[桌角小舞台动静] 他刚在你摆出来的小玩意里点了几下：{summary}";
+                                _lastStageInteractionAt = SafeUnscaledTime();
                                 RefreshRoomDynamicNotice();
                                 NativeEventLog.Trace("room.stage_interaction", "mod", "player", _pendingStageInteractionLine);
                             });
@@ -628,7 +674,10 @@ internal sealed partial class BridgeController
         if (_systemReady && _config.EmbodiedVerbsEnabled && _config.EmbodiedRoomEnabled && _craftWorker != null)
         {
             PendingCraftReveal? pendingReveal = _craftWorker.PeekPendingReveal();
-            if (pendingReveal != null)
+            // Autonomous idle crafts (from B1 piggyback / quiet presence) stay peacefully in
+            // RoomDynamicNotice (like PocketDiscovery) instead of interrupting the player mid-play;
+            // only explicit user-promised crafts wake Lilith proactively once quiet.
+            if (pendingReveal != null && !pendingReveal.IsAutonomousIdle)
             {
                 SensorySnapshot craftSensory = _config.SensoryEnabled ? _sensoryClient.Latest : SensorySnapshot.Empty;
                 bool craftHighFocus = _config.SensoryProactiveGateEnabled && craftSensory.Available
@@ -639,8 +688,11 @@ internal sealed partial class BridgeController
                     || _requestPending || _storyRecallInProgress || _queuedReply != null
                     || _aiSpeechActive || NativeBubblePresenter.HasPendingReply
                     || SharedActivityRunning || SharedActivityUiBusy;
+                bool stageQuiet = _lastStageInteractionAt <= float.NegativeInfinity
+                    || (now - _lastStageInteractionAt) >= 12.0f;
                 bool quietWindowReached = (now - _lastAiSpeechEndAt) >= 8.0f
-                    && NativeStateInspector.TimeSinceLastInteractionSeconds >= 8.0;
+                    && NativeStateInspector.TimeSinceLastInteractionSeconds >= 8.0
+                    && stageQuiet;
                 if (!craftBlocked && quietWindowReached)
                 {
                     PendingCraftReveal? consumed = _craftWorker.ConsumePendingReveal();

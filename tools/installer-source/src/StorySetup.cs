@@ -23,8 +23,8 @@ namespace LilithSetup {
  }
  public static class BuildInfo {
   public const string Build = "0.1.5.31-v0.5.0-beta.1";
-  public const string ProductHash = "d866948c8311e017c29fff1d5482472719c2fb96e85c7f4c37376ec93485a9ae";
-  public const string Caption = "LilithBridge · v0.5.0-beta (d866948c) · 一键安装器 .31";
+  public const string ProductHash = "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04";
+  public const string Caption = "LilithBridge · v0.5.0-beta (ed5e9ec7) · 一键安装器 .31";
   public static string Feedback(CopyContext context){return "\r\n包构建："+Build+"；包内DLL："+ProductHash+"\r\n本次目标DLL："+context.PluginHash+"\r\n已有日志："+Path.Combine(context.GameRoot,"BepInEx/LogOutput.log")+"；"+Path.Combine(context.DataRoot,"telemetry/v4-native-events.jsonl")+"。反馈请附构建身份、发生时间和最短复现步骤；日志由本人选择，不自动上传，勿公开密钥/认证或整个资料目录。";}
  }
 }

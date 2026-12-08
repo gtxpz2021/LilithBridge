@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "product": "LilithBridge",
-  "id": "lilithbridge-0.5.0-beta-d866948c",
-  "plugin_sha256": "d866948c8311e017c29fff1d5482472719c2fb96e85c7f4c37376ec93485a9ae",
+  "id": "lilithbridge-0.5.0-beta-ed5e9ec7",
+  "plugin_sha256": "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04",
   "previous_plugin_hashes": [
     "08cef63c6315d9564f59f8d97b510c4671e4eb5ed7e71ca3e21fde76f8755bd7",
     "4d257ce576f4fcb15de8668d84351b7c6ef4570fb2bd36d25a39934ba0d2295b",

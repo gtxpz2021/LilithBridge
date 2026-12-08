@@ -41,6 +41,7 @@ internal sealed class StageForm : Form
     private readonly WebView2 _webView = new();
     private readonly Panel _header = new();
     private readonly Label _titleLabel = new();
+    private readonly Button _folderBtn = new();
     private readonly Button _pinBtn = new();
     private readonly Button _hideBtn = new();
     private readonly ToolTip _toolTip = new();
@@ -48,11 +49,13 @@ internal sealed class StageForm : Form
     private readonly ConcurrentQueue<object> _eventsQueue = new();
     private readonly object _errLock = new();
     private readonly SemaphoreSlim _renderGate = new(1, 1);
+    private readonly SemaphoreSlim _previewGate = new(1, 1);
     private readonly System.Windows.Forms.Timer _idleTimer = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
     private CoreWebView2Environment? _env;
     private bool _initialized;
+    private PreviewForm? _previewForm;
     private TaskCompletionSource<bool>? _navTcs;
     private TaskCompletionSource<bool>? _rafTcs;
     private Point _dragStart;
@@ -61,6 +64,7 @@ internal sealed class StageForm : Form
     private Size _preferredContentSize = new(StageAirlockPolicy.DefaultStageWidth, StageAirlockPolicy.DefaultStageHeight);
     private long _lastActivityMs;
     private volatile bool _renderInFlight;
+    private volatile bool _previewInFlight;
 
     protected override bool ShowWithoutActivation => true;
 
@@ -114,6 +118,26 @@ internal sealed class StageForm : Form
         _titleLabel.MouseUp += OnHeaderMouseUp;
         _titleLabel.DoubleClick += (_, _) => RestorePreferredSize();
 
+        _folderBtn.Text = "房间";
+        _folderBtn.Dock = DockStyle.Right;
+        _folderBtn.Width = 40;
+        _folderBtn.FlatStyle = FlatStyle.Flat;
+        _folderBtn.FlatAppearance.BorderSize = 0;
+        _folderBtn.Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular);
+        _folderBtn.ForeColor = Color.FromArgb(174, 206, 220);
+        _folderBtn.BackColor = Color.Transparent;
+        _folderBtn.TabStop = false;
+        _folderBtn.Click += (_, _) =>
+        {
+            try
+            {
+                Directory.CreateDirectory(_roomRoot);
+                Process.Start(new ProcessStartInfo("explorer.exe", _roomRoot) { UseShellExecute = true });
+            }
+            catch { }
+            TouchActivity();
+        };
+
         _pinBtn.Text = "●";
         _pinBtn.Dock = DockStyle.Right;
         _pinBtn.Width = 26;
@@ -145,11 +169,13 @@ internal sealed class StageForm : Form
             TouchActivity();
         };
 
+        _toolTip.SetToolTip(_folderBtn, "打开莉莉丝的小房间文件夹");
         _toolTip.SetToolTip(_pinBtn, "已置顶（点击取消置顶）");
         _toolTip.SetToolTip(_hideBtn, "收起浮窗");
         _toolTip.SetToolTip(_titleLabel, "拖动移动，边缘拖拽缩放，双击还原默认大小");
 
         _header.Controls.Add(_titleLabel);
+        _header.Controls.Add(_folderBtn);
         _header.Controls.Add(_pinBtn);
         _header.Controls.Add(_hideBtn);
 
@@ -262,7 +288,7 @@ internal sealed class StageForm : Form
 
     private void CheckIdleSleep()
     {
-        if (_renderInFlight || (Visible && Opacity > 0.5))
+        if (_renderInFlight || _previewInFlight || (Visible && Opacity > 0.5))
         {
             TouchActivity();
             return;
@@ -281,8 +307,10 @@ internal sealed class StageForm : Form
         if (disposing)
         {
             try { _idleTimer.Stop(); _idleTimer.Dispose(); } catch { }
+            try { _previewForm?.Dispose(); } catch { }
             try { _toolTip.Dispose(); } catch { }
             try { _renderGate.Dispose(); } catch { }
+            try { _previewGate.Dispose(); } catch { }
         }
         base.Dispose(disposing);
     }
@@ -308,12 +336,21 @@ internal sealed class StageForm : Form
         catch { }
     }
 
+    public async Task<CoreWebView2Environment> EnsureEnvironmentAsync()
+    {
+        if (_env == null)
+        {
+            Directory.CreateDirectory(_udfDir);
+            _env = await CoreWebView2Environment.CreateAsync(null, _udfDir);
+        }
+        return _env;
+    }
+
     public async Task EnsureInitializedAsync()
     {
         if (_initialized) return;
-        Directory.CreateDirectory(_udfDir);
-        _env = await CoreWebView2Environment.CreateAsync(null, _udfDir);
-        await _webView.EnsureCoreWebView2Async(_env);
+        CoreWebView2Environment env = await EnsureEnvironmentAsync();
+        await _webView.EnsureCoreWebView2Async(env);
 
         CoreWebView2 core = _webView.CoreWebView2;
 
@@ -418,8 +455,31 @@ internal sealed class StageForm : Form
         return list.ToArray();
     }
 
+    public async Task<object> RenderPreviewIsolatedAsync(string relPath, int width, int height)
+    {
+        await _previewGate.WaitAsync();
+        _previewInFlight = true;
+        TouchActivity();
+        try
+        {
+            CoreWebView2Environment env = await EnsureEnvironmentAsync();
+            if (_previewForm == null || _previewForm.IsDisposed)
+                _previewForm = new PreviewForm(_roomRoot, env);
+            return await _previewForm.RenderPreviewAsync(relPath, width, height);
+        }
+        finally
+        {
+            _previewInFlight = false;
+            TouchActivity();
+            _previewGate.Release();
+        }
+    }
+
     public async Task<object> RenderAsync(string relPath, string title, int width, int height, bool showWindow)
     {
+        if (!showWindow)
+            return await RenderPreviewIsolatedAsync(relPath, width, height);
+
         await _renderGate.WaitAsync();
         _renderInFlight = true;
         TouchActivity();
@@ -431,34 +491,19 @@ internal sealed class StageForm : Form
             _preferredContentSize = new Size(w, h);
             _titleLabel.Text = string.IsNullOrWhiteSpace(title) ? relPath : title;
 
-            bool wasVisiblyPresented = Visible && Opacity > 0.5;
-            if (showWindow)
+            SetClickThrough(false);
+            Opacity = 1.0;
+            if (!Visible)
             {
-                SetClickThrough(false);
-                Opacity = 1.0;
-                if (!Visible)
-                {
-                    if (!_userManuallyMoved)
-                        PositionAtDesktopCorner();
-                    else
-                        EnsureInsideWorkArea();
-                    Show();
-                }
+                if (!_userManuallyMoved)
+                    PositionAtDesktopCorner();
                 else
-                {
                     EnsureInsideWorkArea();
-                }
+                Show();
             }
-            else if (!wasVisiblyPresented)
+            else
             {
-                // Keep inside valid work-area edge at Opacity = 0.01 with WS_EX_TRANSPARENT so
-                // Windows DWM & Chromium rasterize real pixels (never black/transparent frames)
-                // while remaining invisible and mouse-pass-through to the user.
-                PositionAtDesktopCorner();
-                SetClickThrough(true);
-                Opacity = 0.01;
-                if (!Visible)
-                    Show();
+                EnsureInsideWorkArea();
             }
 
             lock (_errLock) _jsErrors.Clear();
@@ -499,21 +544,12 @@ internal sealed class StageForm : Form
             }
             catch { }
 
-            if (!showWindow && !wasVisiblyPresented)
-            {
-                Hide();
-                SetClickThrough(false);
-                Opacity = 1.0;
-                if (!_userManuallyMoved)
-                    PositionAtDesktopCorner();
-            }
-
             string[] errors;
             lock (_errLock) errors = _jsErrors.ToArray();
 
             return new
             {
-                status = navOk ? (showWindow ? "presented" : "previewed") : "navigation_failed",
+                status = navOk ? "presented" : "navigation_failed",
                 uri,
                 width = w,
                 height = h,
@@ -547,6 +583,202 @@ internal sealed class StageForm : Form
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr", SetLastError = true)]
     private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+}
+
+/// <summary>
+/// Dedicated invisible, click-through offscreen preview window sharing the same
+/// CoreWebView2Environment so silent background craft previews NEVER hijack,
+/// resize, or navigate the user's visibly presented StageForm.
+/// </summary>
+internal sealed class PreviewForm : Form
+{
+    private const int WS_EX_TRANSPARENT = 0x00000020;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
+
+    private readonly string _roomRoot;
+    private readonly CoreWebView2Environment _env;
+    private readonly WebView2 _webView = new();
+    private readonly List<string> _jsErrors = new();
+    private readonly object _errLock = new();
+    private bool _initialized;
+    private TaskCompletionSource<bool>? _navTcs;
+    private TaskCompletionSource<bool>? _rafTcs;
+
+    protected override bool ShowWithoutActivation => true;
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.ExStyle |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT;
+            return cp;
+        }
+    }
+
+    public PreviewForm(string roomRoot, CoreWebView2Environment env)
+    {
+        _roomRoot = roomRoot;
+        _env = env;
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        TopMost = false;
+        ShowInTaskbar = false;
+        Opacity = 0.01;
+        BackColor = Color.FromArgb(14, 19, 26);
+        Size = new Size(StageAirlockPolicy.DefaultStageWidth, StageAirlockPolicy.DefaultStageHeight);
+        _webView.Dock = DockStyle.Fill;
+        _webView.DefaultBackgroundColor = Color.FromArgb(14, 19, 26);
+        Controls.Add(_webView);
+        PositionAtCorner();
+    }
+
+    private void PositionAtCorner()
+    {
+        Rectangle area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+        Location = new Point(
+            Math.Max(area.Left + 8, area.Right - Width - 8),
+            Math.Max(area.Top + 8, area.Bottom - Height - 8));
+    }
+
+    private async Task EnsureInitializedAsync()
+    {
+        if (_initialized) return;
+        await _webView.EnsureCoreWebView2Async(_env);
+        CoreWebView2 core = _webView.CoreWebView2;
+        CoreWebView2Settings s = core.Settings;
+        s.AreHostObjectsAllowed = false;
+        s.AreDevToolsEnabled = false;
+        s.AreDefaultContextMenusEnabled = false;
+        s.IsPasswordAutosaveEnabled = false;
+        s.IsGeneralAutofillEnabled = false;
+        s.IsStatusBarEnabled = false;
+        s.IsWebMessageEnabled = true;
+
+        core.NewWindowRequested += (_, e) => e.Handled = true;
+        core.DownloadStarting += (_, e) => e.Cancel = true;
+        core.SetVirtualHostNameToFolderMapping(
+            StageAirlockPolicy.VirtualHost,
+            _roomRoot,
+            CoreWebView2HostResourceAccessKind.Allow);
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+        core.WebResourceRequested += (_, e) =>
+        {
+            if (!StageAirlockPolicy.IsAllowedResourceUri(e.Request.Uri))
+            {
+                e.Response = _env.CreateWebResourceResponse(
+                    Stream.Null, 403, "Blocked by LilithRoom Airlock", "Content-Type: text/plain; charset=utf-8");
+            }
+        };
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(StageAirlockPolicy.BuildInitBridgeScript());
+        core.WebMessageReceived += (_, e) => HandleWebMessage(e);
+        core.NavigationCompleted += (_, e) => _navTcs?.TrySetResult(e.IsSuccess);
+        _initialized = true;
+    }
+
+    private void HandleWebMessage(CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            string raw = e.TryGetWebMessageAsString();
+            if (string.IsNullOrEmpty(raw) || Encoding.UTF8.GetByteCount(raw) > StageAirlockPolicy.MaxWebMessageBytes)
+                return;
+            var ser = new JavaScriptSerializer { MaxJsonLength = StageAirlockPolicy.MaxWebMessageBytes * 2 };
+            var root = ser.DeserializeObject(raw) as Dictionary<string, object>;
+            if (root == null) return;
+            string kind = root.TryGetValue("kind", out object? kObj) && kObj is string kStr ? kStr : "";
+            if (kind == "raf_settled")
+            {
+                _rafTcs?.TrySetResult(true);
+            }
+            else if (kind == "js_error")
+            {
+                string msg = root.TryGetValue("message", out object? mObj) && mObj is string mStr ? mStr : "js_error";
+                int line = 0;
+                if (root.TryGetValue("line", out object? lObj) && lObj != null)
+                {
+                    try { line = Convert.ToInt32(lObj); } catch { line = 0; }
+                }
+                lock (_errLock)
+                {
+                    if (_jsErrors.Count < 8)
+                        _jsErrors.Add(line > 0 ? $"L{line}: {msg}" : msg);
+                }
+            }
+        }
+        catch { }
+    }
+
+    public async Task<object> RenderPreviewAsync(string relPath, int width, int height)
+    {
+        await EnsureInitializedAsync();
+        int w = StageAirlockPolicy.ClampStageWidth(width);
+        int h = StageAirlockPolicy.ClampStageHeight(height);
+        Size = new Size(w, h);
+        PositionAtCorner();
+        Opacity = 0.01;
+        if (!Visible)
+            Show();
+
+        try
+        {
+            lock (_errLock) _jsErrors.Clear();
+            string cleanRel = relPath.Replace('\\', '/').TrimStart('/');
+            string uri = $"https://{StageAirlockPolicy.VirtualHost}/{cleanRel}";
+
+            _navTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _webView.CoreWebView2.Navigate(uri);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            Task completed = await Task.WhenAny(_navTcs.Task, Task.Delay(Timeout.Infinite, cts.Token));
+            bool navOk = completed == _navTcs.Task && _navTcs.Task.Result;
+
+            _rafTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                await _webView.CoreWebView2.ExecuteScriptAsync(
+                    "requestAnimationFrame(function(){requestAnimationFrame(function(){try{if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage(JSON.stringify({kind:'raf_settled'}));}catch(_){}});});");
+                await Task.WhenAny(_rafTcs.Task, Task.Delay(300));
+            }
+            catch { }
+            await Task.Delay(80);
+
+            string pngBase64 = "";
+            bool previewCaptured = false;
+            try
+            {
+                using var ms = new MemoryStream();
+                await _webView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+                byte[] bytes = ms.ToArray();
+                if (bytes.Length > 0 && bytes.Length <= 2_000_000)
+                {
+                    pngBase64 = Convert.ToBase64String(bytes);
+                    previewCaptured = true;
+                }
+            }
+            catch { }
+
+            string[] errors;
+            lock (_errLock) errors = _jsErrors.ToArray();
+
+            return new
+            {
+                status = navOk ? "previewed" : "navigation_failed",
+                uri,
+                width = w,
+                height = h,
+                js_errors = errors,
+                preview_captured = previewCaptured,
+                preview_png_base64 = pngBase64
+            };
+        }
+        finally
+        {
+            Hide();
+            try { _webView.CoreWebView2?.Navigate("about:blank"); } catch { }
+        }
+    }
 }
 
 internal static class Program
