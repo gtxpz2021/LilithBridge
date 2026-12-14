@@ -119,9 +119,17 @@ internal static class DialogueMaterialEnvelope
     internal static bool IsNativeTurnRecords(IReadOnlyList<MemoryTurn> records) =>
         records.Count > 0 && records.All(r => r.Origin == "game" || r.Kind == "native");
 
+    internal static bool IsLocalFallbackTurnRecords(IReadOnlyList<MemoryTurn> records) =>
+        records.Count > 0 && records.All(r => r.Origin == "local_fallback");
+
     internal static string FormatSpeakerLabel(string role, bool isNative) => role == "user"
         ? (isNative ? "玩家（原生选项）" : "玩家")
         : (isNative ? "莉莉丝（原生台词）" : "莉莉丝");
+
+    internal static string FormatTurnSpeakerLabel(ProjectedHistoryTurn entry) =>
+        IsLocalFallbackTurnRecords(entry.Records)
+            ? "本地回退"
+            : FormatSpeakerLabel(entry.Role, IsNativeTurnRecords(entry.Records));
 
     public static string Build(string context, IReadOnlyList<ProjectedHistoryTurn> history, string currentInput = "",
         HistoryProjectionResult? projection = null, bool readableHistory = false, bool hasLiveTail = false)
@@ -138,7 +146,7 @@ internal static class DialogueMaterialEnvelope
             for (int i = 0; i < history.Count; i++)
             {
                 var entry = history[i];
-                string who = FormatSpeakerLabel(entry.Role, IsNativeTurnRecords(entry.Records));
+                string who = FormatTurnSpeakerLabel(entry);
                 DateTimeOffset at = entry.Records.Count > 0 ? entry.Records[^1].Timestamp : default;
                 string time = at == default ? "" : at.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
                 string label = readableHistory ? $"近期原话{i + 1} | " : "";

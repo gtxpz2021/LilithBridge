@@ -8,6 +8,44 @@ using System.Text.Json;
 
 namespace LilithBridge;
 
+// Only this identity survives in the B1 journal. The paper body stays in the
+// existing paper store; a different unread paper is never a replacement.
+internal sealed record PaperRevisionTarget(string Id, DateTimeOffset DeliveredAt, string TextHash)
+{
+    internal static PaperRevisionTarget From(DeliveredPaperRecord paper) =>
+        new(paper.Id, paper.DeliveredAt, MemoryStore.SemanticTextHash(paper.Text));
+}
+
+// Minimal persisted revalidation reference for delayed paper delivery and
+// subsequent on-demand paper reading. Never stores raw conversation bodies or
+// private model reasoning.
+internal sealed record PaperSourceRecordRef(
+    string Kind,
+    string EventId,
+    int Revision,
+    string TextHash,
+    DaySourceDependency[]? Dependencies = null,
+    string[]? SourceEventIds = null);
+
+internal sealed record PaperSourceB1Ref(
+    string Kind,
+    string Version,
+    string Fingerprint);
+
+internal sealed record PersistedPaperSourceProof(
+    string State,
+    PaperSourceRecordRef[] Records,
+    PaperSourceB1Ref[] B1Refs,
+    string[] SceneIds)
+{
+    public const string StateNoHistory = "no_history";
+    public const string StateTracked = "tracked";
+    public const string StateUnverifiable = "unverifiable";
+
+    internal static PersistedPaperSourceProof NoHistory() =>
+        new(StateNoHistory, Array.Empty<PaperSourceRecordRef>(), Array.Empty<PaperSourceB1Ref>(), Array.Empty<string>());
+}
+
 internal sealed class PendingPaperRecord
 {
     public string Id { get; set; } = "";
@@ -15,6 +53,9 @@ internal sealed class PendingPaperRecord
     public string Origin { get; set; } = "reply";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public string RevisesPaperId { get; set; } = "";
+    public PaperRevisionTarget? RevisionTarget { get; set; }
+    public PersistedPaperSourceProof? SourceProof { get; set; }
+    public string QuarantineReason { get; set; } = "";
 }
 
 internal sealed class DeliveredPaperRecord
@@ -27,12 +68,14 @@ internal sealed class DeliveredPaperRecord
     public DateTimeOffset DeliveredAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ReadAt { get; set; }
     public string RevisesPaperId { get; set; } = "";
+    public PersistedPaperSourceProof? SourceProof { get; set; }
 }
 
 internal sealed class PaperTraceDocument
 {
     public int Version { get; set; } = 1;
     public List<PendingPaperRecord> Pending { get; set; } = new();
+    public List<PendingPaperRecord> UnverifiablePending { get; set; } = new();
     public List<DeliveredPaperRecord> Delivered { get; set; } = new();
 }
 
@@ -77,6 +120,7 @@ internal sealed class PaperTraceStore
                 var loaded = JsonSerializer.Deserialize<PaperTraceDocument>(raw);
                 _doc = loaded ?? new PaperTraceDocument();
                 _doc.Pending ??= new List<PendingPaperRecord>();
+                _doc.UnverifiablePending ??= new List<PendingPaperRecord>();
                 _doc.Delivered ??= new List<DeliveredPaperRecord>();
             }
             catch
@@ -89,15 +133,26 @@ internal sealed class PaperTraceStore
     public IReadOnlyList<PendingPaperRecord> GetPendingSnapshot()
     {
         lock (_lock)
-            return _doc.Pending.Select(p => new PendingPaperRecord
-            {
-                Id = p.Id,
-                Text = p.Text,
-                Origin = p.Origin,
-                CreatedAt = p.CreatedAt,
-                RevisesPaperId = p.RevisesPaperId
-            }).ToArray();
+            return _doc.Pending.Select(ClonePending).ToArray();
     }
+
+    public IReadOnlyList<PendingPaperRecord> GetQuarantinedPendingSnapshot()
+    {
+        lock (_lock)
+            return _doc.UnverifiablePending.Select(ClonePending).ToArray();
+    }
+
+    private static PendingPaperRecord ClonePending(PendingPaperRecord p) => new()
+    {
+        Id = p.Id,
+        Text = p.Text,
+        Origin = p.Origin,
+        CreatedAt = p.CreatedAt,
+        RevisesPaperId = p.RevisesPaperId,
+        RevisionTarget = p.RevisionTarget,
+        SourceProof = p.SourceProof,
+        QuarantineReason = p.QuarantineReason
+    };
 
     public IReadOnlyList<DeliveredPaperRecord> GetDeliveredSnapshot()
     {
@@ -111,8 +166,16 @@ internal sealed class PaperTraceStore
                 CreatedAt = d.CreatedAt,
                 DeliveredAt = d.DeliveredAt,
                 ReadAt = d.ReadAt,
-                RevisesPaperId = d.RevisesPaperId
+                RevisesPaperId = d.RevisesPaperId,
+                SourceProof = d.SourceProof
             }).ToArray();
+    }
+
+    public bool IsDelivered(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return false;
+        lock (_lock)
+            return _doc.Delivered.Any(d => string.Equals(d.Id, id, StringComparison.Ordinal));
     }
 
     public int UnreadDeliveredCount
@@ -133,16 +196,25 @@ internal sealed class PaperTraceStore
         }
     }
 
-    public string LatestUnreadPaperId
+    internal DeliveredPaperRecord? FindRevisionPaper(MemoryStore memory, PaperRevisionTarget? expected = null,
+        bool alreadyQueued = false)
     {
-        get
-        {
-            lock (_lock)
-                return _doc.Delivered.LastOrDefault(d => d.ReadAt == null)?.Id ?? "";
-        }
+        // Copy under the store lock, then check permissions outside it. Never
+        // inherit permission to discuss a topic from a foreground player query.
+        var papers = GetDeliveredSnapshot();
+        var paper = expected == null
+            ? papers.LastOrDefault(p => p.ReadAt == null)
+            : papers.FirstOrDefault(p => p.Id == expected.Id);
+        if (paper == null || (!alreadyQueued && paper.ReadAt != null) || string.IsNullOrWhiteSpace(paper.Id)
+            || string.IsNullOrWhiteSpace(paper.Text) || papers.Count(p => p.Id == paper.Id) != 1
+            || (expected != null && PaperRevisionTarget.From(paper) != expected)
+            || !memory.BackgroundPaperTextAllowed(paper.Text)
+            || (paper.SourceProof != null && !memory.PaperSourcesPermitted(PaperSourceSnapshot.FromPersisted(paper.SourceProof)))) return null;
+        return paper;
     }
 
-    public PendingPaperRecord? EnqueuePending(string text, string origin = "reply", string revisesPaperId = "")
+    public PendingPaperRecord? EnqueuePending(string text, string origin = "reply", string revisesPaperId = "",
+        PaperRevisionTarget? revisionTarget = null, PersistedPaperSourceProof? sourceProof = null)
     {
         string cleaned = MemoryStore.Clean(text);
         if (cleaned.Length == 0) return null;
@@ -155,7 +227,9 @@ internal sealed class PaperTraceStore
                 Text = cleaned,
                 Origin = string.IsNullOrWhiteSpace(origin) ? "reply" : origin,
                 CreatedAt = DateTimeOffset.UtcNow,
-                RevisesPaperId = revisesPaperId ?? ""
+                RevisesPaperId = revisesPaperId ?? "",
+                RevisionTarget = revisionTarget,
+                SourceProof = sourceProof
             };
             _doc.Pending.Add(record);
             SaveLocked();
@@ -174,15 +248,48 @@ internal sealed class PaperTraceStore
         }
     }
 
+    public bool QuarantineUnverifiablePending(string id, string reason)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return false;
+        lock (_lock)
+        {
+            PendingPaperRecord? item = _doc.Pending.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+            if (item == null) return false;
+            _doc.Pending.Remove(item);
+            item.QuarantineReason = reason ?? "unverifiable";
+            if (!_doc.UnverifiablePending.Any(p => string.Equals(p.Id, item.Id, StringComparison.Ordinal)))
+            {
+                _doc.UnverifiablePending.Add(item);
+                if (_doc.UnverifiablePending.Count > MaxDelivered)
+                    _doc.UnverifiablePending.RemoveRange(0, _doc.UnverifiablePending.Count - MaxDelivered);
+            }
+            SaveLocked();
+            return true;
+        }
+    }
+
     public DeliveredPaperRecord RecordDelivered(string text, string imagePath, string origin = "reply",
-        DateTimeOffset? createdAt = null, string revisesPaperId = "", string pendingId = "")
+        DateTimeOffset? createdAt = null, string revisesPaperId = "", string pendingId = "",
+        PersistedPaperSourceProof? sourceProof = null)
     {
         string cleaned = MemoryStore.Clean(text);
         DateTimeOffset now = DateTimeOffset.UtcNow;
         lock (_lock)
         {
+            PersistedPaperSourceProof? inheritedProof = sourceProof;
             if (!string.IsNullOrWhiteSpace(pendingId))
-                _doc.Pending.RemoveAll(p => string.Equals(p.Id, pendingId, StringComparison.Ordinal));
+            {
+                PendingPaperRecord? pending = _doc.Pending.FirstOrDefault(p => string.Equals(p.Id, pendingId, StringComparison.Ordinal));
+                if (inheritedProof == null && pending != null)
+                    inheritedProof = pending.SourceProof;
+                int removedPending = _doc.Pending.RemoveAll(p => string.Equals(p.Id, pendingId, StringComparison.Ordinal));
+                DeliveredPaperRecord? existing = _doc.Delivered.FirstOrDefault(d => string.Equals(d.Id, pendingId, StringComparison.Ordinal));
+                if (existing != null)
+                {
+                    if (removedPending > 0) SaveLocked();
+                    return existing;
+                }
+            }
             var record = new DeliveredPaperRecord
             {
                 Id = string.IsNullOrWhiteSpace(pendingId) ? "p_" + Guid.NewGuid().ToString("N")[..12] : pendingId,
@@ -192,7 +299,8 @@ internal sealed class PaperTraceStore
                 CreatedAt = createdAt ?? now,
                 DeliveredAt = now,
                 ReadAt = null,
-                RevisesPaperId = revisesPaperId ?? ""
+                RevisesPaperId = revisesPaperId ?? "",
+                SourceProof = inheritedProof
             };
             _doc.Delivered.Add(record);
             if (_doc.Delivered.Count > MaxDelivered)
@@ -284,14 +392,18 @@ internal sealed class PaperTraceStore
     public string BuildContextBlock(MemoryStore memory, int maxItems = 3)
     {
         List<DeliveredPaperRecord> selected;
+        int totalQualifiedDelivered;
         lock (_lock)
         {
             if (_doc.Delivered.Count == 0) return "";
             DateTimeOffset cutoff = DateTimeOffset.UtcNow.AddDays(-7);
-            selected = _doc.Delivered
+            var qualifiedAll = _doc.Delivered
                 .Where(d => !string.IsNullOrWhiteSpace(d.Text)
-                    && (d.ReadAt == null || d.DeliveredAt >= cutoff)
-                    && memory.IsMentionTextAllowed(d.Text))
+                    && memory.IsDeliveredPaperPermitted(d))
+                .ToList();
+            totalQualifiedDelivered = qualifiedAll.Count;
+            selected = qualifiedAll
+                .Where(d => d.ReadAt == null || d.DeliveredAt >= cutoff)
                 .TakeLast(Math.Clamp(maxItems, 1, 5))
                 .ToList();
         }
@@ -304,10 +416,19 @@ internal sealed class PaperTraceStore
             string status = item.ReadAt == null
                 ? "尚未被点开"
                 : "纸条箱已被打开过";
-            string noteTag = item.RevisesPaperId.Length > 0 ? "·补记" : "";
+            string noteTag = "";
+            if (item.RevisesPaperId.Length > 0)
+            {
+                int parent = selected.FindIndex(p => p.Id == item.RevisesPaperId);
+                noteTag = parent < 0 ? "·补记（原纸条未列出）" : $"·补记本列表第{parent + 1}张";
+            }
             string body = item.Text.Length > 140 ? item.Text[..140] + "…" : item.Text;
-            builder.AppendLine($"- [{stamp}{noteTag} | {status}] 「{body}」");
+            string locator = string.IsNullOrWhiteSpace(item.Id) ? "" : $"paper:{item.Id} · ";
+            builder.AppendLine($"- [{locator}{stamp}{noteTag} | {status}] 「{body}」");
         }
+        int hiddenCount = totalQualifiedDelivered - selected.Count;
+        if (hiddenCount > 0)
+            builder.AppendLine($"（纸条箱里另有 {hiddenCount} 张更早的已投递纸条未在此列出；确需核对原文时可按需用 review_context 翻查）");
         return builder.ToString().TrimEnd();
     }
 

@@ -394,7 +394,8 @@ internal sealed partial class MemoryStore
         bool needDedup = !isExactLookup && rawCandidates.Count > 1;
         var deduped = needDedup ? new List<LogicalDialogueUnit>(Math.Min(rawCandidates.Count, 32)) : rawCandidates;
         var dedupedKeys = new HashSet<string>(StringComparer.Ordinal);
-        var dedupedComparable = new HashSet<string>(StringComparer.Ordinal);
+        // The exact-match shortcut must agree with AreNearDuplicateUnits.
+        var dedupedComparable = new HashSet<(string Role, string Origin, string Text)>();
         int dedupCursor = 0;
         bool IsNearDupInList(List<LogicalDialogueUnit> list, LogicalDialogueUnit candidate)
         {
@@ -403,22 +404,23 @@ internal sealed partial class MemoryStore
                     return true;
             return false;
         }
+        bool AlreadyRepresented(LogicalDialogueUnit unit)
+        {
+            if (mentionRecallPolicyActive && unit.Members.Any(IsExplicitMentionRecall)) return false;
+            string text = unit.ComparableText;
+            return text.Length > 0 && (dedupedComparable.Contains((unit.Role, unit.Origin, text))
+                || IsNearDupInList(deduped, unit));
+        }
         bool PullNextDeduped()
         {
             if (!needDedup) return false;
             while (dedupCursor < rawCandidates.Count)
             {
                 var unit = rawCandidates[dedupCursor++];
-                bool keepExplicit = mentionRecallPolicyActive && unit.Members.Any(IsExplicitMentionRecall);
-                if (!keepExplicit)
-                {
-                    string cmp = unit.ComparableText;
-                    if (cmp.Length > 0 && (dedupedComparable.Contains(cmp) || IsNearDupInList(deduped, unit)))
-                        continue;
-                }
+                if (AlreadyRepresented(unit)) continue;
                 deduped.Add(unit);
                 dedupedKeys.Add(unit.Key);
-                if (unit.ComparableText.Length > 0) dedupedComparable.Add(unit.ComparableText);
+                if (unit.ComparableText.Length > 0) dedupedComparable.Add((unit.Role, unit.Origin, unit.ComparableText));
                 return true;
             }
             return false;
@@ -598,26 +600,25 @@ internal sealed partial class MemoryStore
                 ordered.Add(candidate);
         var rawCandidateIndex = new Dictionary<string, int>(rawCandidates.Count, StringComparer.Ordinal);
         for (int i = 0; i < rawCandidates.Count; i++) rawCandidateIndex[rawCandidates[i].Key] = i;
-        var direct = ordered
-            .Where(t => t.Members.All(m => !sparkEventIds.Contains(m.EventId))
-                && rawCandidateIndex.ContainsKey(t.Key)
-                && (!needDedup || dedupedKeys.Contains(t.Key) || IsRemainingDeduped(t)))
-            .OrderBy(t => rawCandidateIndex[t.Key])
-            .SelectMany(t => t.Members)
-            .ToArray();
-        bool IsRemainingDeduped(LogicalDialogueUnit unit)
+        // Advancing the lazy dedup cursor is stateful. Do it in the selected
+        // order before restoring the rank order used for direct-hit evidence.
+        var directUnits = new List<LogicalDialogueUnit>(ordered.Count);
+        foreach (var unit in ordered)
         {
-            int rawIdx = rawCandidateIndex[unit.Key];
-            if (rawIdx < 64)
+            if (!rawCandidateIndex.TryGetValue(unit.Key, out int rawIdx)
+                || unit.Members.Any(m => sparkEventIds.Contains(m.EventId))) continue;
+            if (needDedup && !dedupedKeys.Contains(unit.Key))
             {
-                while (dedupCursor <= rawIdx && PullNextDeduped()) { }
-                return dedupedKeys.Contains(unit.Key);
+                if (rawIdx < 64)
+                {
+                    while (dedupCursor <= rawIdx && PullNextDeduped()) { }
+                    if (!dedupedKeys.Contains(unit.Key)) continue;
+                }
+                else if (AlreadyRepresented(unit)) continue;
             }
-            bool keepExplicit = mentionRecallPolicyActive && unit.Members.Any(IsExplicitMentionRecall);
-            if (keepExplicit) return true;
-            string cmp = unit.ComparableText;
-            return cmp.Length == 0 || (!dedupedComparable.Contains(cmp) && !IsNearDupInList(deduped, unit));
+            directUnits.Add(unit);
         }
+        var direct = directUnits.OrderBy(t => rawCandidateIndex[t.Key]).SelectMany(t => t.Members).ToArray();
         onDirectSelection?.Invoke(direct);
         return new LogicalDialogueSelection(ordered.OrderBy(t => t.Timestamp)
             .ThenBy(t => t.SessionId,StringComparer.Ordinal).ThenBy(t => t.FirstSequence),

@@ -17,14 +17,14 @@ namespace LilithSetup {
   public static string Plan(Snapshot snapshot,WizardOptions options,string data){
    if(!options.ConfigureBundledStory)return "未选择随包原作语料配置；现有作品资料及许可保持。";
    bool existing=HasExistingChoice(snapshot.Document);string prior=DataJson.Get(Story(snapshot.Document),"allow_model_data") is bool?(bool)DataJson.Get(Story(snapshot.Document),"allow_model_data")?"允许":"不允许":"未设置";
-   return "随包第一作语料：仅文件缺失时新增 "+Path.Combine(data,"private-story/first-game.collection.jsonl")+"。已有同名文件不覆盖。\r\n"+(existing&&!options.SwitchExistingStory?"已有选源或显式禁用，默认保持，不切换；如要本轮改用随包库，请明确勾选切换已有作品资料设置。":"将自动定位随包语料，并开启本地作品资料与按需读取。")+"\r\n"+(options.AllowStoryModelData?"明确允许这份原作资料用于当前模型，仅限作品资料域。":"不新增作品资料外发许可；原作品资料许可状态保持（"+prior+"）。")+"其他资料许可与提供方不因此改变。ChatGPT登录后在“推荐使用设置”一次核对所选对话/记忆/反思及作品片段发送范围和额度；图片不默认开启，旧关闭项保留。";
+        return "随包第一作语料：仅文件缺失时新增 "+Path.Combine(data,"private-story/first-game.collection.jsonl")+"。已有同名文件不覆盖。\r\n"+(existing&&!options.SwitchExistingStory?"已有选源或显式禁用，默认保持，不切换；如要本轮改用随包库，请明确勾选切换已有作品资料设置。":"将自动定位随包语料，并开启本地作品资料与按需读取。")+"\r\n"+(options.AllowStoryModelData?"明确允许这份原作资料用于当前模型，仅限作品资料域。":"不新增作品资料外发许可；原作品资料许可状态保持（"+prior+"）。")+"其他资料许可与提供方不因此改变。ChatGPT登录后在“推荐使用设置”一次核对所选对话/记忆/反思及作品片段发送范围和额度；看屏默认开启但只按需取图、截图默认不落盘，旧关闭项保留。";
   }
   public static string Result(Snapshot snapshot,EditRequest edit){if(!edit.ConfigureStory)return "未选择向导配置随包语料，已有作品资料设置保持。";if(!Applies(snapshot,edit))return "随包文件已核对；已有作品资料选源/开关/许可保持，未按默认选项切换。";return "作品资料路径已配置，本地库已启用并按需读取；无需再手填路径或选库。"+(edit.AllowStoryModelData?"本次仅明确启用作品资料域的模型使用许可；其他总许可与登录不改。":"本次不新增模型使用许可；原作品资料许可保持。")+"ChatGPT由本人游戏内登录，随后点顶部“推荐使用设置”一次知情选择；仅登录不会授权资料发送。旧后台关闭项可用其中“明确开启普通记忆提取与反思工作”；提示需正常重进时照提示操作。";}
  }
  public static class BuildInfo {
-  public const string Build = "0.1.5.31-v0.5.0-beta.1";
-  public const string ProductHash = "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04";
-  public const string Caption = "LilithBridge · v0.5.0-beta (ed5e9ec7) · 一键安装器 .31";
+  public const string Build = "0.1.5.34-v0.5.1-beta.2";
+  public const string ProductHash = "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a";
+  public const string Caption = "LilithBridge · v0.5.1-beta (3cc476c9) · 一键安装器 .34";
   public static string Feedback(CopyContext context){return "\r\n包构建："+Build+"；包内DLL："+ProductHash+"\r\n本次目标DLL："+context.PluginHash+"\r\n已有日志："+Path.Combine(context.GameRoot,"BepInEx/LogOutput.log")+"；"+Path.Combine(context.DataRoot,"telemetry/v4-native-events.jsonl")+"。反馈请附构建身份、发生时间和最短复现步骤；日志由本人选择，不自动上传，勿公开密钥/认证或整个资料目录。";}
  }
 }

@@ -56,7 +56,7 @@ namespace LilithSetup {
   }
  }
  public static class LoginGuidance {
-   public const string InGame="游戏内：⋯ → 模型与资料 → 对话模型 → 提供方 OpenAI；认证账户 → OpenAI 认证 → ChatGPT 计划额度（独立登录） → Continue with ChatGPT，由本人完成浏览器授权。随后点顶部推荐使用设置，知情并采用推荐：所选对话/历史/记忆/反思及按需作品片段会发到当前提供方，后台消耗所选认证额度或API费用；不整库上传，不默认打开图片。旧明确关闭项保留，可在同一入口明确开启或关闭普通记忆提取与反思工作；若提示需正常重进游戏则照提示操作。Terra仅在账户目录含该模型且未选模型时补low，不转API；Plus等以实际权限为准。断开账户用断开 ChatGPT 连接，返回/×只关闭面板。已有登录原位保留，安装器不读取/导入认证凭据。";
+        public const string InGame="游戏内：⋯ → 模型与资料 → 对话模型 → 提供方 OpenAI；认证账户 → OpenAI 认证 → ChatGPT 计划额度（独立登录） → Continue with ChatGPT，由本人完成浏览器授权。随后点顶部推荐使用设置，知情并采用推荐：所选对话/历史/记忆/反思及按需作品片段会发到当前提供方，后台消耗所选认证额度或API费用；不整库上传。看屏默认开启，只在本轮需要时取当前屏幕，截图默认不落盘，可在「对话过程」关闭；自动随机截图仍关闭。旧明确关闭项保留，可在同一入口明确开启或关闭普通记忆提取与反思工作；若提示需正常重进游戏则照提示操作。Terra仅在账户目录含该模型且未选模型时补low，不转API；Plus等以实际权限为准。断开账户用断开 ChatGPT 连接，返回/×只关闭面板。已有登录原位保留，安装器不读取/导入认证凭据。";
   public static string Completion(bool keepService,bool hasLegacyKey){return "所选组件已完成。"+(keepService?"现有服务与认证选择保持不变。":hasLegacyKey?"API设置已保存。":"API Key未填写，可之后自行设置。")+"\r\n"+InGame;}
  }
 }

@@ -24,12 +24,57 @@ internal sealed partial class DeepSeekClient
         if (!eligibleContext || turns.Count < 2)
             return new(turns, Array.Empty<LiveTailMessage>());
 
+        string arrMode = (config.HistoryArrangementMode ?? "hybrid").Trim().ToLowerInvariant();
+
         int eligibleStart = turns.Count;
         while (eligibleStart > 0 && IsLiveTailEligibleTurn(turns[eligibleStart - 1]))
             eligibleStart--;
 
         if (turns.Count - eligibleStart < 2)
             return new(turns, Array.Empty<LiveTailMessage>());
+
+        if (arrMode == "preserve_turns")
+        {
+            int startIdx = eligibleStart;
+            while (startIdx < turns.Count && turns[startIdx].Role != "user")
+                startIdx++;
+            if (startIdx < turns.Count && turns.Skip(startIdx + 1).Any(t => t.Role == "assistant"))
+            {
+                var envKeep = turns.Take(startIdx).ToArray();
+                var tailAll = new List<LiveTailMessage>(turns.Count - startIdx);
+                for (int i = startIdx; i < turns.Count; i++)
+                {
+                    var entry = turns[i];
+                    string role = entry.Role == "assistant" ? "assistant" : "user";
+                    if (tailAll.Count > 0 && tailAll[^1].Role == role)
+                        tailAll[^1] = new(role, tailAll[^1].Content + "\n" + entry.Text);
+                    else
+                        tailAll.Add(new(role, entry.Text));
+                }
+                return new(envKeep, tailAll);
+            }
+        }
+        else if (arrMode == "ondemand_older")
+        {
+            int startIdx = Math.Max(eligibleStart, turns.Count - 4);
+            while (startIdx < turns.Count && turns[startIdx].Role != "user")
+                startIdx++;
+            if (startIdx < turns.Count && turns.Skip(startIdx + 1).Any(t => t.Role == "assistant"))
+            {
+                var tailRecent = new List<LiveTailMessage>(turns.Count - startIdx);
+                for (int i = startIdx; i < turns.Count; i++)
+                {
+                    var entry = turns[i];
+                    string role = entry.Role == "assistant" ? "assistant" : "user";
+                    if (tailRecent.Count > 0 && tailRecent[^1].Role == role)
+                        tailRecent[^1] = new(role, tailRecent[^1].Content + "\n" + entry.Text);
+                    else
+                        tailRecent.Add(new(role, entry.Text));
+                }
+                // Older turns are intentionally withheld from inline envelope to test on-demand review_context retrieval.
+                return new(Array.Empty<ProjectedHistoryTurn>(), tailRecent);
+            }
+        }
 
         bool IsValidSplit(int idx)
         {
@@ -118,6 +163,7 @@ internal sealed partial class DeepSeekClient
     private static bool IsLiveTailEligibleTurn(ProjectedHistoryTurn entry) =>
         entry.Role is "user" or "assistant"
         && !DialogueMaterialEnvelope.IsNativeTurnRecords(entry.Records)
+        && !DialogueMaterialEnvelope.IsLocalFallbackTurnRecords(entry.Records)
         && UtteranceAttribution.Reported(entry.Role, entry.Text) == null
         && !(entry.Coverage != null && entry.Coverage.Contains("missing", StringComparison.Ordinal))
         && !string.IsNullOrWhiteSpace(entry.Text)

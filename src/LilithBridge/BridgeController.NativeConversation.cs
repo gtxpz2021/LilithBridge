@@ -28,21 +28,22 @@ internal sealed partial class BridgeController
     private bool ConversationBusy => _listening || _historyWindow.IsOpen || _requestPending
         || _storyRecallInProgress || _memoryRecallInProgress || _queuedReply != null || _stagedAfterbeat != null
         || _aiSpeechActive || NativeBubblePresenter.HasPendingReply;
-    internal bool ProtectsNativeStarts => _nativeConversation.Observe(Time.unscaledTime,
+    internal bool ProtectsNativeStarts => _nativeConversation.Observe(RuntimeClock(),
         ConversationBusy, _config.NativeDialogueAfterAiCooldownSeconds);
     private void ObserveNativeConversation() => _ = ProtectsNativeStarts;
     private void ValidPlayerSubmission()
     {
+        float now = RuntimeClock();
         CancelStagedAfterbeat("player_submission");
         _afterbeatGate.ObservePlayerSubmission(AfterbeatClock(), _config);
-        AcknowledgeProactivePlayerReply(Time.unscaledTime);
+        AcknowledgeProactivePlayerReply(now);
         _conversationGeneration++;
         _reflectionActivityObservation.Submitted(ReflectionClock());
         InvalidateB1ReflectionForInput();
         InterruptSharedActivity();
         _nativeConversation.Submitted();
         // Submission precedes SubmitRequest/BeginDialogueRequest in the same frame.
-        _nativeConversation.Observe(Time.unscaledTime, true, _config.NativeDialogueAfterAiCooldownSeconds);
+        _nativeConversation.Observe(now, true, _config.NativeDialogueAfterAiCooldownSeconds);
     }
     internal void BeforeExplicitNativeChoice()
     {
@@ -55,6 +56,7 @@ internal sealed partial class BridgeController
         CancelAiSpeech("explicit_native_choice");
         _requestPending = _storyRecallInProgress = _memoryRecallInProgress = false;
         _proactiveRequest = false;
+        _activeProactiveKind = "";
         _pendingProactiveReason = null;
         ActionExecutor.Clear();
         _nativeConversation.ReleaseForNative();

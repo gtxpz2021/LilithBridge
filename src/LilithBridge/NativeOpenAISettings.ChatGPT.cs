@@ -20,7 +20,7 @@ internal sealed partial class NativeOpenAISettings
         _apiPrivacyWidgets = _pages[2].GetComponentsInChildren<RectTransform>(true)
             .Where(r => r.parent == _pages[2] && r.gameObject.name != "RuntimeDataPermission").Select(r => r.gameObject).ToArray();
         _building = _pages[2];
-        _planPrivacy = Note("当前可使用本应用独立授权的 ChatGPT 计划额度。\n角色输入、所选历史、记忆、工具结果和获准图片仍会发给 OpenAI。\n首次登录后可一次采用推荐设置；已有关闭项保留。\nAPI 密钥保留。认证账户页可登录、断开连接和 Manage usage。\n这不会读取你的 ChatGPT 对话或 Codex 登录凭据。", new Vector2(0, 40), new Vector2(666, 200), 17);
+        _planPrivacy = Note("当前可使用本应用独立授权的 ChatGPT 计划额度。\n角色输入、所选历史、记忆、工具结果、获准图片与按需屏幕截图仍会发给 OpenAI。\n首次登录后可一次采用推荐设置；已有关闭项保留。\nAPI 密钥保留。认证账户页可登录、断开连接和 Manage usage。\n这不会读取你的 ChatGPT 对话或 Codex 登录凭据。", new Vector2(0, 40), new Vector2(666, 200), 17);
     }
     private void BuildChatGPTPage()
     {
@@ -39,7 +39,7 @@ internal sealed partial class NativeOpenAISettings
         Button("ChatGPTModels", new Vector2(-169, -2), new Vector2(330, 38), () => BeginChatGPTModels(false)).text = "刷新 ChatGPT 模型目录";
         Button("ChatGPTDisconnect", new Vector2(169, -2), new Vector2(330, 38), BeginChatGPTSignOut).text = "断开 ChatGPT 连接";
         Button("ChatGPTManageUsage", new Vector2(0, -51), new Vector2(666, 38), ChatGPTAuth.OpenUsageFromUserAction).text = "Manage usage · 管理 ChatGPT 用量";
-        Note("所选对话、记忆、反思与作品片段会发送给 OpenAI。\n首次登录后可一次采用推荐；已有关闭项保留。\n后台缺省开启；不默认启用图片或自动截图。\n支持可用 Plus 等账户；模型和额度以账户为准。\n目录可见不等于生成通过；不自动回退 API 计费。", new Vector2(0, -128), new Vector2(666, 100), 16);
+        Note("所选对话、记忆、反思与作品片段会发送给 OpenAI。\n首次登录后可一次采用推荐；已有关闭项保留。\n看屏默认开启，只在本轮需要时取当前屏幕，截图默认不落盘；自动随机截图仍关闭。\n支持可用 Plus 等账户；模型和额度以账户为准。\n目录可见不等于生成通过；不自动回退 API 计费。", new Vector2(0, -128), new Vector2(666, 100), 16);
         _apiBackgroundDetails = _backgroundDetails.text;
     }
     private bool ChatGPTBusy => Busy || _authTask != null || _planModelsTask != null || _signIn.Busy;

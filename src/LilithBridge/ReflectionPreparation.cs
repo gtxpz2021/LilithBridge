@@ -132,7 +132,8 @@ internal sealed partial class MemoryStore
         var readings = SelectAvailableRelationshipReadings(int.MaxValue, restoredNotes).Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
         if (request.Notes.Any(t => !(active.Contains(t.EventId) || ownTargets.Contains(t.EventId)) || !RecordPermitted(t) || !IsNativeSupplyAllowed(t))
             || request.Settled.Any(t => !(settled.Contains(t.EventId) || ownTargets.Contains(t.EventId)) || !RecordPermitted(t) || !IsNativeSupplyAllowed(t))
-            || request.Lessons.Any(t => !(lessons.Contains(t.EventId) || ownTargets.Contains(t.EventId)) || !RecordPermitted(t))
+            || request.Lessons.Any(t => !(lessons.Contains(t.EventId) || ownTargets.Contains(t.EventId))
+                || !RecordPermitted(t) || !IsNativeSupplyAllowed(t))
             || request.Readings.Any(t => !(readings.Contains(t.EventId) || ownTargets.Contains(t.EventId)) || !RecordPermitted(t))
             || request.RevisionTargets.Any(t => !RecordPermitted(t) || !IsMentionAllowed(t) || !IsNativeSupplyAllowed(t))) return false;
         return true;

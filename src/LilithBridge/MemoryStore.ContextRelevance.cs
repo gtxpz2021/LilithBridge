@@ -73,7 +73,9 @@ internal sealed partial class MemoryStore
                     Provenance=provenance,HitStart=hit?.CharStart??DiscoveryHitOffset(source.BodyText,query,null),HitEnd=hit?.CharEnd??0,DiscoveryScore=hit?.Score??double.NegativeInfinity});
             }
             if(config.ReflectionEnabled&&config.ReflectionRecallInChat)
-            foreach(var thought in GetReflectionNotes(int.MaxValue).Concat(GetSettledNotes(int.MaxValue)).Concat(GetReflectionLessons(int.MaxValue))
+            foreach(var thought in GetReflectionNotes(int.MaxValue).Concat(GetSettledNotes(int.MaxValue))
+                .Concat(_retrospectiveLessons && !MemorySemantics.IsHistoricalThoughtQuery(query)
+                    ? Array.Empty<MemoryTurn>() : GetReflectionLessons(int.MaxValue))
                 .Where(t=>IsMentionAllowed(t)&&IsNativeSupplyAllowed(t)).DistinctBy(t=>t.EventId))
             {
                 hits.TryGetValue(thought.EventId,out var hit);

@@ -11,7 +11,11 @@ namespace LilithBridge;
 /// it does NOT decide to send, and it does NOT own any state.
 /// </summary>
 internal sealed record InitiativeCandidate(string Kind, string Reason, double Priority,
-    string RecallQuery = "");
+    string RecallQuery = "")
+{
+    // This object, not the name of a trigger, identifies the discovery in Reason.
+    internal PocketDiscovery? SuppliedDiscovery { get; init; }
+}
 
 internal static class InitiativeSource
 {
@@ -97,19 +101,21 @@ internal static class InitiativeSource
                     : "");
             string discoveryReason = $"你刚才（{hhmm}）自己闲着好奇去翻看了一条小事{whyAndClip}：{pocket.ExcerptSummary}。"
                 + "若此刻想随口分他听听或拿来打趣就自然开口（无需期待他答题），不想说也可以继续安静待着。";
-            candidates.Add(new InitiativeCandidate("own_discovery", discoveryReason, 0.65));
+            candidates.Add(new InitiativeCandidate("own_discovery", discoveryReason, 0.65) { SuppliedDiscovery = pocket });
         }
 
         // A recent observable input event is a soft candidate, not a relationship fact.
-        if (afterIntimateEnabled && !suppressAmbientByFocus && state.HasRecentTouch(TimeSpan.FromMinutes(4)))
+        // Clicking Lilith to open the chat box and touches already followed by a
+        // conversation are not lingering moments; only a still-unanswered touch counts.
+        var recentTouches = state.RecentTouchesForProactive(TimeSpan.FromMinutes(4), TimeSpan.FromSeconds(1.5));
+        if (afterIntimateEnabled && !suppressAmbientByFocus && recentTouches.Count > 0)
         {
             candidates.Add(new InitiativeCandidate(
                 "after_intimate",
-                "最近四分钟检测到触碰输入：" + JsonSerializer.Serialize(state.RecentEvents
-                    .Where(e => e.Timestamp >= DateTimeOffset.UtcNow - TimeSpan.FromMinutes(4)
-                        && e.Kind is SceneEventKind.Touch or SceneEventKind.NativeHitArea)
+                "最近四分钟检测到尚未被后续聊天覆盖的触碰输入：" + JsonSerializer.Serialize(recentTouches
                     .Select(e => new { at=e.Timestamp, kind=e.Kind.ToString(), actor=e.Actor, area=e.Area }), DialogueMaterialEnvelope.DataJson)
-                    + "；这里只记录输入事件，不预设双方感受或关系变化。",
+                    + "；这里只记录输入事件，不表示你现在有话要说，也不预设双方感受或关系变化；"
+                    + "是否因此想接着说、留纸条或保持安静，仍由你自己判断。",
                 0.60));
         }
 

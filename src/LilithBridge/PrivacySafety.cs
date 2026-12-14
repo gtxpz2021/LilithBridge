@@ -72,15 +72,6 @@ internal static class PrivacySafety
         return "……先别一个人扛着好不好？我在这里。如果你现在很难受，试着找一位信得过的人陪你，或者给当地的心理援助热线打个电话。我不会催你，我会一直在这。";
     }
 
-    public static string LocalFallbackReply(string? userText = null)
-    {
-        if (IsCrisis(userText))
-            return LocalSupportReply();
-        string text = (userText ?? "").Trim();
-        if (text.Length == 0)
-            return "唔……我刚才走神了一下。再说一遍？我这次好好听。";
-        return "唔……我这边突然卡了一下，差点没接住你的话。你再说一遍好不好？我听着呢。";
-    }
 
     public static bool ContainsSensitiveMemory(string? value)
     {

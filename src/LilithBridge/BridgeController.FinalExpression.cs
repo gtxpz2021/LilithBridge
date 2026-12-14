@@ -2,6 +2,24 @@ namespace LilithBridge;
 
 internal sealed partial class BridgeController
 {
+    private void FinishUndeliveredReply(ApiResult result, bool proactive)
+    {
+        _proactiveRequest = false;
+        _activeProactiveKind = "";
+        _memory.EndReflectionDelivery(result.SourceUserEventId, result.DialogueRequest?.Id ?? result.RequestId, "failed", false);
+        NativeEventLog.Trace(proactive ? "api.proactive_error_suppressed" : result.Response.Outcome == "empty_visible_reply"
+            ? "api.empty_reply_notice" : "api.transport_notice", "mod", "system", "reply failed; no character fallback",
+            "request_id=" + result.RequestId + ";attempt_id=" + result.Response.AttemptId
+            + ";transport_retry_count=" + result.PreviousTransportAttempts.Count + ";further_retry=false");
+        if (proactive) return;
+        string retryDraft = TransportFailurePresentation.Draft(result, _currentUserText);
+        if (result.DialogueRequest is { ConsumedChoiceFeedback.Length: > 0 } failed)
+            StageChoiceFeedbackForRetry(failed.ConsumedChoiceFeedback,retryDraft);
+        _inputField.StageReplyFailure(retryDraft, _listening || _historyWindow.IsOpen,
+            TransportFailurePresentation.NoticeFor(result));
+        if (!_historyWindow.IsOpen && NativeInput.IsGameForeground() && CanOpenReplyWindow()) OpenInput();
+    }
+
     // Text-only policy shared by ordinary generation and result expression.
     // The caller retains request/response identity and applies operation facts
     // afterwards. Never re-enter ApplyAiResult from a result continuation.

@@ -201,18 +201,21 @@ internal sealed class TextToSpeechPlayer : IDisposable
 
     internal void StopImmediate()
     {
-        try { _source?.Stop(); } catch { }
+        if (!ReferenceEquals(_source, null))
+        {
+            try { _source.Stop(); } catch { }
+        }
         ReleaseActiveClip();
         _nextPlayAllowedAt = 0f;
     }
 
     private void ReleaseActiveClip()
     {
-        if (_source != null)
+        if (!ReferenceEquals(_source, null))
         {
             try { _source.clip = null; } catch { }
         }
-        if (_activeClip != null)
+        if (!ReferenceEquals(_activeClip, null))
         {
             try { UnityEngine.Object.Destroy(_activeClip); } catch { }
             _activeClip = null;

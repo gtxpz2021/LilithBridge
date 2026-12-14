@@ -24,6 +24,11 @@ internal sealed partial class DeepSeekClient
             string captureError;
             bool onlyGeneratedGuard=owner.HasGeneratedReplySupplyGuard&&owner.StorySupplyChecks.Count==1&&owner.ReviewCalls==0&&!owner.HasReviewSupply;
             sources=store.CaptureMethodSources(owner,out captureError,basis,tracked,onlyGeneratedGuard);
+            if(sources!=null&&(sources.Length>2048||!store.MethodSourcesPermitted(sources,"",owner.B1ReadConfig)))
+            {
+                captureError=sources.Length>2048?"footprint_exceeds_persist_cap":"query_scoped_source_not_persistently_transferable";
+                sources=null;
+            }
             if(sources!=null)error="";else if(error=="source_store_unavailable")error=captureError;
         }
         envelope.PublicExpressionFootprint=new(sources!=null,error,sources??Array.Empty<MethodSource>(),

@@ -281,8 +281,17 @@ namespace LilithSetup
         {
             if (root.Text.Length == 0) return; busy = true; SetButtons(); var options = CaptureOptions(); status.Text = "正在检查已有文件与本地组件包…";
             try { string summary = await Task.Run(() => WizardPlanning.Preview(options, text => ShowProgress(new WizardProgress("check", "working", text, 0)))); prepared = true; planSummary = summary; status.Text = summary; }
-            catch (Exception error) { prepared = false; LastError = WizardCore.Explain(error); status.Text = LastError; }
+            catch (Exception error) { prepared = false; LastError = WizardCore.Explain(error); MarkInterrupted(stages,LastError,false); status.Text = "检查失败，请根据提示更正后重新检查。\r\n" + LastError; }
             finally { busy = false; SetButtons(); }
+        }
+        static internal void MarkInterrupted(ListView list, string reason, bool cancelled)
+        {
+            foreach (ListViewItem row in list.Items)
+                if (row.SubItems.Count >= 3 && row.SubItems[1].Text == "进行中")
+                {
+                    row.SubItems[1].Text = cancelled ? "已停止" : "失败";
+                    row.SubItems[2].Text = reason;
+                }
         }
         void ShowProgress(WizardProgress item)
         {
@@ -314,7 +323,7 @@ namespace LilithSetup
                 else if (result.State == "WaitingForGame" || result.State == "WaitingForExit") start.Text = "继续安装";
                 else { start.Text = "再次检查 / 应用"; loading = true; key.Clear(); loading = false; if (result.DataRoot != null) { activeDataRoot = result.DataRoot; var savedSnapshot = SetupCore.ReadSnapshot(Path.Combine(result.DataRoot, "config.json")); expectedDigest = savedSnapshot.Digest; hasExistingApiKey = !String.IsNullOrWhiteSpace(DataJson.String(DataJson.EffectiveProvider(savedSnapshot.Document), "api_key", "")); } providerEdited = false; progress.Value = 100; }
             }
-            catch (Exception error) { LastState = "Incomplete"; LastError = WizardCore.Explain(error); status.Text = "所选流程尚未完成。\r\n" + LastError + "\r\n可点“重新检查并继续”重试；已校验资源及未完成下载会复用，原资料不会清空。"; start.Text = "重新检查并继续"; try { WizardSession.Save(options, "Incomplete"); } catch { } }
+            catch (Exception error) { LastState = "Incomplete"; LastError = WizardCore.Explain(error); MarkInterrupted(stages,LastError,error is OperationCanceledException); status.Text = "所选流程尚未完成。\r\n" + LastError + "\r\n可点“重新检查并继续”重试；已校验资源及未完成下载会复用，原资料不会清空。"; start.Text = "重新检查并继续"; try { WizardSession.Save(options, "Incomplete"); } catch { } }
             finally { options.ApiKey = ""; cancellation.Dispose(); cancellation = null; busy = false; commitInProgress = false; SetButtons(); }
             if (switchInstaller) Close();
         }

@@ -31,6 +31,22 @@ internal static class NormalUseSetup
         Missing(b1, "enabled", JsonValue.Create(true)!);
         Missing(b1, "reflection_reconsideration_enabled", JsonValue.Create(true)!);
         Missing(b1, "proactive_read_only_enabled", JsonValue.Create(true)!);
+        // v0.5.1 daily continuity: new installs already default these on; this
+        // makes an older config that lacks the keys explicit as well. Existing
+        // false values and an explicit history mode still win.
+        var dialogue = Object(doc, "dialogue");
+        Missing(dialogue, "history_arrangement_mode", JsonValue.Create("preserve_turns")!);
+        Missing(dialogue, "previous_session_ondemand_enabled", JsonValue.Create(true)!);
+        Missing(dialogue, "thought_source_expansion_enabled", JsonValue.Create(true)!);
+        Missing(dialogue, "revisit_thought_tool_enabled", JsonValue.Create(true)!);
+        Missing(dialogue, "retrospective_lessons_enabled", JsonValue.Create(true)!);
+        Missing(dialogue, "persisted_self_draft_enabled", JsonValue.Create(true)!);
+        Missing(dialogue, "sealed_encounter_enabled", JsonValue.Create(true)!);
+        Missing(dialogue, "intervention_inquiry_enabled", JsonValue.Create(true)!);
+        Missing(dialogue, "readonly_tool_batch_enabled", JsonValue.Create(true)!);
+        Missing(dialogue, "proactive_scoped_read_enabled", JsonValue.Create(true)!);
+        var embodied = Object(doc, "embodied");
+        Missing(embodied, "room_trial_enabled", JsonValue.Create(true)!);
         Missing(doc, "pacing_preset", JsonValue.Create("balanced")!);
         bool legacyReviewChoice = (doc["meta"] as JsonObject)?.ContainsKey("review_context_mode") == true;
         if (!legacyReviewChoice)
@@ -87,7 +103,7 @@ internal static class NormalUseSetup
     }
     internal static string Notice(BridgeConfig c, string[] models)
     {
-        string text = "已补齐推荐缺省；已有选择和关闭项保留。";
+        string text = "已补齐推荐缺省；日用连续性缺失项已按默认补齐。已有选择和关闭项保留。";
         if (c.IsOpenAI && !c.OpenAIDataConsent) text += "资料发送仍按原设置关闭。";
         if (!BackgroundEnabled(c)) text += "后台仍有原关闭项。";
         text += B1CapabilityOwner.Enabled(c) ? "理解保存可用。" : "理解保存仍有关闭项。";

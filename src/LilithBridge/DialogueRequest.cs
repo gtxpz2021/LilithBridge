@@ -27,6 +27,13 @@ internal sealed record DialogueGeneration(bool Thinking, string Effort, int MaxT
             return new(config.OpenAIReasoningEffort != "none", config.OpenAIReasoningEffort,
                 config.OpenAIMaxOutputTokens) { Selection = "openai_manual" };
         string mode = Normalize(config.DialogueThinkingMode);
+        if (purpose == "ordinary_participation")
+        {
+            bool thinking = config.DialogueAutoThinkingEnabled || mode != "off" || config.ThinkingEnabled;
+            int budget = thinking ? Math.Clamp(config.DialogueThinkingMaxTokens, Math.Clamp(config.MaxTokens, 1024, 2048), 2048) : config.MaxTokens;
+            return new(thinking, thinking ? (mode == "high" ? "high" : "low") : "off", budget)
+                { Selection = "ordinary_participation" };
+        }
         string selection = "configured_mode";
         if (!string.IsNullOrWhiteSpace(modeOverride))
         {
@@ -155,6 +162,20 @@ internal sealed partial class DialogueRequest : IDisposable
 {
     private readonly object _b1Ownership = new();
     internal bool IsAutonomousImpulse { get; init; }
+    internal bool IsOrdinaryParticipation { get; init; }
+    internal bool QuietStageBusy { get; init; }
+    internal SessionState.LineSlot? LineAtStart { get; set; }
+    internal SessionState.PrivateLine? StagedLine { get; set; }
+    internal List<PrivateLineDependency> PrivateLineToolDependencies { get; } = new();
+    internal SealedEncounterWorkspace? EncounterWorkspace { get; set; }
+    internal Dictionary<string, DaySourceDependency> ThoughtSourceHandles { get; } = new(StringComparer.OrdinalIgnoreCase);
+    internal bool CanUseEncounterText => !IsCancelled && !IsAutonomousImpulse
+        && RequestConfig.SealedEncounterEnabled && EncounterWorkspace != null;
+    internal bool CanInspectInterventions => !IsCancelled && !IsAutonomousImpulse
+        && RequestConfig.InterventionInquiryEnabled;
+    internal bool CanLeaveLine => LineAtStart != null && StagedLine == null && !IsCancelled
+        && RequestConfig.EmbodiedVerbsEnabled && (!IsAutonomousImpulse || IsOrdinaryParticipation);
+    internal bool RecoveredUnknownTool { get; set; }
     internal Func<LilithChoicePlan, string>? PresentChoicesHandler { get; set; }
     internal Func<int, string, bool, string>? ScheduleAmbushHandler { get; set; }
     internal Func<WebForageArgs, CancellationToken, Task<string>>? WebForageHandler { get; set; }
@@ -166,9 +187,12 @@ internal sealed partial class DialogueRequest : IDisposable
     internal Func<WorkbenchDelegateArgs, CancellationToken, Task<string>>? WorkbenchDelegateHandler { get; set; }
     internal Func<LilithRoomToolArgs, CancellationToken, Task<(string Receipt, VisionImage? Image)>>? UnifiedRoomHandler { get; set; }
     internal LilithChoicePlan? StagedChoicePlan { get; set; }
+    internal string ConsumedChoiceFeedback { get; set; } = "";
+    internal string SuppliedSparkNoteId { get; set; } = "";
     internal bool SkipNaturalMemory { get; set; }
     internal PendingRoomChangeBatch? PendingRoomChanges { get; set; }
     internal string ConsumedStageInteractionLine { get; set; } = "";
+    internal long ConsumedStageInteractionSeq { get; set; }
     internal PocketDiscovery? ConsumedPocketDiscovery { get; set; }
     internal PendingCraftReveal? ConsumedCraftReveal { get; set; }
     internal bool PresentChoicesCalledThisTurn { get; set; }
@@ -364,7 +388,7 @@ internal sealed partial class DialogueRequest : IDisposable
     public DialogueGeneration Generation { get; }
     public int ReviewNoteMaxTokens { get; }
     private readonly bool _nativeToolsInitiallyEnabled;
-    public bool NativeTools => _nativeToolsInitiallyEnabled || ScreenshotNative || CanStopReview || HasEmbodiedVerbHandlers;
+    public bool NativeTools => CanLeaveLine || CanUseEncounterText || CanInspectInterventions || _nativeToolsInitiallyEnabled || ScreenshotNative || CanStopReview || HasEmbodiedVerbHandlers;
     // This is the selected carrier, not permission to capture. Vision and the
     // one-attempt/cancellation guards still live in CanRequestScreen.
     public bool ScreenshotNative { get; private set; }
@@ -378,6 +402,7 @@ internal sealed partial class DialogueRequest : IDisposable
     internal string ReviewConfigRoot {get;set;}="";
     internal string ReviewSessionIdentity {get;set;}="";
     internal MemoryStore? ReviewStore {get;set;}
+    internal PaperTraceStore? PaperTraces {get;set;}
     internal string ReviewCurrentText {get;set;}="";
     internal bool ReviewSourcesPermitted(bool includeChatHistory=true)=>ReviewStore?.ReviewOutboundPermitted(this)!=false
         && (!includeChatHistory || ChatHistorySupplyPermitted());
@@ -466,8 +491,16 @@ internal sealed partial class DialogueRequest : IDisposable
     internal bool ReviewPriorThoughtSupplied { get; private set; }
     internal void MarkReviewPriorThoughtSupplied() => ReviewPriorThoughtSupplied = true;
     internal void ResetReviewPriorThoughtSupply() => ReviewPriorThoughtSupplied = false;
-    public bool ReviewToolEnabled { get { if (IsAutonomousImpulse) return false; string mode=ReviewContextModes.Normalize((ReviewHandoff?.Config(this)??_b1Config).ReviewContextMode);
-        return mode != ReviewContextModes.Off && (mode == ReviewContextModes.OnDemand || ReviewAuthorizedTurn); } }
+    public bool ReviewToolEnabled
+    {
+        get
+        {
+            if (IsAutonomousImpulse && !(IsOrdinaryParticipation && RequestConfig.ProactiveScopedReadEnabled))
+                return false;
+            string mode = ReviewContextModes.Normalize((ReviewHandoff?.Config(this) ?? _b1Config).ReviewContextMode);
+            return mode != ReviewContextModes.Off && (mode == ReviewContextModes.OnDemand || ReviewAuthorizedTurn);
+        }
+    }
     internal string ReviewControlOperationId => !IsCancelled && ReviewStore!=null
         ? ReviewHandoff?.Cancellable(this,ReviewStore)?.Id??"" : "";
     internal bool CanStopReview => ReviewControlOperationId.Length>0;
@@ -480,7 +513,7 @@ internal sealed partial class DialogueRequest : IDisposable
             return process?.HasPermittedCompletedResult(ReviewStore, this) == true ? process.Id : "";
         }
     }
-    public bool AnyNativeToolAvailable => (ScreenshotNative && CanRequestScreen) || ReviewToolEnabled || CanStopReview || HasEmbodiedVerbHandlers;
+    public bool AnyNativeToolAvailable => CanLeaveLine || CanUseEncounterText || CanInspectInterventions || (ScreenshotNative && CanRequestScreen) || ReviewToolEnabled || CanStopReview || HasEmbodiedVerbHandlers;
     internal int RemainingHttpAttempts => Math.Min(MaxHttpAttempts-HttpAttempts,ReviewBudget?.RemainingHttp??MaxHttpAttempts);
     internal bool CanChooseNativeTool => RemainingHttpAttempts>1 && ReviewBudget?.AllowsNewSteps!=false;
     internal bool CanExecuteNativeTool => RemainingHttpAttempts>0 && ReviewBudget?.AllowsNewSteps!=false;
@@ -597,7 +630,7 @@ internal sealed partial class DialogueRequest : IDisposable
         // ContextBuilder omits its own vision line for this request. Never
         // remove similarly labelled text from user records or retrieved material.
         var result = new StringBuilder(context).AppendLine();
-        if (ScreenshotNative && !ScreenRequested)
+        if (ScreenshotNative && ScreenToolDeclared && !ScreenRequested)
         {
             result.AppendLine("[视觉状态·请求开始时] 此时尚未附图；仅在玩家确实指向当前屏幕视觉画面时才调用 capture_current_screen"
                 + "（顺承前文抽象话题、典故或隐喻感慨时无需取图）。历史描述不是当前图像，取得画面不等于理解正确。");
@@ -612,6 +645,8 @@ internal sealed partial class DialogueRequest : IDisposable
             result.AppendLine("[视觉状态] 应你刚才的申请，程序尝试取图但没有取得可用画面；结果="
                 + (Frame?.CaptureOutcome ?? "capture_failed")
                 + "。本次没有图，不沿用旧图，不把失败说成已经看见。继续原来的交流。");
+        else if (!ScreenToolDeclared && !CanRequestScreen)
+            result.AppendLine("[视觉状态] 本次未启用屏幕截图（也没有摄像头），无实时桌面画面可申请；仅按文字、已附图片和已标明来源的历史交流，不对未见画面细节臆测。");
         else
             result.AppendLine("[视觉状态] 本次尚未附图，没有摄像头画面。需要看当前桌面时按本轮能力申请；"
                 + "否则按文字和已标明来源的历史交流，不把先前描述当作当前画面。");

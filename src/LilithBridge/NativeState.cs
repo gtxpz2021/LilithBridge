@@ -182,6 +182,9 @@ internal sealed class MemoryTurn
     public string SessionId { get; set; } = "";
     public long Sequence { get; set; }
     public string DeliveryState { get; set; } = "legacy_unknown";
+    // Request-local projection metadata. Only assigned to the rendered copy.
+    internal string ProjectedThoughtHandle { get; set; } = "";
+    internal string ProjectedThoughtLine { get; set; } = "";
     public MemoryTurn Copy()
     {
         var copy = (MemoryTurn)MemberwiseClone();
@@ -300,6 +303,7 @@ internal sealed partial class MemoryStore
             : Path.GetFullPath(root);
         BridgeConfig effectiveConfig = config ?? ConfigStore.Load();
         _longTermEnabled = effectiveConfig.LongTermMemoryEnabled;
+        _retrospectiveLessons = effectiveConfig.RetrospectiveLessonsEnabled;
         _naturalMemoryEnabled = effectiveConfig.MemoryUserWriteEnabled && effectiveConfig.AutonomousMemoryEnabled
             && effectiveConfig.AutonomousMemoryExtractEveryTurn;
         _dreamsEnabled = effectiveConfig.MemoryDreamsEnabled;

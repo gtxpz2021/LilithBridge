@@ -707,7 +707,10 @@ internal sealed partial class MemoryStore
                 if (backfilled) break;
             }
         }
-        var selectedUnits = selected.Values.OrderBy(u => u.Timestamp).ThenBy(u => u.Key, StringComparer.Ordinal).ToArray();
+        // As in lexical recall, an event ID does not order two lines spoken at the same instant.
+        var selectedUnits = selected.Values.OrderBy(u => u.Timestamp)
+            .ThenBy(u => u.SessionId, StringComparer.Ordinal).ThenBy(u => u.FirstSequence)
+            .ThenBy(u => u.Key, StringComparer.Ordinal).ToArray();
         var supplied = new LogicalDialogueSelection(selectedUnits, direct, WithNaturalMemoryContext, sparkEventIds, probeEventIds);
         foreach (var unit in supplied.Units) trace.UnitFingerprints[unit.Key] = unit.VersionFingerprint;
         trace.Supplied.AddRange(supplied.Select(t => t.EventId));

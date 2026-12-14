@@ -116,6 +116,8 @@ internal sealed class B1ReadableView
             string scope = prefix.Success ? m.Scope[prefix.Length..] : m.Scope;
             var tags = new List<string>();
             if (scope.Length > 0) tags.Add("范围:" + scope);
+            if (m.Ref.Kind == "b1" && m.State.Contains("settled", StringComparison.Ordinal)) tags.Add("状态:曾收起");
+            else if (m.Ref.Kind == "b1" && m.State.StartsWith("historical_retained", StringComparison.Ordinal)) tags.Add("状态:历史旧版");
             if (m.Nature.Length > 0 && m.Nature != "legacy_unspecified") tags.Add(Nature(m.Nature));
             if (m.Conditions.Length > 0) tags.Add("条件:" + m.Conditions);
             if (m.Relation.Length > 0) tags.Add(Relation(m.Relation) + (m.Target.Length > 0 ? "->" + Target(m.Target) : ""));
@@ -341,8 +343,8 @@ internal sealed class B1ReadableView
         "related_exchange_user_wording_unbound"=>"相邻交流线索，未绑定同一对象",
         "late_public_reply"=>"后续原话的已显示回复", "historical_public_reply"=>"历史已显示回复",
         "recent_public_reply"=>"近期已显示回复", "context"=>"回看语境", _=>"原供给用途："+role };
-    private static string Nature(string nature)=>nature switch {"reported"=>"当时的陈述，不表示程序核实了内容","inference"=>"当时形成的推断","hypothesis"=>"假设","question"=>"问题",_=>nature};
-    private static string Relation(string relation)=>relation switch {"possible_later_wording_unbound"=>"可能的后续措辞，未绑定对象或更正关系","user_reported_source_correction"=>"用户报告的原话更正","literal_full_source_correction"=>"完整原话的字面更正","compare"=>"比较并存","qualify"=>"补充限定并存","revises"=>"明确修订旧理解",_=>relation};
+    internal static string Nature(string nature)=>nature switch {"reported"=>"当时的陈述，不表示程序核实了内容","inference"=>"当时形成的推断","hypothesis"=>"假设","question"=>"问题",_=>nature};
+    internal static string Relation(string relation)=>relation switch {"possible_later_wording_unbound"=>"可能的后续措辞，未绑定对象或更正关系","user_reported_source_correction"=>"用户报告的原话更正","literal_full_source_correction"=>"完整原话的字面更正","compare"=>"比较并存","qualify"=>"补充限定并存","revises"=>"明确修订旧理解","settles"=>"收起旧理解",_=>relation};
     private static string Diagnostic(string value)=>value switch {"view_selected"=>"已选出的有限材料","source_view_selected"=>"已选出的原话材料","view_partial_budget"=>"部分材料因预算未供","not_found"=>"本次未取得匹配，不证明没有档案","discovery_incomplete"=>"发现过程未完整完成","qualification_restricted"=>"受来源资格限制",_=>value};
     private static string Omission(string value)=>value switch {"body_budget"=>"旧预算排除，不能据此区分数量与正文","body_char_budget"=>"正文字符预算排除","historical_public_reply_group_body_char_budget"=>"完整回复组因正文预算未供","rendered_utf8_byte_budget"=>"表示字节预算排除","public_reply_source_not_supplied"=>"回复所需原话根未供","candidate_not_expanded"=>"候选未展开","history_not_expanded"=>"历史版本未展开","permission_denied"=>"来源权限限制",_=>value};
 }

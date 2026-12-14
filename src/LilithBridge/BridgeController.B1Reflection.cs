@@ -91,6 +91,8 @@ internal sealed partial class BridgeController
                 () => ApplyB1Reflection(owner, b1, memory, pending)));
             return true;
         }
+        // Do not reselect a paper on recovery. The journal pins the original.
+        OfferReflectionPaper(b1);
         ReflectionDispatch dispatch = (send, token) =>
         {
             var completion = new TaskCompletionSource<Task<HttpResponseMessage>?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -99,7 +101,8 @@ internal sealed partial class BridgeController
             {
                 try
                 {
-                    if (!CurrentReflectionPreparation(owner, memory) || token.IsCancellationRequested)
+                    if (!CurrentReflectionPreparation(owner, memory) || token.IsCancellationRequested
+                        || (b1.PaperOffer is { } offer && !PaperStillAvailable(offer.Target)))
                     { completion.TrySetCanceled(token.IsCancellationRequested ? token : new CancellationToken(true)); return; }
                     // Source/capability boundary includes journal and actual synchronous
                     // handler dispatch, never the awaited response.
@@ -168,8 +171,9 @@ internal sealed partial class BridgeController
             {
                 try
                 {
-                    var paperSources = memory.CapturePaperSources(owner.Window, _sessionState.RecentEvents);
-                    bool queued = QueueIdleReflectionPaper(work.Accepted.OptionalPaper, paperSources, work.Accepted.RevisesUnreadPaper);
+                    var paperSources = memory.CapturePaperSourcesForB1(b1);
+                    bool queued = QueueIdleReflectionPaper(work.Accepted.OptionalPaper, paperSources,
+                        work.Accepted.RevisesUnreadPaper, work.OfferedPaper);
                     NativeEventLog.Trace("memory.b1_reflection.optional_paper", "mod", "system",
                         queued ? "queued idle reflection paper note" : "skipped idle reflection paper note",
                         "operation=" + work.OperationId + ";revises_unread=" + work.Accepted.RevisesUnreadPaper);

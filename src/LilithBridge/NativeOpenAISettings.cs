@@ -13,7 +13,7 @@ namespace LilithBridge;
 internal sealed partial class NativeOpenAISettings
 {
     private readonly RectTransform _panel,_canvas;
-    private readonly TMP_Text _font,_status,_provider,_model,_effort,_budget,_timeout,_backgroundModel,_backgroundEffort,_backgroundBudget,_backgroundEnabled,_keyState,_consent,_storyStatus,_storyConsent,_storyAuto,_temporaryExpressions;
+    private readonly TMP_Text _font,_status,_provider,_model,_effort,_budget,_timeout,_backgroundModel,_backgroundEffort,_backgroundBudget,_backgroundEnabled,_keyState,_consent,_storyStatus,_storyConsent,_storyAuto,_temporaryExpressions,_visionToggle,_b1Toggle,_reviewToggle;
     private readonly TMP_InputField _key,_customModel,_storyPath;
     private readonly TMP_Text _modelCaption,_budgetCaption,_dialogueNote,_deepseekBackground;
     private readonly TMP_Text _deepseekReflection,_deepseekMemory;
@@ -103,9 +103,13 @@ internal sealed partial class NativeOpenAISettings
         _storyAuto=Button("StoryAutoRecall",new Vector2(0,-151),new Vector2(666,36),()=>StoryChange("auto_recall_enabled",_config.PreviousStoryAutoRecallEnabled?"false":"true"));
 
         _building=_pages[4];
-        Note("检索过程中的临时表达",new Vector2(0,140),new Vector2(666,36),22);
-        _temporaryExpressions=Button("TemporaryExpressions",new Vector2(0,88),new Vector2(666,44),ToggleTemporaryExpressions);
-        Note("默认关闭。开启后，模型调用工具时可以先显示临时气泡，再继续处理。\n气泡出现后按整泡保留；临时表达不会直接并入长期历史。\n沿用现有资料、图像与模型设置，不修改这些设置；可能增加上下文用量。\n有可用工具且模型输出相应内容时才会显示，并非每轮都有。\n开关从下一轮起生效，当前回复继续完成。",new Vector2(0,-26),new Vector2(666,164),17);
+        Note("日常能力（默认开启）",new Vector2(0,151),new Vector2(666,28),20);
+        _visionToggle=Button("VisionEnabled",new Vector2(0,113),new Vector2(666,34),()=>ToggleDailyCapability("vision"));
+        _b1Toggle=Button("B1Enabled",new Vector2(0,69),new Vector2(666,34),()=>ToggleDailyCapability("b1"));
+        _reviewToggle=Button("ReviewContextEnabled",new Vector2(0,25),new Vector2(666,34),()=>ToggleDailyCapability("review"));
+        Note("看屏只在本轮需要时查看当前屏幕，截图随对话发给模型提供方；不会定时自动截屏，默认不落盘。\n理解保存把整理出的理解存入本地 B1，并启用后台反思与主动只读查阅；已有理解保留。\n按需回看由她决定是否查旧记录、笔记或作品，可能增加工具往返与费用。三个开关随时可关。",new Vector2(0,-53),new Vector2(666,100),15);
+        _temporaryExpressions=Button("TemporaryExpressions",new Vector2(0,-132),new Vector2(666,32),ToggleTemporaryExpressions);
+        Note("实验开关：工具调用前可先显示临时气泡，不并入长期历史。",new Vector2(0,-162),new Vector2(666,22),13);
 
         BuildChatGPTPage();
         _building=null;
@@ -170,6 +174,23 @@ internal sealed partial class NativeOpenAISettings
         {
             Refresh(ConfigStore.SetTemporaryExpressions(! _config.ExperimentalTemporaryExpressions));
             _status.text="已保存；下一轮生效。当前回复不会因此中断。";
+        }
+        catch { _status.text="保存失败，原设置未更改；请稍后重试。"; }
+    }
+    private void ToggleDailyCapability(string name)
+    {
+        try
+        {
+            bool next=name=="vision"?!_config.VisionEnabled:name=="b1"?!_config.B1ContinuityEnabled
+                :ReviewContextModes.Normalize(_config.ReviewContextMode)!=ReviewContextModes.OnDemand;
+            Refresh(ConfigStore.SetDailyCapability(name,next));
+            _status.text=next
+                ? name=="vision"?"看屏已开启；后续请求按需取当前屏幕，截图默认不落盘。"
+                    :name=="b1"?"理解保存、后台反思与主动只读查阅已开启；已有理解保留。"
+                    :"按需回看已开启；她会在需要时自行查阅旧记录。"
+                :name=="vision"?"看屏已关闭；后续请求不会再取当前屏幕。"
+                    :name=="b1"?"理解保存已关闭；已有理解、笔记和记忆保留，不再新增 B1 理解。"
+                    :"按需回看已关闭；不会主动查阅旧记录或修订理解。";
         }
         catch { _status.text="保存失败，原设置未更改；请稍后重试。"; }
     }
@@ -243,6 +264,16 @@ internal sealed partial class NativeOpenAISettings
         _backgroundBudget.transform.parent.GetComponent<Button>().interactable=!config.UsesChatGPT;
         if(DateTimeOffset.UtcNow-_storyStatusAt>TimeSpan.FromSeconds(1)){_storyStatus.text=PreviousStoryArchive.Status(config);_storyStatusAt=DateTimeOffset.UtcNow;}
         _storyConsent.text=config.StoryDataConsent?"已允许作品片段供给 · 点击停用":"我已了解外发范围 · 启用作品资料";
+        _visionToggle.text=config.VisionEnabled?"看屏：开启 · 点击关闭":"看屏：关闭 · 点击开启";
+        _b1Toggle.text=config.B1ContinuityEnabled
+            ?(B1CapabilityOwner.Enabled(config)?"理解保存（B1）：开启 · 点击关闭":"理解保存（B1）：总开关开，但仍有记忆/归档关闭项 · 点击关闭")
+            :"理解保存（B1）：关闭 · 点击开启";
+        _reviewToggle.text=ReviewContextModes.Normalize(config.ReviewContextMode) switch
+        {
+            ReviewContextModes.OnDemand=>"按需回看：开启 · 点击关闭",
+            ReviewContextModes.Request=>"按需回看：仅本轮授权 · 点击改为按需",
+            _=>"按需回看：关闭 · 点击开启"
+        };
         _temporaryExpressions.text=config.ExperimentalTemporaryExpressions?"临时表达：开启 · 点击关闭":"临时表达：关闭（默认）· 点击开启";
         _storyAuto.text=config.PreviousStoryAutoRecallEnabled?"当前作品问题自动查找：开 · 点击改为模型按需请求":"仅模型按需请求 · 点击开启当前问题自动查找";
         _keyState.text=OpenAICredentialStore.Exists(config.DataDirectory)?"密钥已加密保存 · 不回显":"尚未配置 OpenAI 密钥";

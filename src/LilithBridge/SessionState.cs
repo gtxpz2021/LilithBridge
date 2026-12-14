@@ -106,6 +106,17 @@ internal sealed class SessionState
     public bool PlayerRecentlyReturned { get; set; }
     public ForegroundAppInfo? ForegroundApp { get; set; }
     public string ScreenPlacementLine { get; set; } = "";
+    // One session-local draft. Even an empty slot has identity so a stale
+    // delivery can never recreate a draft across a reset or another settlement.
+    internal sealed record PrivateLine(string Text, DateTimeOffset WrittenAt, string When, string Origin)
+    {
+        internal PrivateLineDependency[]? Dependencies { get; init; }
+    }
+    internal sealed record LineSlot(PrivateLine? Value);
+    private LineSlot _lineSlot = new(null);
+    internal LineSlot CurrentLineSlot => System.Threading.Volatile.Read(ref _lineSlot);
+    internal bool ReplaceLine(LineSlot expected, PrivateLine? updated) =>
+        ReferenceEquals(System.Threading.Interlocked.CompareExchange(ref _lineSlot, new LineSlot(updated), expected), expected);
     public string RoomDynamicNotice { get; set; } = "";
     public PocketDiscovery? PocketDiscovery { get; set; }
     public string LastUserText { get; set; } = "";
@@ -119,6 +130,7 @@ internal sealed class SessionState
     private bool _conversationStarted;
     private LilithSceneEvent? _lastUserEvent;
     private LilithSceneEvent? _lastReplyEvent;
+    private readonly List<DateTimeOffset> _inputOpenTimes = new();
 
     // Only references to withdrawn identities are removed. A late auxiliary
     // result must not clear a newer input, even when its wording is identical.
@@ -166,6 +178,8 @@ internal sealed class SessionState
     public void ResetShortTerm()
     {
         RecentEvents.Clear();
+        WorkingDesk.Clear();
+        System.Threading.Interlocked.Exchange(ref _lineSlot, new LineSlot(null));
         _conversationStarted = false;
         _lastUserEvent = null;
         _lastReplyEvent = null;
@@ -192,6 +206,7 @@ internal sealed class SessionState
         MomentReason = "";
         PlayerRecentlyReturned = false;
         PocketDiscovery = null;
+        _inputOpenTimes.Clear();
     }
 
     public void UpdateTimePhase(DateTime now)
@@ -542,6 +557,66 @@ internal sealed class SessionState
         }
         return false;
     }
+
+    // Opening the chat box by clicking Lilith is an input gesture, not a social
+    // touch. Record the open time so the proactive scheduler can ignore touches
+    // that belong to that same gesture (the event may be recorded just before or
+    // just after the input opens).
+    public void MarkInputOpened(DateTimeOffset? atUtc = null)
+    {
+        _inputOpenTimes.Add(atUtc ?? DateTimeOffset.UtcNow);
+        if (_inputOpenTimes.Count > 16)
+            _inputOpenTimes.RemoveRange(0, _inputOpenTimes.Count - 16);
+    }
+
+    // A touch is eligible as an "after_intimate" chance only when it has not
+    // already been followed by a conversation turn and is not part of the
+    // click/Enter gesture that opened the input box. This keeps the scheduler
+    // from reusing an old or UI-only touch as if it were a fresh lingering feeling.
+    public IReadOnlyList<LilithSceneEvent> RecentTouchesForProactive(TimeSpan window, TimeSpan inputOpenGuard)
+    {
+        DateTimeOffset cutoff = DateTimeOffset.UtcNow - window;
+        DateTimeOffset lastConversation = DateTimeOffset.MinValue;
+        foreach (LilithSceneEvent sceneEvent in RecentEvents)
+        {
+            // A native dialogue line triggered by the touch itself is part of that
+            // interaction, not a later chat that already answered it. Only real
+            // chat turns (player input, AI reply, proactive speech, player option)
+            // make the touch stale for the after_intimate opportunity.
+            if (IsChatExchangeEvent(sceneEvent) && sceneEvent.Timestamp > lastConversation)
+                lastConversation = sceneEvent.Timestamp;
+        }
+
+        if (inputOpenGuard < TimeSpan.Zero)
+            inputOpenGuard = TimeSpan.Zero;
+
+        var touches = new List<LilithSceneEvent>();
+        foreach (LilithSceneEvent sceneEvent in RecentEvents)
+        {
+            if (sceneEvent.Timestamp < cutoff)
+                continue;
+            if (sceneEvent.Kind is not (SceneEventKind.Touch or SceneEventKind.NativeHitArea))
+                continue;
+            if (sceneEvent.Timestamp <= lastConversation)
+                continue;
+            bool nearInputOpen = false;
+            for (int i = _inputOpenTimes.Count - 1; i >= 0; i--)
+            {
+                if ((sceneEvent.Timestamp - _inputOpenTimes[i]).Duration() <= inputOpenGuard)
+                {
+                    nearInputOpen = true;
+                    break;
+                }
+            }
+            if (!nearInputOpen)
+                touches.Add(sceneEvent);
+        }
+        return touches;
+    }
+
+    private static bool IsChatExchangeEvent(LilithSceneEvent sceneEvent) =>
+        sceneEvent.Kind is SceneEventKind.UserInput or SceneEventKind.AssistantReply
+            or SceneEventKind.Proactive or SceneEventKind.OptionSelected;
 
     public bool HasRecentAppChange(TimeSpan window)
     {

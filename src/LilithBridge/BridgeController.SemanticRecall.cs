@@ -195,13 +195,20 @@ internal sealed partial class BridgeController
     }
     private void BindSemanticMaterial(DialogueRequest owner,long generation,string query,BridgeConfig config,string extraContext,
         string context,IReadOnlyList<MemoryTurn> history,SemanticRecallTrace trace,IReadOnlyList<MemoryTurn> recalled,
-        ThoughtRecallBoundary thought,ClaimRecallBoundary claim,PaperSourceSnapshot paperSources)
+        ThoughtRecallBoundary thought,ClaimRecallBoundary claim,PaperSourceSnapshot paperSources,
+        RoomDeliverySnapshot? roomSnapshot = null)
     {
         owner.PreparationTrace ??= PreparationTiming.Current;
         var state=owner.SemanticMaterial!;
         state.Accept(new(1,owner.Id,generation,MemoryStore.SemanticTextHash(query),context,history,trace,
             owner.B1HostFootprint.Select(t=>t.Copy()).ToArray(),recalled,thought,claim,
-            owner.MethodRuntimeSources,owner.MethodRuntimeTracked) { PaperSources = paperSources },owner,"initial");
+            owner.MethodRuntimeSources,owner.MethodRuntimeTracked)
+        {
+            PaperSources = paperSources,
+            RoomSnapshot = roomSnapshot,
+            MemoTarget = owner.MemoAnnotationTarget,
+            SuppliedSparkNoteId = owner.SuppliedSparkNoteId
+        },owner,"initial");
         state.RefreshOnOwner=token=>
         {
             var completion=new TaskCompletionSource<SemanticPreparedMaterial>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -282,15 +289,34 @@ internal sealed partial class BridgeController
         using var capture=B1Continuity.BeginCapture(footprint);
         using var methodRuntime=MethodRuntimeEvidence.Begin(true);
         using var memoCapture=new NativeMemoCapture(enabled:config.MemoWriteEnabled&&config.MemoAnnotationEnabled);
-        string context=ContextBuilder.Build(_memory,_sessionState,config,list=>recalled.AddRange(list),environment:SemanticEnvironmentForTests,
-            allowReflectionChatProjection:true,recallQueryOverride:query,imageAttached:owner.Frame is {DataUrl.Length:>0},playerDirected:true,
+        CapturePendingRoomDeliverySnapshot(
+            out PendingRoomChangeBatch? freshRoomBatch,
+            out string freshStageLine,
+            out PocketDiscovery? freshPocket,
+            out PendingCraftReveal? freshCraftReveal);
+        long freshStageSeq = PeekCurrentStageInteractionSeq();
+        var freshRoomSnapshot = new RoomDeliverySnapshot(
+            freshRoomBatch, freshStageLine, freshStageSeq, freshPocket, freshCraftReveal);
+        var freshObservations = new List<ReflectionProjectionObservation>();
+        string context;
+        using (_memory.BeginDeferredSparkScope())
+            context=ContextBuilder.Build(_memory,_sessionState,config,list=>recalled.AddRange(list),environment:SemanticEnvironmentForTests,
+            reviewAuthorized:owner.ReviewAuthorizedTurn,
+            allowReflectionChatProjection:true,recallQueryOverride:query,imageAttached:owner.Frame is {DataUrl.Length:>0},
+            onReflectionProjectionObservation:freshObservations.Add,playerDirected:true,
             requestHistory:history,includeVisionStatus:false,semanticRecall:owner.SemanticMaterial!.Result,semanticTrace:trace,
             sourceEnvelopeForRequest:owner.SourceEnvelope,onSceneBodyReferences:owner.BindSceneBodyReferences,
             onContextBodySources:owner.BindContextSourceBodies,
             onGeneratedReplyMaterial:material=>owner.BindGeneratedReplyMaterial(_memory,material,query,config));
-        owner.MemoAnnotationTarget=memoCapture.Target;
         context+=Environment.NewLine+_sessionState.VisualSupply.Describe(_memory.GetRequestHistorySelection(config,history));
         if(!string.IsNullOrWhiteSpace(extra))context+=Environment.NewLine+"[程序自动观察] "+extra;
+        if (owner.LineAtStart != null)
+        {
+            if (!ReferenceEquals(owner.LineAtStart, _sessionState.CurrentLineSlot))
+                throw new SemanticMaterialException("self_line_changed");
+            owner.LineAtStart = null;
+            context += PrivateLineForTurn(owner);
+        }
         context+=Environment.NewLine+"[本轮材料更新] 以当前来源和状态为准，旧B1编号不再作为可写引用；继续原交流，不重复已经完成的工具。";
         var thought=_memory.CaptureThoughtRecallBoundary(query,config.ReflectionEnabled,owner.SemanticMaterial?.Result);
         var claim=_memory.CaptureClaimBoundary(query);
@@ -300,7 +326,12 @@ internal sealed partial class BridgeController
         {
             PaperSources = _memory.CapturePaperSources(methodRuntime.Sources
                 .Concat(_memory.GetRequestHistorySelection(config, history)).Concat(claim.Sources),
-                _sessionState.RecentEvents, query, true)
+                _sessionState.RecentEvents, query, true),
+            RoomSnapshot = freshRoomSnapshot,
+            MemoTarget = memoCapture.Target,
+            SuppliedSparkNoteId = freshObservations
+                .FirstOrDefault(o => o.NoteAddedToProjection && string.Equals(o.SupplyReason, "associative_spark", StringComparison.Ordinal))
+                ?.NoteId ?? ""
         };
     }
 }

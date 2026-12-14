@@ -64,11 +64,29 @@ internal sealed partial class MemoryStore
         try
         {
             using var doc = JsonDocument.Parse(request.Source);
+            if (r.Main is { IncludeCurrentMessage: true } main)
+            {
+                var matches = request.Evidence.Where(t => t.EventId == main.UserEventId).Take(2).ToArray();
+                if (matches.Length != 1) return false;
+                var current = matches[0];
+                if (!RevisitCurrentMatches(main, current, r.SessionId)
+                    || !request.Dependencies.Contains(SourceVersion("utterance", current))
+                    || !doc.RootElement.TryGetProperty("current_message_ref", out var reference)
+                    || reference.ValueKind != JsonValueKind.String || request.ShortAliases == null
+                    || !request.ShortAliases.TryGetValue(reference.GetString() ?? "", out var id)
+                    || id != current.EventId) return false;
+            }
             return doc.RootElement.TryGetProperty("explicit_revisit", out var projection)
                 && projection.GetRawText() == JsonSerializer.SerializeToElement(RevisitProjection(r), DialogueMaterialEnvelope.DataJson).GetRawText();
         }
         catch (JsonException) { return false; }
     }
+
+    private bool RevisitCurrentMatches(MainRevisitOrigin main, MemoryTurn turn, string sessionId) =>
+        turn is { Role: "user", Origin: "user", Kind: "chat", DeliveryState: "received" }
+        && turn.EventId == main.UserEventId && turn.SessionId == sessionId
+        && main.Basis?.Dependencies.Any(d => d.Kind == "utterance" && d.Id == turn.EventId
+            && d.Fingerprint == SourceVersion("utterance", turn).Fingerprint) == true;
 
     private MemoryTurn? ReadExplicitRevisitNote(string id)
     {
@@ -111,10 +129,21 @@ internal sealed partial class MemoryStore
             reason = "target_unavailable"; if (target == null) return null;
             reason = "target_version_changed"; if (SourceVersion("note", target) != invocation.Target) return null;
             var ids = target.SourceEventIds.ToHashSet(StringComparer.Ordinal);
+            // The optional comparison may add only this owner's exact, received
+            // player utterance. Never treat a tool reason as a player quotation.
+            var current = invocation.Main is { IncludeCurrentMessage: true } ? invocation.Main : null;
+            if (current != null) ids.Add(current.UserEventId);
             var evidence = GetExperienceValidationTurns().Where(t => ids.Contains(t.EventId)
                 && IsMentionAllowed(t) && IsNativeSupplyAllowed(t)).Select(t => t.Copy()).ToArray();
             reason = "source_unavailable";
             if (ids.Count == 0 || evidence.Length != ids.Count) return null;
+            if (current != null)
+            {
+                reason = "current_message_unavailable";
+                var incoming = evidence.SingleOrDefault(t => t.EventId == current.UserEventId);
+                if (incoming == null || !IsCurrentRequestUserSource(incoming)
+                    || !RevisitCurrentMatches(current, incoming, _sessionId)) return null;
+            }
             var dayIds = target.SourceDayIds.ToHashSet(StringComparer.Ordinal);
             var allowedDays = AvailableDayArtifactIds();
             var days = _dreams.Where(t => dayIds.Contains(t.EventId) && allowedDays.Contains(t.EventId)).Select(t => t.Copy()).ToArray();
@@ -137,7 +166,10 @@ internal sealed partial class MemoryStore
                 surfaced_usage = DescribeReflectionUsageLocked(t.EventId) };
             string source = JsonSerializer.Serialize(new {
                 work_kind = "explicit_thought_revisit", explicit_revisit = RevisitProjection(invocation),
-                context = "这是一次对指定旧想法的重访，没有新交流。对象来自本次调用，不表示它重要或必须改变；可维持、联想、修订、放下或无新产物。",
+                current_message_ref = current == null ? null : aliases.AliasOrId(current.UserEventId),
+                context = current == null
+                    ? "重看指定旧想法及当时的依据。本次没有附上新的交流原话。"
+                    : "current_message_ref 指向玩家本次发来的原话，尚无本轮答复。旧想法原有的依据见它的 source_event_ids。reason 仅说明重看的缘由。",
                 now = DateTimeOffset.UtcNow, window_event_ids = Array.Empty<string>(),
                 window_start = (DateTimeOffset?)null, window_end = (DateTimeOffset?)null, turn_count = evidence.Length,
                 utterances = evidence.Select(t => new { event_id = aliases.AliasOrId(t.EventId), speaker = t.Role, origin = t.Origin,

@@ -118,6 +118,7 @@ internal sealed partial class MemoryStore
 {
     private readonly List<MemoryTurn> _reflectionNotes = new();
     private readonly List<MemoryTurn> _reflectionLessons = new();
+    private readonly bool _retrospectiveLessons;
     private readonly List<MemoryTurn> _relationshipReadings = new();
 
     public const string RelationshipReadingKind = "reflection.relationship";
@@ -435,7 +436,10 @@ internal sealed partial class MemoryStore
         if (preparation != null && !preparation.Matches(_root, _sessionId, recent)) return null;
         if (preparation?.Owns(semantic) != true) semantic = null;
         IReadOnlyList<MemoryTurn> notes = SelectNotesForReflection(recent, semantic);
-        IReadOnlyList<MemoryTurn> lessons = GetReflectionLessons(4);
+        var receipts = _retrospectiveLessons ? ReflectionWindowSupplies(recent) : null;
+        IReadOnlyList<MemoryTurn> lessons = receipts == null
+            ? GetReflectionLessons(4)
+            : SelectLessonsAfterExchange(notes, receipts);
         IReadOnlyList<MemoryTurn> readings = GetRelationshipReadings(2);
         IReadOnlyList<MemoryTurn> revisionTargets = CaptureRevisionTargets(recent.Concat(notes));
         // Archived settled records retain their recorded closure, without making
@@ -523,7 +527,7 @@ internal sealed partial class MemoryStore
                 source_event_ids=aliases.AliasOrRegisterAll("h", t.SourceEventIds),
                 source_context=DescribeSourceAttribution(t),
                 at=t.Timestamp,
-                surfaced_usage=DescribeReflectionUsageLocked(t.EventId),
+                surfaced_usage=WindowUsage(t.EventId, receipts, aliases),
                 // Textual similarity is a selection hint, not a present belief.
                 label = MemorySemantics.Similarity(ReflectionTopic(recent), t.Text) >= 0.75
                     ? "这条记录与本次交流的文本主题较接近；如有新的理解，可以修订，也可以不修改。"
@@ -532,7 +536,7 @@ internal sealed partial class MemoryStore
             previous_lessons = lessons.Select(t => new { lesson_id=aliases.AliasOrId(t.EventId), text=t.Text,
                 source_note_ids=aliases.AliasOrRegisterAll("h", t.SourceNoteIds), at=t.Timestamp,
                 source_context=DescribeSourceAttribution(t),
-                surfaced_usage=DescribeReflectionUsageLocked(t.EventId) })
+                surfaced_usage=WindowUsage(t.EventId, receipts, aliases) })
             ,previous_readings = readings.Select(t => new { reading_id=aliases.AliasOrId(t.EventId), text=t.Text,
                 source_note_ids=aliases.AliasOrRegisterAll("h", t.SourceNoteIds), at=t.Timestamp,
                 source_context=DescribeSourceAttribution(t) })
@@ -591,6 +595,32 @@ internal sealed partial class MemoryStore
     private sealed record NoteHistoryCapture(JsonElement Projection, IReadOnlyList<MemoryTurn> Notes,
         IReadOnlyList<DaySourceDependency> Permissions);
 
+    internal static bool IsNoteRevisionOf(MemoryTurn child, MemoryTurn parent) =>
+        child.SourceEventId.Length > 0 && child.SourceEventId == parent.EventId && child.EventId != parent.EventId
+        && child.Kind == "reflection.note" && parent.Kind == "reflection.note"
+        && child.Origin == "reflection" && parent.Origin == "reflection"
+        && (child.RecallId.Length == 0 || parent.RecallId.Length == 0 || child.RecallId == parent.RecallId)
+        && (child.Revision <= 0 || parent.Revision <= 0 || child.Revision > parent.Revision);
+
+    // Bound the roots, not the age of their explicit parents. Reuse the same
+    // historical permissions as reflection, including the underlying sources.
+    internal IReadOnlyDictionary<string, MemoryTurn> ReadNoteParents(IReadOnlyList<MemoryTurn> roots)
+    {
+        var parents = new Dictionary<string, MemoryTurn>(StringComparer.Ordinal);
+        var ids = roots.Select(t => t.SourceEventId).Where(id => id.Length > 0).ToHashSet(StringComparer.Ordinal);
+        if (ids.Count == 0) return parents;
+        lock (_experienceLock)
+        {
+            var readable = CreateNoteHistoryPermissionEvaluator(out _);
+            foreach (var note in _reflectionNotes)
+                if (ids.Contains(note.EventId) && IsSupersededLifecycle(note)
+                    && !string.IsNullOrWhiteSpace(note.Text) && IsNativeSupplyAllowed(note)
+                    && readable("note", note.EventId))
+                    parents.Add(note.EventId, note.Copy());
+        }
+        return parents;
+    }
+
     // Only explicit parent links form a family. Ancestors are resolved from the
     // full archive; neither root discovery nor ancestor resolution has a recency pre-cut.
     private NoteHistoryCapture CaptureNoteHistory(IReadOnlyList<MemoryTurn> roots, ShortAliasTable? aliases = null)
@@ -617,10 +647,7 @@ internal sealed partial class MemoryStore
                     || !seen.Add(child.SourceEventId))
                 { reason = "chain_broken"; break; }
                 var parent = parents[0];
-                if (child.Kind != "reflection.note" || parent.Kind != "reflection.note"
-                    || child.Origin != "reflection" || parent.Origin != "reflection"
-                    || child.RecallId.Length > 0 && parent.RecallId.Length > 0 && child.RecallId != parent.RecallId
-                    || child.Revision > 0 && parent.Revision > 0 && child.Revision <= parent.Revision)
+                if (!IsNoteRevisionOf(child, parent))
                 { reason = "chain_broken"; break; }
                 if (!IsSupersededLifecycle(parent) || !readable("note", parent.EventId))
                 { reason = "history_unavailable"; break; }
@@ -696,8 +723,43 @@ internal sealed partial class MemoryStore
     private readonly Queue<string> _recentChatConsolidations = new();
     private readonly Queue<string> _recentChatNotes = new();
     private readonly Queue<string> _recentChatSparkNotes = new();
+    private readonly Queue<string> _chatSparkDeliveredRequests = new();
+    private readonly System.Threading.AsyncLocal<bool> _deferChatSparkCommit = new();
     private int _chatSparkTurnCounter;
     private int _lastChatSparkTurn = -1;
+
+    internal IDisposable BeginDeferredSparkScope()
+    {
+        bool previous = _deferChatSparkCommit.Value;
+        _deferChatSparkCommit.Value = true;
+        return new ActionScope(() => _deferChatSparkCommit.Value = previous);
+    }
+
+    private sealed class ActionScope : IDisposable
+    {
+        private Action? _onDispose;
+        internal ActionScope(Action onDispose) => _onDispose = onDispose;
+        public void Dispose() { _onDispose?.Invoke(); _onDispose = null; }
+    }
+
+    internal void ObserveChatSparkDelivery(string? requestId, string? suppliedSparkNoteId)
+    {
+        lock (_experienceLock)
+        {
+            if (!string.IsNullOrWhiteSpace(requestId))
+            {
+                if (_chatSparkDeliveredRequests.Contains(requestId, StringComparer.Ordinal))
+                    return;
+                RememberSurfaced(_chatSparkDeliveredRequests, requestId, 64);
+            }
+            _chatSparkTurnCounter++;
+            if (!string.IsNullOrWhiteSpace(suppliedSparkNoteId))
+            {
+                _lastChatSparkTurn = _chatSparkTurnCounter;
+                RememberSurfaced(_recentChatSparkNotes, suppliedSparkNoteId, 4);
+            }
+        }
+    }
 
     internal void RecordReflectionDeliveryUsage(IReadOnlyList<MemoryTurn> suppliedReflections, string? deliveredText, string? requestId = null)
     {
@@ -722,7 +784,9 @@ internal sealed partial class MemoryStore
                     continue;
                 var thoughtTokens = MemorySemantics.MatchingTokens(thought.Text);
                 var match = MemorySemantics.CompareMatchingTokens(thoughtTokens, replyTokens);
-                bool usedInDelivered = thoughtTokens.Count > 0 && (match.Relevant || match.Overlap >= 3);
+                // Legacy ledger and wire names describe token overlap only. They cannot
+                // establish agreement, adoption, or any other effect on the reply.
+                bool lexicalMatch = thoughtTokens.Count > 0 && (match.Relevant || match.Overlap >= 3);
                 var sourceIds = thought.SourceEventIds
                     .Concat(thought.SourceNoteIds)
                     .Append(thought.EventId)
@@ -740,7 +804,7 @@ internal sealed partial class MemoryStore
                     Source = "program_delivery_usage",
                     RequestKind = "main_chat",
                     DeliveryState = "bound",
-                    Evidence = usedInDelivered ? "used_in_delivered" : "supplied_only",
+                    Evidence = lexicalMatch ? "used_in_delivered" : "supplied_only",
                     Text = "",
                     OperationId = requestId ?? "",
                     Timestamp = DateTimeOffset.UtcNow,
@@ -763,10 +827,52 @@ internal sealed partial class MemoryStore
         }
     }
 
-    private object DescribeReflectionUsageLocked(string eventId)
+    // The delivery ledger binds a main request to material supplied with it.
+    // Count neither text overlap nor chronology as evidence that she followed it.
+    // Only the actual window, never the older companion utterances, can trigger this.
+    private Dictionary<string, string[]> ReflectionWindowSupplies(IReadOnlyList<MemoryTurn> recent)
+    {
+        var replies = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var turn in recent)
+            if (turn.Origin == "model" && HistoryBoundary.TryReplyBubble(turn, out var id, out _)
+                && IsMentionAllowed(turn) && IsNativeSupplyAllowed(turn))
+                replies.TryAdd(id, turn.EventId);
+        return _recallLog.Where(r => r.Kind == ReflectionDeliveryUsageKind && r.DeliveryState == "bound"
+                && r.RequestKind == "main_chat" && r.Source == "program_delivery_usage"
+                && !string.IsNullOrEmpty(r.SourceEventId) && !string.IsNullOrEmpty(r.OperationId)
+                && replies.ContainsKey(r.OperationId) && r.SourceEventIds.Contains(r.SourceEventId))
+            .GroupBy(r => r.SourceEventId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(r => replies[r.OperationId]).Distinct().ToArray(), StringComparer.Ordinal);
+    }
+
+    private IReadOnlyList<MemoryTurn> SelectLessonsAfterExchange(IReadOnlyList<MemoryTurn> notes,
+        IReadOnlyDictionary<string, string[]> receipts)
+    {
+        if (receipts.Count == 0 || notes.Count == 0) return Array.Empty<MemoryTurn>();
+        var present = notes.Select(n => n.EventId).ToHashSet(StringComparer.Ordinal);
+        // Do not pull in additional notes, old utterances or a replacement version
+        // just to justify a lesson. The existing permission and revision gates apply.
+        return GetReflectionLessons(int.MaxValue)
+            .Where(t => t.SourceNoteIds.Length > 0 && t.SourceNoteIds.All(present.Contains)
+                && (receipts.ContainsKey(t.EventId) || t.SourceNoteIds.Any(receipts.ContainsKey))
+                && IsNativeSupplyAllowed(t))
+            .TakeLast(4).ToArray();
+    }
+
+    private object WindowUsage(string eventId, IReadOnlyDictionary<string, string[]>? receipts,
+        ShortAliasTable aliases)
+    {
+        if (receipts == null) return DescribeReflectionUsageLocked(eventId);
+        var bound = receipts.TryGetValue(eventId, out var ids)
+            ? ids.Where(aliases.IdToAlias.ContainsKey).Select(id => aliases.IdToAlias[id]).ToArray()
+            : Array.Empty<string>();
+        return DescribeReflectionUsageLocked(eventId, bound);
+    }
+
+    private object DescribeReflectionUsageLocked(string eventId, string[]? bound = null)
     {
         int supplied = 0;
-        int used = 0;
+        int matched = 0;
         DateTimeOffset? lastSuppliedAt = null;
         foreach (MemoryTurn r in _recallLog)
         {
@@ -774,14 +880,23 @@ internal sealed partial class MemoryStore
                 continue;
             supplied++;
             if (string.Equals(r.Evidence, "used_in_delivered", StringComparison.Ordinal))
-                used++;
+                matched++;
             if (lastSuppliedAt == null || r.Timestamp > lastSuppliedAt.Value)
                 lastSuppliedAt = r.Timestamp;
         }
+        if (bound is { Length: > 0 })
+            return new
+            {
+                supplied_count = supplied,
+                used_in_delivered_count = matched,
+                last_supplied_at = lastSuppliedAt,
+                reply_refs = bound,
+                record = "这些回复结算时，程序登记过将这条记录提供给主对话。仅凭这份登记无法判断它对回复的影响。"
+            };
         return new
         {
             supplied_count = supplied,
-            used_in_delivered_count = used,
+            used_in_delivered_count = matched,
             last_supplied_at = lastSuppliedAt
         };
     }
@@ -1542,7 +1657,8 @@ internal sealed partial class MemoryStore
         pool.AddRange(GetReflectionNotes(int.MaxValue));
         pool.AddRange(GetSettledNotes(int.MaxValue));
         pool.AddRange(GetSupersededNotes(int.MaxValue));
-        pool.AddRange(GetReflectionLessons(int.MaxValue));
+        if (!_retrospectiveLessons || MemorySemantics.IsHistoricalThoughtQuery(query))
+            pool.AddRange(GetReflectionLessons(int.MaxValue));
         pool=pool.Where(IsNativeSupplyAllowed).DistinctBy(t=>t.EventId).ToList();
         if (pool.Count == 0)
             return Array.Empty<MemoryTurn>();
@@ -1621,7 +1737,8 @@ internal sealed partial class MemoryStore
             ? (time.Length > 0 ? $"[{time} | {meta}] " : $"[{meta}] ")
             : (time.Length > 0 ? $"[{time}] " : "");
         string sourceContext = DescribeSourceAttribution(note);
-        return head + note.Text + (sourceContext.Length > 0 ? " " + sourceContext : "");
+        string revisitNote = DescribeRecentRevisitAnnotationForNote(note);
+        return head + note.Text + (sourceContext.Length > 0 ? " " + sourceContext : "") + revisitNote;
     }
 
     public string BuildReflectionRecallContext(string query, IEnumerable<string>? suppliedEventIds = null,
@@ -1629,6 +1746,16 @@ internal sealed partial class MemoryStore
         Action<ReflectionProjectionObservation>? onObservation = null,
         IReadOnlyDictionary<string, DirectRecallRank>? directRanks = null,SemanticRecallResult? semantic=null,
         IEnumerable<string>? suppliedHistoryEventIds = null)
+        => BuildReflectionRecallContextForMode(query, suppliedEventIds, onSupplied, allowChatProjection,
+            onObservation, directRanks, semantic, suppliedHistoryEventIds, allowAssociativeSpark: true, includeSourceHandles: false);
+
+    internal string BuildReflectionRecallContextForMode(string query, IEnumerable<string>? suppliedEventIds,
+        Action<IReadOnlyList<MemoryTurn>>? onSupplied, bool allowChatProjection,
+        Action<ReflectionProjectionObservation>? onObservation,
+        IReadOnlyDictionary<string, DirectRecallRank>? directRanks, SemanticRecallResult? semantic,
+        IEnumerable<string>? suppliedHistoryEventIds,
+        bool allowAssociativeSpark,
+        bool includeSourceHandles)
     {
         // Explicit questions about her thoughts receive the full block, including
         // the raw sources. Ordinary conversation only receives a previous thought
@@ -1637,7 +1764,7 @@ internal sealed partial class MemoryStore
         if (!MemorySemantics.IsThoughtQuery(query))
             return allowChatProjection
                 ? BuildChatReflectionContext(query, suppliedEventIds, onSupplied, onObservation, directRanks,
-                    suppliedHistoryEventIds, semantic)
+                    suppliedHistoryEventIds, semantic, allowAssociativeSpark, includeSourceHandles)
                 : "";
         IReadOnlyList<MemoryTurn> relevant = FilterMentionSupply(SelectThoughtVersions(query,semantic));
         PreparationTiming.Current?.Value("semantic_thought_supplied",relevant.Count);
@@ -1667,7 +1794,9 @@ internal sealed partial class MemoryStore
         Action<IReadOnlyList<MemoryTurn>>? onSupplied,
         Action<ReflectionProjectionObservation>? onObservation,
         IReadOnlyDictionary<string, DirectRecallRank>? directRanks,
-        IEnumerable<string>? suppliedHistoryEventIds, SemanticRecallResult? semantic)
+        IEnumerable<string>? suppliedHistoryEventIds, SemanticRecallResult? semantic,
+        bool allowAssociativeSpark = true,
+        bool includeSourceHandles = false)
     {
         if (string.IsNullOrWhiteSpace(query))
             return "";
@@ -1772,10 +1901,17 @@ internal sealed partial class MemoryStore
         if (retrievedNote != null) chosen.Add(retrievedNote);
         var focusPool = eligible.Where(c => c.Basis.Visible.Length > 0
                 && (retrievedNote == null || Family(c.Turn) != Family(retrievedNote))).ToList();
+        var retrievedSourcesSet = retrievedNote != null
+            ? retrievedNote.SourceEventIds.ToHashSet(StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+        bool SharesAllSourcesWithRetrieved(MemoryTurn cand) =>
+            retrievedSourcesSet.Count > 0 && cand.SourceEventIds.Length > 0
+            && cand.SourceEventIds.All(retrievedSourcesSet.Contains);
         MemoryTurn? focusNote = focusPool
-            .OrderByDescending(c => EffectiveNoteScore(c, focusPool.Count)).ThenBy(c => c.Basis.TypedRank).ThenByDescending(c => c.Basis.SourceScore)
+            .OrderBy(c => SharesAllSourcesWithRetrieved(c.Turn) ? 1 : 0)
+            .ThenByDescending(c => EffectiveNoteScore(c, focusPool.Count)).ThenBy(c => c.Basis.TypedRank).ThenByDescending(c => c.Basis.SourceScore)
             .ThenByDescending(c => c.Turn.Timestamp).ThenBy(c => c.Turn.EventId, StringComparer.Ordinal).FirstOrDefault().Turn;
-        if (focusNote != null) chosen.Add(focusNote);
+        if (focusNote != null && !SharesAllSourcesWithRetrieved(focusNote)) chosen.Add(focusNote);
         if (semantic?.RelevancePlan == null && chosen.Count > 0)
         {
             lock (_experienceLock)
@@ -1784,7 +1920,7 @@ internal sealed partial class MemoryStore
         }
         if(semantic?.RelevancePlan is {} relevance)
             chosen=eligible.Where(c=>relevance.Admits(c.Turn.EventId)).Select(c=>c.Turn).ToList();
-        MemoryTurn? sparkNote = semantic?.RelevancePlan == null && !strictLookupQuery
+        MemoryTurn? sparkNote = allowAssociativeSpark && semantic?.RelevancePlan == null && !strictLookupQuery
             ? TrySelectChatSparkNote(heads, chosen, Family, query)
             : null;
         if (sparkNote != null)
@@ -1793,11 +1929,21 @@ internal sealed partial class MemoryStore
             else chosen[1] = sparkNote;
         }
         if (chosen.Count == 0 && supplied.Count == 0) return "";
-        var lessonPool = GetReflectionLessons(int.MaxValue).Where(IsNativeSupplyAllowed).ToArray();
+        // Ordinary dialogue can still receive the original conversation and note.
+        // Direct questions about past thoughts and explicit reads have their own paths.
+        var lessonPool = _retrospectiveLessons ? Array.Empty<MemoryTurn>()
+            : GetReflectionLessons(int.MaxValue).Where(IsNativeSupplyAllowed).ToArray();
         MemoryTurn? lesson = null;
         if (lessonPool.Length > 0 && (semantic?.RelevancePlan != null || !MemorySemantics.IsLowInfoGreetingOrFiller(query)))
         {
-            var chosenNoteIds = chosen.Select(n => n.EventId).ToHashSet(StringComparer.Ordinal);
+            // A pure associative spark (none of its raw sources are in this turn's visible or
+            // retrieved experience context) must not pull in its derived lesson via citesChosenNote
+            // as if it were independent second-source corroboration.
+            var groundedNoteIds = chosen
+                .Where(n => !ReferenceEquals(n, sparkNote)
+                    || n.SourceEventIds.Any(id => supplied.Contains(id) || visible.Contains(id)))
+                .Select(n => n.EventId)
+                .ToHashSet(StringComparer.Ordinal);
             var queryTokens = ExperienceBodyTokens(query);
             lock (_experienceLock)
             {
@@ -1806,17 +1952,19 @@ internal sealed partial class MemoryStore
                     {
                         var basis = Basis(t);
                         bool explicitIndep = IndependentlyAdmitted(t);
-                        bool citesChosenNote = t.SourceNoteIds.Length > 0 && t.SourceNoteIds.Any(chosenNoteIds.Contains);
+                        bool citesChosenNote = t.SourceNoteIds.Length > 0 && t.SourceNoteIds.Any(groundedNoteIds.Contains);
                         bool lexRelevant = IsRelevantRecallCached(query, t.Text);
                         double textSim = SimilarityCached(query, t.Text);
                         int tokenHits = queryTokens.Count == 0 ? 0
                             : ExperienceBodyTokens(t.Text).Count(queryTokens.Contains);
                         bool grounded = explicitIndep || basis.Matched.Length > 0 || citesChosenNote
                             || basis.TypedRank <= 12 || lexRelevant || tokenHits >= 2;
-                        double basisBoost = (basis.Matched.Length > 0 ? 0.30 : 0d)
-                            + (citesChosenNote ? 0.25 : 0d)
+                        bool hasIndependentMatchedSource = basis.Matched.Any(id =>
+                            !chosen.Where(n => groundedNoteIds.Contains(n.EventId)).SelectMany(n => n.SourceEventIds).Contains(id));
+                        double basisBoost = (citesChosenNote ? 0.25 : 0d)
+                            + ((!citesChosenNote || hasIndependentMatchedSource) && basis.Matched.Length > 0 ? 0.30 : 0d)
                             + (basis.TypedRank < int.MaxValue ? 0.35 : 0d)
-                            + basis.SourceScore * 0.40;
+                            + ((!citesChosenNote || hasIndependentMatchedSource) ? basis.SourceScore * 0.40 : 0d);
                         double repeatPenalty = lessonPool.Length > 1
                             && _recentChatLessons.Contains(t.EventId, StringComparer.Ordinal) ? -0.35 : 0d;
                         double score = (explicitIndep ? 2.0 : 0d) + textSim * 1.2 + tokenHits * 0.12 + basisBoost + repeatPenalty;
@@ -1850,6 +1998,10 @@ internal sealed partial class MemoryStore
             builder.Append(text);appendedCount++;return true;
         }
         string lastNoteHeader = "";
+        var seenNoteSourceIds = new HashSet<string>(StringComparer.Ordinal);
+        var displayedNoteIds = new HashSet<string>(StringComparer.Ordinal);
+        var displayedOpIds = new HashSet<string>(StringComparer.Ordinal);
+        int handleCounter = 1;
         foreach (MemoryTurn note in chosen)
         {
             bool isSpark = ReferenceEquals(note, sparkNote);
@@ -1857,12 +2009,20 @@ internal sealed partial class MemoryStore
             string settleTag = IsSettledLifecycle(note)
                 ? " | 曾收起" + (note.SettleReason.Length > 0 ? "：" + note.SettleReason : "")
                 : isSpark ? " | 偶发联想（未严格匹配当前字面，可接可不接）" : "";
+            string handle = includeSourceHandles ? $"#T{handleCounter}" : "";
+            string handleTag = includeSourceHandles ? " | 可查原话:" + handle : "";
             string sourceAttr = DescribeSourceAttribution(note);
+            string revisitTag = DescribeRecentRevisitAnnotationForNote(note);
+            bool overlapsPriorNoteSource = note.SourceEventIds.Any(seenNoteSourceIds.Contains);
+            string sharedSourceHint = overlapsPriorNoteSource
+                ? Environment.NewLine + "同源说明：和上面的理解有部分原话依据重合。"
+                : "";
             string header = IsSettledLifecycle(note) ? SettledNoteHeader : ChatNoteHeader;
             string headerPrefix = header != lastNoteHeader ? header + Environment.NewLine : "";
-            string fragment = headerPrefix
-                + "[" + time + settleTag + "] " + note.Text
+            string displayedLine = "[" + time + settleTag + handleTag + "] " + note.Text + revisitTag;
+            string fragment = headerPrefix + displayedLine
                 + (sourceAttr.Length > 0 ? Environment.NewLine + sourceAttr : "")
+                + sharedSourceHint
                 + Environment.NewLine;
             var basis = Basis(note);
             string reason = semantic?.RelevancePlan is {} admission ? "independent_"+admission.Role(note.EventId)
@@ -1874,11 +2034,18 @@ internal sealed partial class MemoryStore
                 { FocusSourceIds = basis.Visible, RetrievedSourceIds = basis.Retrieved, SupplyReason = reason,
                     OmissionReason = appended ? "" : "block_budget" });
             if (!appended) continue;
+            displayedNoteIds.Add(note.EventId);
+            if (!string.IsNullOrEmpty(note.OperationId)) displayedOpIds.Add(note.OperationId);
+            foreach (string sid in note.SourceEventIds) seenNoteSourceIds.Add(sid);
             lastNoteHeader = header;
-            onSupplied?.Invoke(new[] { note });
+            var displayed = note.Copy();
+            displayed.ProjectedThoughtHandle = handle;
+            displayed.ProjectedThoughtLine = displayedLine;
+            handleCounter++;
+            onSupplied?.Invoke(new[] { displayed });
         }
         var selectedLessons=semantic?.RelevancePlan is {} lessonAdmission
-            ?GetReflectionLessons(int.MaxValue).Where(t=>IsNativeSupplyAllowed(t)&&lessonAdmission.Admits(t.EventId)).ToArray()
+            ? lessonPool.Where(t => lessonAdmission.Admits(t.EventId)).ToArray()
             :lesson==null?Array.Empty<MemoryTurn>():new[]{lesson};
         bool emittedLessonHeader = false;
         foreach (var selectedLesson in selectedLessons)
@@ -1890,6 +2057,12 @@ internal sealed partial class MemoryStore
             if (!emittedLessonHeader) fragment.AppendLine(LessonHeader);
             fragment.AppendLine("[" + time + "] " + lesson.Text);
             if (sourceContext.Length > 0) fragment.AppendLine(sourceContext);
+            if (lesson.SourceNoteIds.Any(displayedNoteIds.Contains))
+                fragment.AppendLine("同源说明：该心得延伸自上方已列出的笔记，并非独立的第二处经历佐证。");
+            else if (lesson.SourceEventIds.Any(seenNoteSourceIds.Contains))
+                fragment.AppendLine("同源说明：和上面的笔记有部分原话依据重合。");
+            else if (displayedOpIds.Contains(lesson.OperationId))
+                fragment.AppendLine("整理时间：和上面的笔记出自同一次整理。");
             if (AppendWhole(fragment.ToString(), lesson.EventId))
             {
                 emittedLessonHeader = true;
@@ -1901,12 +2074,18 @@ internal sealed partial class MemoryStore
     private MemoryTurn? TrySelectChatSparkNote(IReadOnlyList<MemoryTurn> heads, IReadOnlyList<MemoryTurn> chosen,
         Func<MemoryTurn, string> family, string query)
     {
+        var chosenSources = chosen.SelectMany(c => c.SourceEventIds).ToHashSet(StringComparer.Ordinal);
         var candidates = heads.Where(h => !IsSettledLifecycle(h)
-            && chosen.All(c => family(c) != family(h))).ToList();
+            && chosen.All(c => family(c) != family(h))
+            && !(chosenSources.Count > 0 && h.SourceEventIds.Length > 0 && h.SourceEventIds.All(chosenSources.Contains))).ToList();
         lock (_experienceLock)
         {
-            int sparkTurn = ++_chatSparkTurnCounter;
-            bool cooldownReady = _lastChatSparkTurn < 0 || sparkTurn - _lastChatSparkTurn >= 3;
+            bool deferred = _deferChatSparkCommit.Value;
+            // Inside a request-owned deferred scope, context assembly is purely read-only so
+            // rebases/retries/cancellations never burn cooldown; ObserveChatSparkDelivery commits
+            // once on actual delivery. Standalone callers commit directly for backwards compatibility.
+            int nextTurn = deferred ? _chatSparkTurnCounter + 1 : ++_chatSparkTurnCounter;
+            bool cooldownReady = _lastChatSparkTurn < 0 || nextTurn - _lastChatSparkTurn >= 3;
             if (!cooldownReady || candidates.Count == 0)
                 return null;
             var queryTokens = MemorySemantics.MatchingTokens(query);
@@ -1924,9 +2103,9 @@ internal sealed partial class MemoryStore
                 .ThenBy(x => x.Turn.EventId, StringComparer.Ordinal)
                 .Select(x => x.Turn)
                 .FirstOrDefault();
-            if (pick != null)
+            if (pick != null && !deferred)
             {
-                _lastChatSparkTurn = sparkTurn;
+                _lastChatSparkTurn = nextTurn;
                 RememberSurfaced(_recentChatSparkNotes, pick.EventId, 4);
             }
             return pick;

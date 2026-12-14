@@ -144,7 +144,52 @@ internal static class StageAirlockPolicy
         }
     }
 
-    public static string BuildInitBridgeScript()
+    public static string BuildInitBridgeScript() => InitScript(false);
+    public static string BuildPublicBridgeScript() => InitScript(true);
+
+    // A public single-file work can emit a generic event while revealing a random
+    // result. Compare short rendered text around a real click in that document.
+    // Never monitor the desktop, form edits, worker checks or private trial frames.
+    private const string PublicChanges = @"
+let clickSeq=0, emitSeq=0;
+function stageText() {
+  if (!document.body || document.querySelector('input:not([type=range]):not([type=button]),textarea,select,[contenteditable],[role=textbox]')) return null;
+  const result = new Set(), w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let n, budget=320;
+  while ((n=w.nextNode()) && --budget>0) {
+    const el=n.parentElement, t=n.nodeValue.trim().replace(/\s+/g,' ');
+    if (!el || !t || t.length>120 || el.closest('script,style,noscript,template,[hidden],[aria-hidden=true]')) continue;
+    let visible=true;
+    for (let p=el; p; p=p.parentElement) {
+      const s=getComputedStyle(p);
+      if (s.display==='none'||s.visibility!=='visible'||Number(s.opacity)<0.1) {visible=false;break;}
+    }
+    if (!visible) continue;
+    const range=document.createRange(); range.selectNodeContents(n);
+    const b=range.getBoundingClientRect();
+    if (b.height>0 && b.width>0 && b.right>0 && b.bottom>0 && b.left<innerWidth && b.top<innerHeight) result.add(t);
+    if (result.size>48) return null;
+  }
+  return budget>0 ? result : null;
+}
+window.addEventListener('click',function(e){
+  if (!e.isTrusted || window!==window.top || document.hidden) return;
+  const turn=++clickSeq, mark=emitSeq;
+  try {
+    const prev=stageText();
+    if(!prev) return;
+    setTimeout(function(){
+      if(turn!==clickSeq || emitSeq===mark || document.hidden) return;
+      try {
+        const now=stageText(); if(!now) return;
+        const added=Array.from(now).filter(x=>!prev.has(x));
+        if(added.length && added.length<=3) post({kind:'stage_event',event:'visible_text_change',detail:added.join(' / ').slice(0,120)});
+      }catch(_){}
+    },480);
+  }catch(_){}
+},true);";
+
+    private static string InitScript(bool publicStage)
     {
         string escapedCsp = StrictCsp.Replace("\\", "\\\\").Replace("\"", "\\\"");
         return
@@ -164,9 +209,11 @@ internal static class StageAirlockPolicy
             "    if (s.length <= 1024 && window.chrome && window.chrome.webview) window.chrome.webview.postMessage(s);" +
             "  }catch(_){}" +
             "}" +
+            (publicStage ? PublicChanges : "") +
             "var lastResizeAt = 0;" +
             "window.lilithStage = Object.freeze({" +
             "  emit: function(event, detail){" +
+            (publicStage ? "emitSeq++;" : "") +
             "    post({ kind: 'stage_event', event: String(event || '').slice(0, 80), detail: detail == null ? '' : String(detail).slice(0, 600) });" +
             "  }," +
             "  resize: function(width, height){" +

@@ -16,14 +16,22 @@ internal sealed partial class BridgeConfig
     internal long B1ReadOnlyCapabilityGeneration { get; set; }
     internal long B1SharedReadOnlyCapabilityGeneration { get; set; }
     internal long B1ReflectionCapabilityGeneration { get; set; }
-    // Explicit opt-in in the existing JSON configuration; no new UI control.
-    public bool B1ReflectionEnabled { get; set; } = false;
+    // v0.5.1 daily core: B1 understanding and its background reconsideration
+    // are on by default. Explicit false in config.json still wins; the in-game
+    // B1 switch controls the outer B1ContinuityEnabled gate.
+    public bool B1ReflectionEnabled { get; set; } = true;
 
     public string ApiKey { get; set; } = "";
     public string BaseUrl { get; set; } = "https://api.deepseek.com";
     public string Model { get; set; } = DeepSeekModels.Flash;
     public string PersonaPrompt { get; set; } = DefaultPersonaPrompt;
     public string PersonaFile { get; set; } = "";
+    internal string PersonaSourceKind { get; set; } = "builtin_default";
+    internal bool PersonaFileConfigured { get; set; }
+    internal bool PersonaFileExists { get; set; }
+    internal int PersonaResolvedChars { get; set; }
+    internal int PersonaResolvedUtf8Bytes { get; set; }
+    internal string PersonaResolvedSha256 { get; set; } = "";
     public bool PreviousStoryEnabled { get; set; } = true;
     public bool PreviousStoryAutoRecallEnabled { get; set; } = true;
     public string PreviousStoryFile { get; set; } = "";
@@ -36,7 +44,28 @@ internal sealed partial class BridgeConfig
     public bool ThinkingEnabled { get; set; } = false;
     public string DialogueThinkingMode { get; set; } = "off";
     public bool DialogueAutoThinkingEnabled { get; set; } = false;
+    // The persona file already defines voice. Replay the additional, older
+    // style directives only for an explicit comparison or an existing opt-in.
+    public bool LegacyReplyShaping { get; set; } = false;
     public bool Depth1PostureAnchorEnabled { get; set; } = false;
+    // v0.5.1 daily-continuity defaults. Explicit config values still win.
+    public string HistoryArrangementMode { get; set; } = "preserve_turns";
+    public string ContinuityRuntimeMode { get; set; } = "default";
+    public bool AssociativeSparkEnabled { get; set; } = true;
+    internal bool CanExpandThoughtSources => ThoughtSourceExpansionEnabled
+        || string.Equals(ContinuityRuntimeMode, "reflective_traceable", StringComparison.OrdinalIgnoreCase);
+    // Read once by the memory store. Control remains the existing lesson policy.
+    // The ten daily-continuity switches are on by default in v0.5.1; an explicit
+    // false in config.json is preserved, and the recommended-settings action only
+    // fills missing keys.
+    public bool RetrospectiveLessonsEnabled { get; set; } = true;
+    public bool ThoughtSourceExpansionEnabled { get; set; } = true;
+    public bool PreviousSessionOnDemandEnabled { get; set; } = true;
+    public bool SealedEncounterEnabled { get; set; } = true;
+    public bool PersistedSelfDraftEnabled { get; set; } = true;
+    public bool ProactiveScopedReadEnabled { get; set; } = true;
+    public bool ReadOnlyToolBatchEnabled { get; set; } = true;
+    public bool InterventionInquiryEnabled { get; set; } = true;
     public float DialogueNoThinkTemperature { get; set; } = 0.85f;
     public float DialogueNoThinkTopP { get; set; } = 0.95f;
     public float DialogueNoThinkFrequencyPenalty { get; set; } = 0.22f;
@@ -46,13 +75,15 @@ internal sealed partial class BridgeConfig
     public bool DialogueSourceEnvelopeEnabled { get; set; } = false;
     public bool DialogueNativeToolsEnabled { get; set; } = false;
     public bool ExperimentalTemporaryExpressions { get; set; } = false;
+    // express_and_continue stays an experimental opt-in; revisit_thought is part
+    // of the v0.5.1 daily set.
     public bool ExpressionYieldToolEnabled { get; set; } = false;
-    public bool RevisitThoughtToolEnabled { get; set; } = false;
+    public bool RevisitThoughtToolEnabled { get; set; } = true;
     public bool ExperimentalPublicStreamMessages { get; set; } = false;
     public bool ExperimentalPublicFinalStream {get;set;} = false;
     // Optional review tool: "off" (no tool, no extra old reasoning), "request"
     // (only a turn explicitly authorized in the UI), "on_demand" (the model may choose).
-    public string ReviewContextMode { get; set; } = ReviewContextModes.Off;
+    public string ReviewContextMode { get; set; } = ReviewContextModes.OnDemand;
     public bool ReviewContextSlimSchema { get; set; } = true;
     // Independent offline candidate; no UI/migration and no disk method store.
     public bool SessionReadMethodsEnabled { get; set; } = false;
@@ -61,8 +92,10 @@ internal sealed partial class BridgeConfig
     public int ReviewMaxRecords { get; set; } = ReviewContext.MaxRecords;
     // Zero preserves the legacy review-note budget; positive values apply only in thinking mode.
     public int ReviewThinkingMaxTokens { get; set; }
-    // B1 is opt-in for isolated candidates; no legacy store migration.
-    public bool B1ContinuityEnabled { get; set; } = false;
+    // v0.5.1 daily core: B1 understanding storage is on by default. Existing
+    // explicit false values and the in-game switch still turn it off.
+    // No legacy store migration is performed by this flag.
+    public bool B1ContinuityEnabled { get; set; } = true;
     // Main-chat inline <b1> write tax defaults off; read-side B1 supply and
     // background reconsideration remain governed by their own switches.
     public bool B1ForegroundInlineWriteEnabled { get; set; } = false;
@@ -70,15 +103,21 @@ internal sealed partial class BridgeConfig
     public string B1MaterialPresentation { get; set; } = "natural";
     // Independent optional material in an already eligible proactive MAIN.
     // No trigger, dialogue owner or retention authority is created by this flag.
-    public bool B1ProactiveReadOnlyEnabled { get; set; } = false;
+    // On by default with B1; explicit false still disables only proactive reads.
+    public bool B1ProactiveReadOnlyEnabled { get; set; } = true;
     public bool B1SharedActivityReadOnlyEnabled { get; set; } = false;
     // Temporary experiment, default off. When true, the main dialogue prompt asks
     // the model to think in Lilith's first person instead of describing herself
     // from an outside/narrator perspective. Read once at startup.
     public bool ExperimentFirstPersonReasoning { get; set; } = false;
-    public bool VisionEnabled { get; set; } = false;
+    // v0.5.1 daily core: looking at the current screen is available by default.
+    // Captures are still only made when a turn actually requests/needs one;
+    // Metadata auto-vision (unrequested random captures) remains off.
+    public bool VisionEnabled { get; set; } = true;
     public string VisionScope { get; set; } = "on_request";
-    public bool SaveFrames { get; set; } = true;
+    // Optional local JPEG copies are opt-in; a successful capture still works
+    // without writing frames under telemetry/frames.
+    public bool SaveFrames { get; set; } = false;
     public int VisionMaxWidth { get; set; } = 1280;
     public int VisionJpegQuality { get; set; } = 82;
     public string VisionDetail { get; set; } = "low";
@@ -122,6 +161,7 @@ internal sealed partial class BridgeConfig
     public bool EmbodiedWebForageEnabled { get; set; } = true;
     public bool EmbodiedStageActEnabled { get; set; } = true;
     public bool EmbodiedRoomEnabled { get; set; } = true;
+    public bool EmbodiedRoomTrialEnabled { get; set; } = true;
     public bool EmbodiedIdleLifeEnabled { get; set; } = true;
     public bool WorkbenchEnabled { get; set; } = false;
     public string WorkbenchEndpoint { get; set; } = "http://127.0.0.1:6189";
@@ -264,7 +304,8 @@ internal sealed partial class BridgeConfig
     public int MemoryRecallMaxEntries { get; set; } = 8;
     public bool MemoryRecallIsolationEnabled { get; set; } = true;
     public bool ProfileCaptureEnabled { get; set; } = false;
-    public bool MemoryDerivedWriteEnabled { get; set; } = false;
+    // Required by B1 storage; on by default with the daily core.
+    public bool MemoryDerivedWriteEnabled { get; set; } = true;
     public bool MemoryHonestRecallEnabled { get; set; } = true;
     public bool PersonaRuntimeEnabled { get; set; } = true;
     public bool RelationshipEvolutionEnabled { get; set; } = true;
@@ -479,6 +520,10 @@ internal static partial class ConfigStore
     private static readonly object LoadLock = new();
     private static BridgeConfig? _cached;
     private static DateTimeOffset _cachedAt = DateTimeOffset.MinValue;
+    // Inputs that determine the effective config. A timer-driven Refresh
+    // must not replace the shared snapshot when none of them changed: in-flight
+    // source checks use the published snapshot reference as their final guard.
+    private static string _publishedInputStamp = "";
     private static readonly TimeSpan CacheLifetime = TimeSpan.FromSeconds(1);
     private static B1CapabilityOwner _b1CapabilityOwner = new();
     private static readonly MethodCapabilityOwner _methodCapabilityOwner = new();
@@ -508,18 +553,77 @@ internal static partial class ConfigStore
     {
         lock (LoadLock)
         {
+            UpgradeDailyDefaultsIfNeeded();
             if (_cached != null && DateTimeOffset.UtcNow - _cachedAt < CacheLifetime)
                 return _cached;
-            return Publish(ReadUncached());
+            return RefreshLocked();
         }
     }
 
     public static BridgeConfig Refresh()
     {
-        lock (LoadLock)
+        lock (LoadLock) return RefreshLocked();
+    }
+
+    private static BridgeConfig RefreshLocked()
+    {
+        UpgradeDailyDefaultsIfNeeded();
+        // Read the raw config alongside the derived snapshot. Unchanged timer
+        // refreshes keep the same object, so LongTerm/public-expression source
+        // checks are not invalidated merely because one second elapsed.
+        string rawBefore = ReadConfigFileText();
+        BridgeConfig fresh = ReadUncached();
+        string rawAfter = ReadConfigFileText();
+        // If the file changed during the read, force a publish rather than
+        // pairing the old bytes with a newer parse.
+        string stamp = rawBefore == rawAfter
+            ? ConfigInputStamp(fresh, rawAfter)
+            : Guid.NewGuid().ToString("N");
+        if (_cached != null && stamp == _publishedInputStamp)
         {
-            return Publish(ReadUncached());
+            _cachedAt = DateTimeOffset.UtcNow;
+            return _cached;
         }
+        var published = Publish(fresh);
+        _publishedInputStamp = stamp;
+        return published;
+    }
+
+    private static string ReadConfigFileText()
+    {
+        try
+        {
+            string path = Path.Combine(DataRoot(), "config.json");
+            return File.Exists(path) ? File.ReadAllText(path) : "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static string ConfigInputStamp(BridgeConfig config, string rawConfig)
+    {
+        using var memory = new MemoryStream();
+        void Add(string? value)
+        {
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(value ?? "");
+            memory.WriteByte((byte)(bytes.Length >> 24));
+            memory.WriteByte((byte)(bytes.Length >> 16));
+            memory.WriteByte((byte)(bytes.Length >> 8));
+            memory.WriteByte((byte)bytes.Length);
+            memory.Write(bytes, 0, bytes.Length);
+        }
+        // The raw file already covers every config-file-derived field. Persona
+        // and credentials are read from other files by ReadUncached, so include
+        // their effective values to keep real changes publishing normally.
+        Add(rawConfig);
+        Add(config.PersonaPrompt);
+        Add(config.ApiKey);
+        Add(config.ChatGPTBinding);
+        Add(config.ChatGPTSharing ? "1" : "0");
+        Add(config.DataDirectory);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(memory.ToArray()));
     }
 
     // Update the existing owner, preserving provider settings and unknown keys.
@@ -559,7 +663,7 @@ internal static partial class ConfigStore
                     File.Replace(pending, path, null);
                 }
                 else File.Move(pending, path);
-                return Publish(ReadUncached());
+                return Refresh();
             }
             finally { if (File.Exists(pending)) File.Delete(pending); }
         }
@@ -609,7 +713,23 @@ internal static partial class ConfigStore
                 if (dialogue.TryGetProperty("auto_thinking", out var automatic)
                     && automatic.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     config.DialogueAutoThinkingEnabled = automatic.GetBoolean();
-                config.Depth1PostureAnchorEnabled = ReadBoolean(dialogue, "depth1_posture_anchor", true);
+                config.LegacyReplyShaping = ReadBoolean(dialogue, "legacy_reply_shaping", false);
+                config.Depth1PostureAnchorEnabled = ReadBoolean(dialogue, "depth1_posture_anchor", config.LegacyReplyShaping);
+                string? histMode = ReadString(dialogue, "history_arrangement_mode")?.Trim().ToLowerInvariant();
+                if (histMode is "hybrid" or "preserve_turns" or "ondemand_older")
+                    config.HistoryArrangementMode = histMode;
+                string? contMode = ReadString(dialogue, "continuity_runtime_mode")?.Trim().ToLowerInvariant();
+                if (contMode is "default" or "chronological_lean" or "ondemand_recall" or "reflective_traceable")
+                    config.ContinuityRuntimeMode = contMode;
+                config.AssociativeSparkEnabled = ReadBoolean(dialogue, "associative_spark_enabled", config.AssociativeSparkEnabled);
+                config.RetrospectiveLessonsEnabled = ReadBoolean(dialogue, "retrospective_lessons_enabled", config.RetrospectiveLessonsEnabled);
+                config.ThoughtSourceExpansionEnabled = ReadBoolean(dialogue, "thought_source_expansion_enabled", config.ThoughtSourceExpansionEnabled);
+                config.PreviousSessionOnDemandEnabled = ReadBoolean(dialogue, "previous_session_ondemand_enabled", config.PreviousSessionOnDemandEnabled);
+                config.SealedEncounterEnabled = ReadBoolean(dialogue, "sealed_encounter_enabled", config.SealedEncounterEnabled);
+                config.PersistedSelfDraftEnabled = ReadBoolean(dialogue, "persisted_self_draft_enabled", config.PersistedSelfDraftEnabled);
+                config.ProactiveScopedReadEnabled = ReadBoolean(dialogue, "proactive_scoped_read_enabled", config.ProactiveScopedReadEnabled);
+                config.ReadOnlyToolBatchEnabled = ReadBoolean(dialogue, "readonly_tool_batch_enabled", config.ReadOnlyToolBatchEnabled);
+                config.InterventionInquiryEnabled = ReadBoolean(dialogue, "intervention_inquiry_enabled", config.InterventionInquiryEnabled);
                 config.DialogueNoThinkFrequencyPenalty = dialogue.TryGetProperty("nothink_frequency_penalty", out var fp) && fp.TryGetDouble(out double pfp)
                     ? (float)Math.Clamp(pfp, 0.0, 1.0) : 0.22f;
                 config.DialogueNoThinkPresencePenalty = dialogue.TryGetProperty("nothink_presence_penalty", out var pp) && pp.TryGetDouble(out double ppp)
@@ -640,13 +760,13 @@ internal static partial class ConfigStore
                 config.SessionReadMethodsEnabled = ReadBoolean(methodConfig, "enabled", false);
             if (root.TryGetProperty("b1", out JsonElement b1) && b1.ValueKind == JsonValueKind.Object)
             {
-                config.B1ContinuityEnabled = ReadBoolean(b1, "enabled", false);
+                config.B1ContinuityEnabled = ReadBoolean(b1, "enabled", config.B1ContinuityEnabled);
                 config.B1ForegroundInlineWriteEnabled = ReadBoolean(b1, "foreground_inline_write_enabled", config.B1ForegroundInlineWriteEnabled);
                 config.B1MaterialPresentation = ReadString(b1, "material_presentation") ?? config.B1MaterialPresentation;
-                config.B1ProactiveReadOnlyEnabled = ReadBoolean(b1, "proactive_read_only_enabled", false);
+                config.B1ProactiveReadOnlyEnabled = ReadBoolean(b1, "proactive_read_only_enabled", config.B1ProactiveReadOnlyEnabled);
                 config.B1SharedActivityReadOnlyEnabled = ReadBoolean(b1, "shared_activity_read_only_enabled", false);
                 config.B1ReflectionEnabled = ReadBoolean(b1, "reflection_reconsideration_enabled",
-                    ReadBoolean(b1, "retrospective_development_enabled", false));
+                    ReadBoolean(b1, "retrospective_development_enabled", config.B1ReflectionEnabled));
             }
             if (root.TryGetProperty("review_context", out JsonElement reviewContext)
                 && reviewContext.ValueKind == JsonValueKind.Object)
@@ -1204,10 +1324,26 @@ internal static partial class ConfigStore
                     config.ActionSequenceMaxTotalMs = Math.Clamp(parsedMaxTotalMs, 3000, 60000);
                 }
             }
+            string personaSourceKind = "builtin_default";
+            bool inlinePromptConfigured = false;
             if (root.TryGetProperty("persona", out JsonElement persona)
                 && persona.ValueKind == JsonValueKind.Object)
             {
-                config.PersonaPrompt = ReadString(persona, "prompt") ?? config.PersonaPrompt;
+                if (persona.TryGetProperty("prompt", out JsonElement promptEl) && promptEl.ValueKind == JsonValueKind.String)
+                {
+                    string inlineText = (promptEl.GetString() ?? "").Trim();
+                    if (inlineText.Length > 0)
+                    {
+                        config.PersonaPrompt = inlineText;
+                        personaSourceKind = "inline_prompt";
+                        inlinePromptConfigured = true;
+                    }
+                    else
+                    {
+                        // Guard against empty "" wiping out DefaultPersonaPrompt.
+                        personaSourceKind = "empty_inline_fallback_builtin";
+                    }
+                }
                 config.PersonaFile = ReadString(persona, "file") ?? config.PersonaFile;
             }
             if (root.TryGetProperty("story", out JsonElement story)
@@ -1235,16 +1371,30 @@ internal static partial class ConfigStore
                         Math.Clamp(parsedRecallMaxChars, 1000, 16000);
                 }
             }
-            if (!string.IsNullOrWhiteSpace(config.PersonaFile))
+            bool personaFileConfigured = !string.IsNullOrWhiteSpace(config.PersonaFile);
+            bool personaFileExists = false;
+            if (personaFileConfigured)
             {
                 string personaPath = Path.IsPathRooted(config.PersonaFile)
                     ? config.PersonaFile
                     : Path.Combine(config.DataDirectory, config.PersonaFile);
-                if (File.Exists(personaPath))
+                personaFileExists = File.Exists(personaPath);
+                if (personaFileExists)
                 {
                     string custom = File.ReadAllText(personaPath, System.Text.Encoding.UTF8).Trim();
                     if (custom.Length > 0)
+                    {
                         config.PersonaPrompt = custom;
+                        personaSourceKind = "custom_file";
+                    }
+                    else if (!inlinePromptConfigured)
+                    {
+                        personaSourceKind = "empty_file_fallback_builtin";
+                    }
+                }
+                else if (!inlinePromptConfigured)
+                {
+                    personaSourceKind = "missing_file_fallback_builtin";
                 }
             }
             ReadSensoryConfig(config, root);
@@ -1252,6 +1402,11 @@ internal static partial class ConfigStore
             ReadTtsConfig(config, root);
             ReadWorkbenchConfig(config, root);
             ReadEmbodiedConfig(config, root);
+            RequestSendPermissions.CaptureProviderIdentity(config);
+            ApplyOpenAISelection(config);
+            ApplyChatGPTSelection(config);
+            PersonaSourceDiagnostics.RecordResolution(config, personaSourceKind, personaFileConfigured, personaFileExists);
+            return config;
         }
         catch
         {
@@ -1260,6 +1415,7 @@ internal static partial class ConfigStore
         RequestSendPermissions.CaptureProviderIdentity(config);
         ApplyOpenAISelection(config);
         ApplyChatGPTSelection(config);
+        PersonaSourceDiagnostics.RecordResolution(config, "config_error_fallback_builtin", false, false);
         return config;
     }
 
@@ -1331,6 +1487,7 @@ internal static partial class ConfigStore
         config.EmbodiedWebForageEnabled = ReadBoolean(emb, "web_forage_enabled", config.EmbodiedWebForageEnabled);
         config.EmbodiedStageActEnabled = ReadBoolean(emb, "stage_act_enabled", config.EmbodiedStageActEnabled);
         config.EmbodiedRoomEnabled = ReadBoolean(emb, "room_enabled", config.EmbodiedRoomEnabled);
+        config.EmbodiedRoomTrialEnabled = ReadBoolean(emb, "room_trial_enabled", config.EmbodiedRoomTrialEnabled);
         config.EmbodiedIdleLifeEnabled = ReadBoolean(emb, "idle_life_enabled", config.EmbodiedIdleLifeEnabled);
     }
 

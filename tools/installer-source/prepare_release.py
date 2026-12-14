@@ -15,7 +15,13 @@ def hosts(values):
  require(isinstance(values,list) and values and all(isinstance(x,str) and re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+',x) for x in values),'Exact HTTPS hosts required');return values
 def https(value,allowed):
  u=urllib.parse.urlsplit(value);require(u.scheme=='https' and not u.username and not u.password and not u.query and not u.fragment and (u.port is None or u.port==443) and u.hostname in hosts(allowed),'HTTPS source and exact host mismatch');return value
+def verify_voice():
+ src=(R/'src/VoicePackProvisioning.cs').read_text(encoding='utf-8-sig')
+ for field,rel in [('TtsWorkerHash','tts-worker/tts_worker.py'),('TtsVerifyHash','tts-worker/verify_runtime_files.py'),('SttWorkerHash','stt-worker/stt_worker.py'),('SttVerifyHash','stt-worker/verify_model_files.py'),('SttManifestHash','stt-worker/model-manifest.json')]:
+  m=re.findall(r'public\s+const\s+string\s+'+field+r'\s*=\s*"([0-9a-f]{64})"',src)
+  require(len(m)==1 and digest(SETUP/'optional'/rel)==m[0],'Bundled voice hash mismatch: '+field+' '+rel)
 def main():
+ verify_voice()
  p=argparse.ArgumentParser();p.add_argument('--profile',type=Path,default=R/'release-profile.json');a=p.parse_args();profile=json.loads(a.profile.read_text('utf8'));require(profile['schema']==1,'Unsupported release profile')
  version=profile['assembly_version'];require(re.fullmatch(r'\d+\.\d+\.\d+\.\d+',version) and all(int(x)<65536 for x in version.split('.')),'Four-part assembly version required')
  for n in ['installer_schema','config_schema','handoff_protocol']:require(type(profile[n]) is int and profile[n]>0,'Positive schema/protocol required')

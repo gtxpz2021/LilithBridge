@@ -7,7 +7,11 @@ namespace LilithBridge;
 // Public, bounded purpose text from an actual accepted MAIN tool call. It is
 // not private reasoning, user evidence, or a fabricated model reflect tag.
 internal sealed record MainRevisitOrigin(string RequestId, string UserEventId, string ToolCallId,
-    string Reason, ReflectionReasonBasis? Basis);
+    string Reason, ReflectionReasonBasis? Basis)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeCurrentMessage { get; init; }
+}
 
 internal sealed partial class MemoryStore
 {
@@ -20,17 +24,65 @@ internal sealed partial class MemoryStore
         return CaptureExplicitRevisitTarget(note.EventId) == target ? new(target, body, location) : null;
     }
 
+    internal string DescribeRecentRevisitAnnotationForNote(MemoryTurn note)
+    {
+        if (note == null || string.IsNullOrWhiteSpace(note.EventId)) return "";
+        lock (_experienceLock)
+        {
+            var saved = LoadReflectionWindow();
+            var completion = saved?.LastRevisitCompletion;
+            if (completion == null || !ValidRevisitCompletion(completion)
+                || !string.Equals(completion.Invocation.DataRoot, _root, StringComparison.OrdinalIgnoreCase)
+                || RevisitCompletionReferences(completion, DeletedReflectionSources()))
+                return "";
+            bool isTarget = completion.Invocation.Target.EventId == note.EventId;
+            bool isResult = completion.ResultIds.Contains(note.EventId);
+            if (!isTarget && !isResult) return "";
+            return completion.Outcome switch
+            {
+                "completed_with_output" when isResult => " [近期重看结果：这是当时留下的记录]",
+                "completed_with_output" when isTarget => " [近期重看结果：当时另有记录]",
+                "completed_no_output" => " [近期重看结果：本次没有留下新记录]",
+                "blocked" or "rejected" or "result_unavailable" => " [近期重看结果：本次未完成或结果不可用]",
+                _ => ""
+            };
+        }
+    }
+
     // The existing renderer supplies a complete labelled thought line. Merely
     // appearing in a permission footprint, an ID, or a truncated block is not a body.
     internal void CaptureRevisitBaseTargets(DialogueRequest request, string actualContext)
     {
         lock (_experienceLock)
         {
+            var lastCompletion = LoadReflectionWindow()?.LastRevisitCompletion;
+            // Bind only the exact rendered line from this preparation. A repeated
+            // sentence (including one quoted by the player) cannot renumber a note.
             var pool = request.MethodRuntimeSources.Concat(request.B1HostFootprint)
-                .Where(t => t.Kind == "reflection.note").DistinctBy(t => (t.EventId, SourceVersion("note", t))).ToArray();
-            request.RevisitBaseTargets = pool.Where(t => actualContext.Contains(DescribeThoughtVersion(t, pool), StringComparison.Ordinal))
+                .Where(t => t.Kind == "reflection.note")
+                .OrderByDescending(t => t.ProjectedThoughtLine.Length > 0)
+                .DistinctBy(t => (t.EventId, SourceVersion("note", t))).ToArray();
+            bool Shown(MemoryTurn t) => t.ProjectedThoughtLine.Length > 0
+                && actualContext.Contains(t.ProjectedThoughtLine, StringComparison.Ordinal);
+            request.ThoughtSourceHandles.Clear();
+            if (request.RequestConfig.CanExpandThoughtSources && request.ReviewToolEnabled && !request.IsAutonomousImpulse)
+                foreach (var group in pool.Where(t => t.ProjectedThoughtHandle.Length > 0 && Shown(t))
+                    .GroupBy(t => t.ProjectedThoughtHandle, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (group.Count() != 1) continue;
+                    var t = group.Single();
+                    if (RevisitVisibleTarget(t, t.Text, "current_context") is {} target)
+                        request.ThoughtSourceHandles.Add(group.Key, target.Target);
+                }
+            request.RevisitBaseTargets = pool.Where(t => t.ProjectedThoughtLine.Length > 0
+                    ? Shown(t) : actualContext.Contains(DescribeThoughtVersion(t, pool), StringComparison.Ordinal))
                 .Select(t => RevisitVisibleTarget(t, t.Text, "current_context:note=" + t.EventId))
-                .Where(t => t != null).Cast<ThoughtRevisitTarget>().ToArray();
+                .Where(t => t != null
+                    && !(lastCompletion != null
+                        && lastCompletion.Invocation.Target == t!.Target
+                        && lastCompletion.Invocation.Main?.UserEventId == request.UserEventId
+                        && lastCompletion.Outcome is "completed_no_output" or "completed_with_output"))
+                .Cast<ThoughtRevisitTarget>().ToArray();
         }
     }
 
@@ -55,6 +107,7 @@ internal sealed partial class MemoryStore
                         AddTarget(item.Turn, item.Turn.Text, location);
             foreach (var body in bodies) AddTarget(body.Turn, body.Text, "tool:" + callId);
             var basis = CaptureReflectionReasonSources(bodies.Where(b => b.Text.Length > 0).Select(b => b.Turn)
+                .Concat(outcome.LogicalMessage?.ActualSourceRecords ?? Array.Empty<MemoryTurn>())
                 .Concat(outcome.ThoughtRead?.Items.Select(i => i.Turn) ?? Array.Empty<MemoryTurn>())
                 .Concat(outcome.ThoughtRead?.AnchorTurn is {} anchor ? new[] { anchor } : Array.Empty<MemoryTurn>()),
                 Array.Empty<MethodSource>(), null, true);
@@ -65,10 +118,50 @@ internal sealed partial class MemoryStore
         }
     }
 
+    internal IReadOnlyList<MemoryTurn> ExpandThoughtSourceRecordsForHandle(string noteEventId)
+    {
+        if (string.IsNullOrWhiteSpace(noteEventId)) return Array.Empty<MemoryTurn>();
+        lock (_experienceLock)
+        {
+            var note = _reflectionNotes.Concat(_reflectionLessons).FirstOrDefault(t => t.EventId == noteEventId);
+            if (note == null || !IsMentionAllowed(note) || !IsNativeSupplyAllowed(note))
+                return Array.Empty<MemoryTurn>();
+            var ids = note.SourceEventIds.ToHashSet(StringComparer.Ordinal);
+            return GetExperienceValidationTurns()
+                .Where(t => ids.Contains(t.EventId) && IsMentionAllowed(t) && IsNativeSupplyAllowed(t))
+                .OrderBy(t => t.Timestamp).ThenBy(t => t.Sequence)
+                .Select(t => t.Copy())
+                .ToArray();
+        }
+    }
+
+    internal IReadOnlyList<MemoryTurn> GetPreviousSessionPermittedTurns(int maxTurns)
+    {
+        int cap = Math.Clamp(maxTurns, 1, 24);
+        lock (_experienceLock)
+        {
+            // Choose the session before filtering its bodies. A withheld session
+            // cannot silently turn the one before it into "last conversation".
+            var archive = GetExperienceValidationTurns(includeSuppressed: true)
+                .Where(t => t.SessionId.Length > 0 && t.SessionId != _sessionId
+                    && t.Role is "user" or "assistant" && t.DeliveryState is "received" or "delivered");
+            var previous = archive.MaxBy(t => (t.Timestamp, t.Sequence));
+            if (previous == null) return Array.Empty<MemoryTurn>();
+            var denied = SuppressedExperienceIds();
+            return archive.Where(t => t.SessionId == previous.SessionId && !denied.Contains(t.EventId)
+                    && t.Origin != LocalFallbackOrigin && IsMentionAllowed(t) && IsNativeSupplyAllowed(t))
+                .OrderBy(t => t.Timestamp).ThenBy(t => t.Sequence)
+                .TakeLast(cap)
+                .Select(t => t.Copy())
+                .ToArray();
+        }
+    }
+
     internal ReflectionRevisitInvocation MainRevisitInvocation(ThoughtRevisitChoice choice, string requestId,
         string userEventId, string toolCallId, ReflectionReasonBasis? basis) =>
         new(MainRevisitEntry, requestId, DateTimeOffset.UtcNow, _root, _sessionId, choice.Target,
-            new(requestId, userEventId, toolCallId, choice.Reason, basis));
+            new(requestId, userEventId, toolCallId, choice.Reason, basis)
+            { IncludeCurrentMessage = choice.IncludeCurrentMessage });
 
     private static bool ValidMainRevisitOrigin(MainRevisitOrigin r) => r != null
         && !string.IsNullOrWhiteSpace(r.RequestId) && r.RequestId.Length <= 256

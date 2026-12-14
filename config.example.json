@@ -5,14 +5,33 @@
     "model": "YOUR_MODEL_NAME"
   },
   "pacing_preset": "balanced",
+  "meta": {
+    "daily_defaults_version": 1
+  },
   "b1": {
     "enabled": true,
     "reflection_reconsideration_enabled": true,
     "proactive_read_only_enabled": true
   },
+  "memory": {
+    "derived_write_enabled": true
+  },
+  "review_context": {
+    "mode": "on_demand",
+    "max_records": 6
+  },
   "dialogue": {
     "expression_yield_tool_enabled": false,
-    "revisit_thought_tool_enabled": false,
+    "history_arrangement_mode": "preserve_turns",
+    "previous_session_ondemand_enabled": true,
+    "thought_source_expansion_enabled": true,
+    "revisit_thought_tool_enabled": true,
+    "retrospective_lessons_enabled": true,
+    "persisted_self_draft_enabled": true,
+    "sealed_encounter_enabled": true,
+    "intervention_inquiry_enabled": true,
+    "readonly_tool_batch_enabled": true,
+    "proactive_scoped_read_enabled": true,
     "afterbeat": {
       "enabled": true,
       "min_turn_gap": 5,
@@ -32,6 +51,7 @@
     "web_forage_enabled": true,
     "stage_act_enabled": true,
     "room_enabled": true,
+    "room_trial_enabled": true,
     "idle_life_enabled": true
   },
   "semantic_recall": {
@@ -42,7 +62,7 @@
     "index_directory": "semantic-recall-index"
   },
   "vision": {
-    "enabled": false,
+    "enabled": true,
     "save_frames": false
   },
   "shared_activity": {

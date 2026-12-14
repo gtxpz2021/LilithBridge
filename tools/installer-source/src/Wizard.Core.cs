@@ -36,7 +36,7 @@ namespace LilithSetup
     public static class WizardCore
     {
         public const bool PreviewChannel = true;
-        public const int InstallerSchema = 18, SupportedConfigSchema = 1;
+        public const int InstallerSchema = 19, SupportedConfigSchema = 1;
         public static ReleaseUpdate CheckUpdate(CancellationToken cancel)
         {
             TrustedDownloads.UsePlatformTls();
@@ -161,9 +161,13 @@ namespace LilithSetup
                 bool changedConsole = ConsoleStartupSettings.Apply(game);
                 Say(report, "console", "done", changedConsole ? "已关闭启动日志控制台；其他加载器设置保持原样" : "启动日志控制台已关闭；文件日志设置保持原样", 19);
             }
-            Say(report, "loader", host.CanInstall ? "done" : "waiting", host.CanInstall ? "游戏运行文件检查通过" : "等待游戏完成首次初始化", 20);
-            if (host.State == "PendingFirstRun" || host.State == "PendingRegeneration")
-            { result.State = "WaitingForGame"; result.Message = "加载器已准备，尚未完成安装。请主动启动所选目录中的游戏，等待加载器完成准备后退出，再点“继续安装”。窗口可以保持打开。"; return result; }
+            Say(report, "loader", host.CanInstall ? "done" : "working", host.CanInstall ? "游戏运行文件检查通过" : "正在检查游戏接口", 20);
+            string wait = WaitForInterop(host,game,cache);
+            if (wait.Length != 0)
+            {
+                Say(report,"loader","waiting",wait,20);
+                result.State="WaitingForGame"; result.Message=wait; return result;
+            }
             SetupCore.Require(host.CanInstall, "LBINSTALL_HOST_" + host.State);
             Say(report, "check", "done", host.InteropFresh ? "游戏接口检查通过" : "所需接口仍满足；加载器将在启动时按需刷新运行文件", 22);
             cancel.ThrowIfCancellationRequested();
@@ -311,12 +315,38 @@ namespace LilithSetup
             string voiceDone = result.VoiceVerified ? "\r\n本地语音包（莉莉丝 TTS 语音播报 + F8 按住说话）已启用并配置就绪。" : "";
             result.Message = LoginGuidance.Completion(options.KeepService, hasKey) + voiceDone + "\r\n" + StorySetup.Result(snapshot, new EditRequest{ConfigureStory=options.ConfigureBundledStory,SwitchExistingStory=options.SwitchExistingStory,AllowStoryModelData=options.AllowStoryModelData,StoryFile=Path.Combine(context.DataRoot,"private-story/first-game.collection.jsonl")}) + BuildInfo.Feedback(context) + "游戏内效果仍需实际启动确认。"; return result;
         }
+        internal static string WaitForInterop(HostCapabilityReport host, string game, string cache)
+        {
+            string key;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                key = BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(game).TrimEnd('\\').ToUpperInvariant()))).Replace("-", "");
+            string marker = WizardProvisioning.PathIn(cache,"interop-recheck-"+key+".txt");
+            SetupCore.NoReparse(marker);
+            if (host.State != "PendingRegeneration" && host.State != "PendingFirstRun")
+            {
+                if (host.CanInstall && File.Exists(marker)) File.Delete(marker);
+                return "";
+            }
+            string detail = String.Join("\r\n",host.Warnings);
+            if (File.Exists(marker) && File.ReadAllText(marker) == host.State)
+                throw new InvalidOperationException("LBWIZ_INTEROP_RECHECK_FAILED", new Exception(detail));
+            Directory.CreateDirectory(cache);
+            File.WriteAllText(marker,host.State);
+            return detail + "\r\n请启动所选游戏，等待 BepInEx 完成接口生成并正常退出，再点“继续安装”。复检仍失败时请检查其他模组和加载器版本。";
+        }
+
         public static string Explain(Exception error)
         {
             if (error is OperationCanceledException) return "已停止。完成并核验的组件会保留，重新开始时会检查并复用。";
             if (error is WebException) { var detail = NetworkDiagnostics.Error(error); if ((string)detail["category"] == "windows_schannel_credentials_unavailable") return "Windows HTTPS 当前运行上下文的安全凭证不可用（0x8009030E），下载尚未完成。可以运行包内无 Key 网络诊断入口一次核对，或选择离线包目录；已核验文件会复用。"; return "国内镜像及官方来源未能完成本项下载。请检查网络后点“重新检查并继续”；已核验资源和可续传的下载会复用。安全校验保持启用，不保证所有网络均可连接。"; }
             if (error is UnauthorizedAccessException) return "当前目录没有写入权限。请使用可写的独立游戏目录，或检查系统给出的权限提示。";
             string code = SetupCore.SafeError(error);
+            if (error.Message=="LBWIZ_INTEROP_RECHECK_FAILED")
+                return "复检仍未通过，已停止安装。请先备份游戏和模组，检查 BepInEx 日志及其他模组的加载器版本，或用干净的独立游戏目录安装。没有清理已有文件。\r\n" + (error.InnerException == null ? "" : error.InnerException.Message);
+            if (code=="LBWIZ_BUNDLED_FILE_CHANGED") return "安装包自带的语音脚本或清单校验失败。请重新获取同版本完整安装包，不要混用不同版本的文件。";
+            if (code=="LBINSTALL_SELECT_CORRECT_LILITH_HOST_FIRST") return "未识别到正确的莉莉丝游戏目录。请选择包含 Lilith.exe 和完整游戏数据的原始目录。";
+            if (code=="LBINSTALL_HOST_ConfirmedIncompatible") return "加载器架构或游戏接口与插件不兼容。请核对游戏版本和 x64 BepInEx，保留已有模组备份。";
+            if (code=="LBINSTALL_HOST_NeedsHostReview") return "无法核验游戏接口。请检查 BepInEx 日志及加载器版本，必要时改用独立游戏目录。";
             if (code == "LBINSTALL_HOST_InteropGenerationDisabled") return "游戏接口缓存缺失或已过期，但加载器自动生成已关闭。请在 BepInEx/config/BepInEx.cfg 的 IL2CPP 设置中启用 UpdateInteropAssemblies，启动所选游戏完成生成并正常退出，再重新检查。现有设置、缓存和用户数据未删除。";
             if (code == "LBINSTALL_HOST_NeedsInteropConfiguration") return "加载器的接口生成配置存在歧义或使用了未验证的 metadata/interop 路径。请保留原配置和缓存，核对标准生成路径后重新检查；本次未替换插件。";
             if (code == "LBWIZ_CONSOLE_CONFIG_AMBIGUOUS" || code == "LBWIZ_CONSOLE_CONFIG_CHANGED") return "启动日志设置存在重复或已发生变化，已停止自动处理。请保留 BepInEx/config 下的配置与备份，再重新核对；现有游戏存档未修改。";

@@ -182,6 +182,8 @@ internal sealed partial class MemoryStore
                 Importance = 1, Strength = 1, LastDecayAt = DateTimeOffset.UtcNow
             };
             _autonomous.Add(boundary);
+            _b1ResolutionMemo.Clear();
+            _b1FoundMemo.Clear();
             if (!SaveList("v4-native-autonomous-memory.json", _autonomous))
             {
                 _autonomous.Clear(); _autonomous.AddRange(backup);

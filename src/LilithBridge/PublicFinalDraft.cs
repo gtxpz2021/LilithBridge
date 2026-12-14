@@ -138,7 +138,23 @@ internal sealed class PublicFinalDraft
         var expression=_work.FinalProgressSnapshot(_segment);
         var checkpoint=new PublicFinalCheckpoint(GenerationId,++_revision,state,ready.Count,_work.FinalProgressChunks(_segment),_reason);
         var saved=_store.CapturePublicExpression(_generation,expression,_work.Outcome,checkpoint,_sources);
-        if(!saved.Succeeded){_work.FreezeFinalProgress(_segment);return false;}
+        if(!saved.Succeeded)
+        {
+            if(LatestKey.Length==0&&_work.FinalProgressCommitted(_segment).Through==0)
+            {
+                _work.WithholdUnpublished(_segment);
+                _segment="";
+            }
+            else
+            {
+                _work.FreezeFinalProgress(_segment);
+            }
+            string code = saved.Reason is { Length: > 0 and <= 80 } && saved.Reason.All(c => c is >= 'a' and <= 'z' or '_')
+                ? saved.Reason : "other";
+            NativeEventLog.Trace("public_final.checkpoint_failed", "mod", "system", "checkpoint rejected",
+                $"reason={code};state={state};revision={_revision};chars={body.Length}");
+            return false;
+        }
         _work.ReplaceProgressArchive(_segment,_store,saved.Key);LatestKey=saved.Key;
         _body=body;_ready.Clear();_ready.AddRange(ready);_through=through;
         _work.FlushArchive();return true;

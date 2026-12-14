@@ -36,27 +36,17 @@ internal sealed partial class BridgeController
             _characterFocusLeaseUntil = -1f;
             return;
         }
-        if (isGameForeground)
+        bool mouseDown = NativeInput.IsKeyDown(KeyCode.Mouse0) || NativeInput.IsKeyDown(KeyCode.Mouse1)
+            || NativeInput.IsKeyDown(KeyCode.Mouse2);
+        bool outsideClick = !isGameForeground && mouseDown && !_inputField.ContainsPointer(Input.mousePosition)
+            && !TransparentWindowNew.IsCursorOverCharacter;
+        if (!DialogueUiFocus.RetainLease(isGameForeground, _leaseExternalForegroundHwnd,
+            NativeInput.GetForegroundWindowHandle(), outsideClick))
         {
+            _characterFocusLeaseUntil = -1f;
             _leaseExternalForegroundHwnd = IntPtr.Zero;
-            return;
         }
-        bool pointerOutsideLilithAndUi = !overlayActive && !BlocksNativePointerInput;
-        if (pointerOutsideLilithAndUi
-            && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)
-                || NativeInput.IsKeyDown(KeyCode.Mouse0) || NativeInput.IsKeyDown(KeyCode.Mouse1)))
-        {
-            _characterFocusLeaseUntil = -1f;
-            return;
-        }
-        IntPtr currentFg = NativeInput.GetForegroundWindowHandle();
-        if (pointerOutsideLilithAndUi
-            && currentFg != IntPtr.Zero
-            && _leaseExternalForegroundHwnd != IntPtr.Zero
-            && currentFg != _leaseExternalForegroundHwnd)
-        {
-            _characterFocusLeaseUntil = -1f;
-        }
+        else if (isGameForeground) _leaseExternalForegroundHwnd = IntPtr.Zero;
     }
 
     [HideFromIl2Cpp]
@@ -185,7 +175,8 @@ internal sealed partial class BridgeController
         // Settings UI changes must apply to the very next submission, not a later reload tick.
         _config = ConfigStore.Load();
         // Auto-detect a pasted local image/small text file path if no chip was already attached.
-        if (attachment == null && ChatAttachmentLoader.TryExtractPathFromUserInput(text, out string detectedPath, out string remaining))
+        // Never allow AI-authored stage choice labels to trigger local file reads or slash commands.
+        if (!isStageChoiceClick && attachment == null && ChatAttachmentLoader.TryExtractPathFromUserInput(text, out string detectedPath, out string remaining))
         {
             if (ChatAttachmentLoader.TryLoadFile(detectedPath, _config, out PendingChatAttachment? pathAttachment, out string pathError)
                 && pathAttachment != null)
@@ -200,10 +191,25 @@ internal sealed partial class BridgeController
                 return;
             }
         }
+        // A normal text attachment has a visible name and an independently
+        // readable body. A caption never doubles as a command or goes to the desk.
+        bool sealedFile = !isStageChoiceClick && _config.SealedEncounterEnabled
+            && attachment?.Kind == ChatAttachmentKind.TextFile;
+        if (sealedFile)
+        {
+            var placed = EncounterSubmission.Stage(DataPaths.Root(), text, attachment!);
+            if (placed.Error.Length != 0)
+            {
+                _inputField.StageReplyFailure(text, true, placed.Error);
+                return;
+            }
+            text = placed.PublicText;
+            attachment = null;
+        }
         // Preserve the submitted words; command/lookup normalization belongs
         // to its own consumers, not to the archived or outbound user body.
         if (string.IsNullOrWhiteSpace(text) && attachment == null) return;
-        if (attachment == null)
+        if (!isStageChoiceClick && !sealedFile && attachment == null)
         {
             string cmd = text.Trim();
             if (string.Equals(cmd, "/room", StringComparison.OrdinalIgnoreCase)
@@ -249,20 +255,21 @@ internal sealed partial class BridgeController
         // Formal nonempty input, never opening/draft/IME, transfers ownership.
         NativeStateInspector.NotifyPlayerInteraction();
         NotifyPlayerActivityForEmbodiedVerbs("player_submit", isFormalSubmission: true);
-        string stageFeedback = ConsumeEmbodiedStageContext(isFormalPlayerSubmission: true);
+        string stageFeedback = ConsumeEmbodiedStageContext(isFormalPlayerSubmission: true, userText: text);
         if (stageFeedback.Length > 0)
             extraContext = extraContext.Length > 0 ? extraContext + Environment.NewLine + stageFeedback : stageFeedback;
         CancelPendingDialogue(preserveReview:true);
         ValidPlayerSubmission();
         CancelAiSpeech("input_submit");
-        _proactiveRequest=false;_pendingProactiveReason=null;
+        _proactiveRequest=false;_activeProactiveKind="";_pendingProactiveReason=null;
         if (!skipProfileCapture && !isStageChoiceClick)
             _memory.CaptureProfile(text);
         MemoryTurn? userTurn;
         using(PreparationTiming.Measure("input.archive"))userTurn=_memory.AddHistory("user",text);
         PreparationTiming.Current?.Mark("input.archived");
         _reviewHandoff.Trim(_memory,_config);
-        if(TryHandleMemoryCommand(userTurn,out var memoryOutcome))return;
+        UserMemoryOperationResult? memoryOutcome = null;
+        if (!isStageChoiceClick && TryHandleMemoryCommand(userTurn, out memoryOutcome)) return;
         bool reusedUserTurn = _sessionState.LastUserEventId.Length > 0 && userTurn != null && _sessionState.LastUserEventId == userTurn.EventId;
         _sessionState.LastUserText=text;_sessionState.LastUserEventId=userTurn?.EventId??"";
         if (!reusedUserTurn)

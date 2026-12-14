@@ -25,7 +25,9 @@ internal sealed partial class DeepSeekClient
                 {
                     target = new { type = "string",
                         description = "本轮上下文末尾列出的短编号，例如 #1。" },
-                    reason = new { type = "string", minLength = 1, maxLength = 600 }
+                    reason = new { type = "string", minLength = 1, maxLength = 600 },
+                    include_current_message = new { type = "boolean",
+                        description = "若要对照玩家本次聊天原话，填 true。省略时只重看旧依据。reason 是重看缘由，不能代替原话。" }
                 }, required = new[] { "target", "reason" }, additionalProperties = false
             }
         }
@@ -58,21 +60,25 @@ internal sealed partial class DeepSeekClient
             using var document = JsonDocument.Parse(json); var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
             var props = root.EnumerateObject().ToArray();
-            if (props.GroupBy(p => p.Name).Any(g => g.Count() != 1) || props.Any(p => p.Value.ValueKind != JsonValueKind.String))
+            if (props.GroupBy(p => p.Name).Any(g => g.Count() != 1)
+                || props.Any(p => p.Name == "include_current_message"
+                    ? p.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+                    : p.Value.ValueKind != JsonValueKind.String))
                 return null;
             if (!root.TryGetProperty("reason", out var reasonEl)) return null;
             string reason = reasonEl.GetString()!;
             if (string.IsNullOrWhiteSpace(reason) || reason.Length > 600) return null;
 
             // Preferred single-turn short handle (#1..#N): C# restores full EventId + SHA256.
-            if (props.Length == 2 && root.TryGetProperty("target", out var targetEl))
+            bool hasCurrent = root.TryGetProperty("include_current_message", out var current);
+            if (props.Length == (hasCurrent ? 3 : 2) && root.TryGetProperty("target", out var targetEl))
             {
                 string target = (targetEl.GetString() ?? "").Trim();
                 error = "target_not_offered_for_this_http";
                 if (!target.StartsWith('#') || !int.TryParse(target[1..], out int index)
                     || index < 1 || index > offered.Length)
                     return null;
-                error = ""; return new(offered[index - 1].Target, reason);
+                error = ""; return new(offered[index - 1].Target, reason) { IncludeCurrentMessage = hasCurrent && current.GetBoolean() };
             }
 
             // Legacy compatibility: accept exact (history_ref, version, reason) if directly passed.
@@ -91,8 +97,17 @@ internal sealed partial class DeepSeekClient
         IReadOnlyList<RejectedToolCall>? extras, ApiResult envelope)
     {
         var request = envelope.DialogueRequest!;
-        if (envelope.NativeToolOffer?.RevisitTargets is not { Length: > 0 } offered)
+        if (envelope.NativeToolOffer?.RevisitDeclared != true)
             return RejectCompletion(envelope, "rejected_revisit_action", "Thought revisit was not declared for this HTTP");
+        var offered = envelope.NativeToolOffer.RevisitTargets ?? Array.Empty<ThoughtRevisitTarget>();
+        if (offered.Length == 0)
+        {
+            if (!request.CanExecuteNativeTool) return RejectCompletion(envelope, "attempt_limit", "No continuation budget remains");
+            envelope.PendingNativeCall = new(NativeToolKind.RevisitAction, id, message.Clone(),
+                Error: "no_qualified_target_in_current_context", RejectedExtras: extras, Revisit: null);
+            envelope.Response.Outcome = "accepted_tool_call_invalid";
+            return "";
+        }
         var choice = ParseRevisitAction(arguments, offered, out string error);
         if (!request.CanExecuteNativeTool) return RejectCompletion(envelope, "attempt_limit", "No continuation budget remains");
         envelope.PendingNativeCall = new(NativeToolKind.RevisitAction, id, message.Clone(), Error: error,

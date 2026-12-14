@@ -51,7 +51,7 @@ internal sealed partial class MemoryStore
         {
             var current=B1Turn(r.Kind,r.EventId);
             bool permitted=current!=null&&SemanticTextHash(current.Text)==r.Hash&&!IsExperienceSuppressed(r.EventId)
-                &&IsMentionAllowed(current)&&IsNativeSupplyAllowed(current)&&!SuppressedTextMatches(current.Text);
+                &&IsMentionAllowed(current)&&IsNativeSupplyAllowed(current)&&!SuppressedTextMatches(current.Text,current.Timestamp);
             if(permitted)continue;
             // Inspect actual, locatable ID/full-body evidence, never infer that
             // every assistant message is contaminated because a model saw B1.

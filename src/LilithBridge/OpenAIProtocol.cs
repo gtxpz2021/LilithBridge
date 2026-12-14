@@ -232,7 +232,10 @@ internal static class OpenAIProtocol
         if(type is "response.completed" or "response.incomplete" or "response.failed" or "error")
         {
             if(d!=null){d.TerminalEvent=type;d.BodyComplete=true;d.BodyCompleteMs=now;}
-            if(doc.RootElement.TryGetProperty("response",out var terminal))CaptureMetadata(terminal,envelope);
+            if(doc.RootElement.TryGetProperty("response",out var terminal) && terminal.ValueKind==JsonValueKind.Object)
+                CaptureMetadata(terminal,envelope);
+            else if(doc.RootElement.TryGetProperty("error",out var nested) && nested.ValueKind==JsonValueKind.Object)
+                CaptureError(nested,envelope);
             else CaptureError(doc.RootElement,envelope);
         }
         if (type == "response.completed")
@@ -253,6 +256,8 @@ internal static class OpenAIProtocol
         {
             if (d?.ApiErrorCode is "subscription_sharing_usage_limit_exceeded" or "subscription_sharing_usage_unavailable")
                 throw new OpenAIProtocolException("chatgpt_usage_limit", "ChatGPT 计划用量不可用或达到限制；请打开模型设置中的 Manage usage。没有改用付费 API。");
+            if (string.IsNullOrEmpty(d?.ApiErrorCode) && d?.ApiErrorType == "rate_limit_error")
+                throw new OpenAIProtocolException("openai_rate_limit", "OpenAI 返回速率或配额限制错误；未盲重发或改用其他账户。");
             throw new OpenAIProtocolException("openai_stream_error", "OpenAI 返回流式错误；请检查账户额度、模型权限及所选参数");
         }
         // Deltas and reasoning are never delivered before terminal validation.

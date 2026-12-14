@@ -286,6 +286,13 @@ internal sealed partial class ReviewHandoff
             int nextOffset = Int("next_offset");
             if (nextOffset <= 0) nextOffset = Int("next_offset_utf16");
             int nextBeforeRev = Int("next_before_revision");
+            if (nextCursor.Length == 0 && root.TryGetProperty("next_locator", out var nl) && nl.ValueKind == JsonValueKind.Object)
+            {
+                if (nl.TryGetProperty("history_cursor", out var hlc) && hlc.ValueKind == JsonValueKind.String)
+                    nextCursor = hlc.GetString() ?? "";
+                if (nextOffset <= 0 && nl.TryGetProperty("offset", out var nlo) && nlo.ValueKind == JsonValueKind.Number && nlo.TryGetInt32(out int lo) && lo > 0)
+                    nextOffset = lo;
+            }
             string sourceRef = args.SourceRefs.Count == 1 ? args.SourceRefs[0] : "";
             if (nextOffset <= 0 && root.TryGetProperty("records", out var recs) && recs.ValueKind == JsonValueKind.Array && recs.GetArrayLength() == 1)
             {
@@ -298,6 +305,13 @@ internal sealed partial class ReviewHandoff
                         sourceRef = sr.GetString() ?? "";
                     if (nextCursor.Length == 0 && first.TryGetProperty("next_cursor", out var rnc) && rnc.ValueKind == JsonValueKind.String)
                         nextCursor = rnc.GetString() ?? "";
+                    if (first.TryGetProperty("next_locator", out var rnl) && rnl.ValueKind == JsonValueKind.Object)
+                    {
+                        if (nextCursor.Length == 0 && rnl.TryGetProperty("history_cursor", out var rhc) && rhc.ValueKind == JsonValueKind.String)
+                            nextCursor = rhc.GetString() ?? "";
+                        if (nextOffset <= 0 && rnl.TryGetProperty("offset", out var rho) && rho.ValueKind == JsonValueKind.Number && rho.TryGetInt32(out int ro) && ro > 0)
+                            nextOffset = ro;
+                    }
                 }
             }
             bool hasMore = nextCursor.Length > 0 || nextOffset > 0 || nextBeforeRev > 0;
@@ -430,9 +444,11 @@ internal sealed partial class MemoryStore
         _mentionReadPolicy.Value=null;_nativeDialoguePolicy.Value=null;
         try
         {
-            using var mention=BeginMentionRequest(request.ReviewCurrentText,true);
-            using var native=BeginNativeDialogueRequest(request.ReviewCurrentText,true,request.B1ReadConfig);
-            return B1ProtocolInputsPermitted(request,request.ReviewCurrentText)
+            bool playerDirected = !request.IsAutonomousImpulse;
+            using var mention=BeginMentionRequest(request.ReviewCurrentText,playerDirected);
+            using var native=BeginNativeDialogueRequest(request.ReviewCurrentText,playerDirected,request.B1ReadConfig);
+            return (playerDirected ? B1ProtocolInputsPermitted(request,request.ReviewCurrentText)
+                    : OrdinaryReviewInputsPermitted(request))
                 &&MethodSourcesPermitted(request.ReviewDerivedMethodSources,request)
                 &&request.ReviewSuppliedText.All(t=>IsMentionTextAllowed(t)&&!SuppressedTextMatches(t));
         }

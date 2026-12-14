@@ -12,5 +12,11 @@ internal static class DialogueUiFocus
         bool overlay,
         bool uiOpen,
         bool recentCharacterInteraction)
-        => nativeForeground || unityFocus || (!uiOpen && (overlay || recentCharacterInteraction));
+        => nativeForeground || unityFocus || recentCharacterInteraction;
+
+    // A no-activate window can retain an explicit click only while the same
+    // external HWND remains foreground. Hover never creates a keyboard claim.
+    internal static bool RetainLease(bool gameForeground, System.IntPtr issuedAgainst,
+        System.IntPtr foreground, bool outsideClick)
+        => !outsideClick && (gameForeground || (issuedAgainst != System.IntPtr.Zero && issuedAgainst == foreground));
 }

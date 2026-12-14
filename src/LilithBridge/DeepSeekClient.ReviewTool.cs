@@ -20,7 +20,8 @@ internal sealed record ReviewToolOutcome(string Json, int ModelRequests, int Pro
     [property: System.Text.Json.Serialization.JsonIgnore] B1ExactReviewPage? ExactB1Read = null,
     [property: System.Text.Json.Serialization.JsonIgnore] RevisitReadPacket? RevisitRead = null,
     [property: System.Text.Json.Serialization.JsonIgnore] ThoughtReadPacket? ThoughtRead = null,
-    [property: System.Text.Json.Serialization.JsonIgnore] B1DirectoryPacket? B1Directory = null);
+    [property: System.Text.Json.Serialization.JsonIgnore] B1DirectoryPacket? B1Directory = null,
+    [property: System.Text.Json.Serialization.JsonIgnore] PaperReadPacket? PaperRead = null);
 
 // The child payload's immutable permission footprint, independent of main-owner
 // cancellation. An authorized read may finish under its own operation lifetime.
@@ -47,6 +48,8 @@ internal sealed class ReviewSourceSnapshot
     private readonly RevisitReadPacket? _revisit;
     private readonly ThoughtReadPacket? _thoughtRead;
     private readonly B1DirectoryPacket? _b1Directory;
+    private readonly PaperReadPacket? _paperRead;
+    private readonly PaperTraceStore? _paperStore;
     private readonly B1ExactReviewPage? _exactB1;
     private readonly LogicalMessageReadPacket? _logicalMessage;
     private readonly ContextDiscoverySnapshot? _contextDiscovery;
@@ -57,9 +60,9 @@ internal sealed class ReviewSourceSnapshot
     internal bool HasLogicalMessage => _logicalMessage != null || _contextDiscovery != null || _experienceTraversal != null || _nextTransfer?.HasLogicalMessage == true;
     internal bool HasExactB1=>_exactB1!=null||_nextTransfer?.HasExactB1==true;
     internal bool HasDayArtifacts=>_dayArtifacts!=null||_nextTransfer?.HasDayArtifacts==true;
-    internal bool HasChatHistory => _chatHistory != null || _legacyArchive != null || _dayArtifacts != null || _revisit != null || _thoughtRead != null || _b1Directory != null || _nextTransfer?.HasChatHistory == true;
+    internal bool HasChatHistory => _chatHistory != null || _legacyArchive != null || _dayArtifacts != null || _revisit != null || _thoughtRead != null || _b1Directory != null || _paperRead != null || _nextTransfer?.HasChatHistory == true;
     internal ReviewSourceSnapshot(BridgeConfig config,DialogueRequest request,MemoryStore store,
-        string text,IReadOnlyList<MemoryTurn> records,MethodSource[] derived,MethodOffer? offer,ChatHistoryPacket? chatHistory=null,LegacyArchivePacket? legacyArchive=null,DayArtifactReadPacket? dayArtifacts=null,B1ExactReviewPage? exactB1=null,LogicalMessageReadPacket? logicalMessage=null,ContextDiscoverySnapshot? contextDiscovery=null,ExperienceTraversalPage? experienceTraversal=null,RevisitReadPacket? revisit=null,ThoughtReadPacket? thoughtRead=null,B1DirectoryPacket? b1Directory=null)
+        string text,IReadOnlyList<MemoryTurn> records,MethodSource[] derived,MethodOffer? offer,ChatHistoryPacket? chatHistory=null,LegacyArchivePacket? legacyArchive=null,DayArtifactReadPacket? dayArtifacts=null,B1ExactReviewPage? exactB1=null,LogicalMessageReadPacket? logicalMessage=null,ContextDiscoverySnapshot? contextDiscovery=null,ExperienceTraversalPage? experienceTraversal=null,RevisitReadPacket? revisit=null,ThoughtReadPacket? thoughtRead=null,B1DirectoryPacket? b1Directory=null,PaperReadPacket? paperRead=null)
     {
         _store=store;_derived=derived.Distinct().ToArray();_records=records.Select(t=>t.Copy()).ToArray();
         _text=text;_query=request.ReviewCurrentText;_root=DataPaths.Root();
@@ -71,7 +74,7 @@ internal sealed class ReviewSourceSnapshot
         _methodTracked=offer!=null||_derived.Length>0;
         _capability=request.MethodCapability;_generation=offer?.CapabilityGeneration??request.MethodCapabilityGeneration;
         _methods=offer?.Owner??request.MethodOwner;_epoch=request.MethodProtocolEpoch??offer?.Epoch;
-        _workChecks=request.StorySupplyChecks.ToArray();_chatHistory=chatHistory;_legacyArchive=legacyArchive;_dayArtifacts=dayArtifacts;_revisit=revisit;_thoughtRead=thoughtRead;_b1Directory=b1Directory;_exactB1=exactB1;_logicalMessage=logicalMessage;_contextDiscovery=contextDiscovery;_experienceTraversal=experienceTraversal;_historyOwner=chatHistory==null&&legacyArchive==null&&dayArtifacts==null&&logicalMessage==null&&contextDiscovery==null&&experienceTraversal==null&&revisit==null&&thoughtRead==null&&b1Directory==null?null:request;
+        _workChecks=request.StorySupplyChecks.ToArray();_chatHistory=chatHistory;_legacyArchive=legacyArchive;_dayArtifacts=dayArtifacts;_revisit=revisit;_thoughtRead=thoughtRead;_b1Directory=b1Directory;_paperRead=paperRead;_paperStore=request.PaperTraces;_exactB1=exactB1;_logicalMessage=logicalMessage;_contextDiscovery=contextDiscovery;_experienceTraversal=experienceTraversal;_historyOwner=chatHistory==null&&legacyArchive==null&&dayArtifacts==null&&logicalMessage==null&&contextDiscovery==null&&experienceTraversal==null&&revisit==null&&thoughtRead==null&&b1Directory==null&&paperRead==null?null:request;
     }
     private ReviewSourceSnapshot(ReviewSourceSnapshot origin,DialogueRequest request,string text,ReviewSourceSnapshot? next,
         ReviewProcess? operation,DateTimeOffset? deadline)
@@ -81,7 +84,7 @@ internal sealed class ReviewSourceSnapshot
         _configuration=origin._configuration;_operation=operation;_operationDeadline=deadline;_authorized=request.ReviewAuthorizedTurn;
         _methodTracked=origin._methodTracked;_capability=origin._capability;_generation=origin._generation;
         _methods=origin._methods;_epoch=origin._epoch;_nextTransfer=next;
-        _workChecks=origin._workChecks;_chatHistory=origin._chatHistory;_legacyArchive=origin._legacyArchive;_dayArtifacts=origin._dayArtifacts;_revisit=origin._revisit;_thoughtRead=origin._thoughtRead;_b1Directory=origin._b1Directory;_exactB1=origin._exactB1;_logicalMessage=origin._logicalMessage;_contextDiscovery=origin._contextDiscovery;_experienceTraversal=origin._experienceTraversal;_historyOwner=origin._chatHistory==null&&origin._legacyArchive==null&&origin._dayArtifacts==null&&origin._logicalMessage==null&&origin._contextDiscovery==null&&origin._experienceTraversal==null&&origin._revisit==null&&origin._thoughtRead==null&&origin._b1Directory==null?null:request;
+        _workChecks=origin._workChecks;_chatHistory=origin._chatHistory;_legacyArchive=origin._legacyArchive;_dayArtifacts=origin._dayArtifacts;_revisit=origin._revisit;_thoughtRead=origin._thoughtRead;_b1Directory=origin._b1Directory;_paperRead=origin._paperRead;_paperStore=origin._paperStore??request.PaperTraces;_exactB1=origin._exactB1;_logicalMessage=origin._logicalMessage;_contextDiscovery=origin._contextDiscovery;_experienceTraversal=origin._experienceTraversal;_historyOwner=origin._chatHistory==null&&origin._legacyArchive==null&&origin._dayArtifacts==null&&origin._logicalMessage==null&&origin._contextDiscovery==null&&origin._experienceTraversal==null&&origin._revisit==null&&origin._thoughtRead==null&&origin._b1Directory==null&&origin._paperRead==null?null:request;
     }
     private static ReviewSourceSnapshot[] Flatten(IEnumerable<ReviewSourceSnapshot?> snapshots)
     {
@@ -144,7 +147,7 @@ internal sealed class ReviewSourceSnapshot
         // Operation stop/deadline/scope remain local. No parent IsCancelled gate.
         bool ScopePermitted()=>workAllowed&&_root==DataPaths.Root()&&_session==_store.ReviewSessionIdentity
             &&_configRoot==config.DataDirectory
-            &&(_chatHistory==null&&_legacyArchive==null&&_dayArtifacts==null&&_revisit==null&&_thoughtRead==null&&_b1Directory==null||_capability?.Permits(_generation)==true)
+            &&(_chatHistory==null&&_legacyArchive==null&&_dayArtifacts==null&&_revisit==null&&_thoughtRead==null&&_b1Directory==null&&_paperRead==null||_capability?.Permits(_generation)==true)
             &&(_historyOwner==null || !_historyOwner.IsCancelled
                 &&ReferenceEquals(_historyOwner.ReviewStore,_store)&&_historyOwner.ReviewSessionIdentity==_session
                 &&_historyOwner.ReviewDataRoot==_root&&_historyOwner.ReviewConfigRoot==_configRoot)
@@ -159,16 +162,50 @@ internal sealed class ReviewSourceSnapshot
         {
             // Source lock -> existing short capability boundary; neither waits for
             // the returned HTTP task. Publication cannot cross check/start here.
-            bool QualifiedUse()=>_b1Directory!=null?_store.TryUseB1Directory(_b1Directory,_query,config,use):_thoughtRead!=null?_store.TryUseThoughtRead(_thoughtRead,_query,config,use):_revisit!=null?_store.TryUseRevisitRead(_revisit,_query,config,use):_experienceTraversal!=null?_store.TryUseExperienceTraversal(_experienceTraversal,_query,config,use):_contextDiscovery!=null?_store.TryUseContextDiscovery(_contextDiscovery,_query,config,use):_exactB1!=null?_store.TryUseExactB1(_exactB1,_query,config,use):_dayArtifacts!=null?_store.TryUseDayArtifacts(_dayArtifacts,_query,config,use):_legacyArchive!=null?_store.TryUseLegacyArchive(_legacyArchive,_query,config,use):_chatHistory==null?use():_store.TryUseChatRelationshipHistory(_chatHistory,_query,config,use);
+            bool QualifiedUse()=>_paperRead!=null?_store.TryUsePaperRead(_paperStore,_paperRead,_query,config,use):_b1Directory!=null?_store.TryUseB1Directory(_b1Directory,_query,config,use):_thoughtRead!=null?_store.TryUseThoughtRead(_thoughtRead,_query,config,use):_revisit!=null?_store.TryUseRevisitRead(_revisit,_query,config,use):_experienceTraversal!=null?_store.TryUseExperienceTraversal(_experienceTraversal,_query,config,use):_contextDiscovery!=null?_store.TryUseContextDiscovery(_contextDiscovery,_query,config,use):_exactB1!=null?_store.TryUseExactB1(_exactB1,_query,config,use):_dayArtifacts!=null?_store.TryUseDayArtifacts(_dayArtifacts,_query,config,use):_legacyArchive!=null?_store.TryUseLegacyArchive(_legacyArchive,_query,config,use):_chatHistory==null?use():_store.TryUseChatRelationshipHistory(_chatHistory,_query,config,use);
             bool Apply()=>ScopePermitted()&&(_logicalMessage==null?QualifiedUse():
                 _store.TryUseLogicalMessageRead(_logicalMessage,_query,config,QualifiedUse));
-            return (_methodTracked||_chatHistory!=null||_legacyArchive!=null||_dayArtifacts!=null||_revisit!=null||_thoughtRead!=null||_b1Directory!=null)&&_capability!=null?_capability.WithBoundary(Apply):Apply();
+            return (_methodTracked||_chatHistory!=null||_legacyArchive!=null||_dayArtifacts!=null||_revisit!=null||_thoughtRead!=null||_b1Directory!=null||_paperRead!=null)&&_capability!=null?_capability.WithBoundary(Apply):Apply();
         });
     }
 }
 
 internal sealed partial class DeepSeekClient
 {
+    private static bool IsContinuityReference(string value) =>
+        value.Equals("previous_session", StringComparison.OrdinalIgnoreCase)
+        || value.StartsWith("#T", StringComparison.OrdinalIgnoreCase);
+
+    private static ReviewToolOutcome ExecuteContinuityRead(BridgeConfig config, DialogueRequest request,
+        ReviewToolArgs args, MemoryStore owner, MethodSource[] derived, MethodOffer? offer)
+    {
+        if (args.Mode != "read" || args.SourceRefs.Count != 1 || args.IncludePriorThought || args.Offset != 0)
+            return ReviewProcess.Empty("invalid_arguments", "continuity_read_requires_one_reference");
+        if (request.IsCancelled || request.IsAutonomousImpulse || !request.ReviewToolEnabled
+            || !ReferenceEquals(request.ReviewStore, owner) || request.ReviewSessionIdentity != owner.ReviewSessionIdentity
+            || request.ReviewDataRoot != DataPaths.Root() || request.ReviewConfigRoot != config.DataDirectory)
+            return ReviewProcess.Empty("unavailable", "continuity_owner_mismatch");
+        var locator = args.SourceRefs[0];
+        DaySourceDependency? source = null;
+        if (!locator.Equals("previous_session", StringComparison.OrdinalIgnoreCase)
+            && !request.ThoughtSourceHandles.TryGetValue(locator, out source))
+            return ReviewProcess.Empty("unavailable", "thought_handle_not_in_this_request");
+        var packet = owner.ReadContinuityMessages(request.ReviewCurrentText, config, source);
+        if (packet == null) return ReviewProcess.Empty("unavailable", "continuity_source_not_available");
+        var snapshot = new ReviewSourceSnapshot(config, request, owner, args.Question,
+            Array.Empty<MemoryTurn>(), derived, offer, logicalMessage: packet);
+        if (!snapshot.IsPermitted()) return ReviewProcess.Empty("unavailable", "source_changed");
+        foreach (var rec in packet.ActualSourceRecords)
+        {
+            string kind = MemoryStore.PrivateLineTurnKind(rec);
+            request.PrivateLineToolDependencies.Add(new PrivateLineDependency(kind, rec.EventId,
+                owner.ComputePrivateLineEntityFingerprint(kind, rec.EventId)));
+        }
+        string json = packet.Json;
+        return new(json, 0, 0, 0, 0, 0, 0, false, SourceSnapshot: snapshot,
+            ReadDataVersion: MemoryStore.SemanticTextHash(json), LogicalMessage: packet, MethodSourcesTracked: false);
+    }
+
     // Offline seam after early validation, immediately before the final source gate.
     internal Action<string>? ReviewSourceBoundaryForTests {get;set;}
     // Derivation follows every carrier (question, nested steps and note), not
@@ -186,7 +223,7 @@ internal sealed partial class DeepSeekClient
         var outcome=await ExecuteReviewToolCoreAsync(config,request,call,owner,token,historyProjection,derived,offer).ConfigureAwait(false);
         if (call.Review != null && !outcome.IsControlReceipt)
             request.ReviewHandoff?.RememberContinuation(call.Review, outcome.Json);
-        return outcome with {DerivedMethodSources=derived,MethodSourcesTracked=tracked&&call.Review?.Mode is not ("discover" or "history" or "archive" or "artifact" or "revisit" or "thought" or "message")
+        return outcome with {DerivedMethodSources=derived,MethodSourcesTracked=tracked&&outcome.LogicalMessage?.CrossSessionRead!=true&&call.Review?.Mode is not ("discover" or "history" or "archive" or "artifact" or "revisit" or "thought" or "paper" or "message")
             &&call.Review?.SourceRefs.Any(r=>r.StartsWith("b1:",StringComparison.Ordinal))!=true};
     }
     /// <summary>
@@ -200,6 +237,11 @@ internal sealed partial class DeepSeekClient
         HistoryProjectionSummary historyProjection,MethodSource[] derived,MethodOffer? offer)
     {
         ReviewToolArgs args = call.Review!;
+        if (args.SourceRefs.Any(IsContinuityReference))
+        {
+            token.ThrowIfCancellationRequested();
+            return ExecuteContinuityRead(config, request, args, owner, derived, offer);
+        }
         if(args.Mode=="discover")return await ExecuteContextDiscoveryAsync(config,request,args,owner,token,derived,offer).ConfigureAwait(false);
         if(args.SourceRefs.Any(r=>r.StartsWith("b1:",StringComparison.Ordinal)))
         {
@@ -216,6 +258,7 @@ internal sealed partial class DeepSeekClient
             return new(page.Json,0,0,0,0,0,0,false,SourceSnapshot:snapshot,ReadDataVersion:page.Fingerprint,ExactB1Read:page);
         }
         if(args.Mode=="thought")return ExecuteThoughtRead(config,request,args,owner,token,derived,offer);
+        if(args.Mode=="paper")return ExecutePaperRead(config,request,args,owner,token,derived,offer);
         if(args.Mode=="revisit")return ExecuteRevisitRead(config,request,args,owner,token,derived,offer);
         if(args.Mode=="artifact")return ExecuteDayArtifacts(config,request,args,owner,token,derived,offer);
         if(args.Mode=="archive")return ExecuteLegacyArchive(config,request,args,owner,token,derived,offer);
@@ -276,6 +319,12 @@ internal sealed partial class DeepSeekClient
             }
 
             var sourceVersions = owner.CaptureReviewSourceVersions(records);
+            foreach (var rec in records)
+            {
+                string kind = MemoryStore.PrivateLineTurnKind(rec);
+                string fp = owner.ComputePrivateLineEntityFingerprint(kind, rec.EventId);
+                request.PrivateLineToolDependencies.Add(new PrivateLineDependency(kind, rec.EventId, fp));
+            }
             PreparationTiming.Current?.Value("semantic_review_supplied",records.Count);
             if (logicalMessages != null) PreparationTiming.Current?.Value("semantic_review_supplied_messages",logicalMessages.Pages.Count(p=>p.BodyIncluded));
             request.ReviewBudget?.CaptureSources(records);

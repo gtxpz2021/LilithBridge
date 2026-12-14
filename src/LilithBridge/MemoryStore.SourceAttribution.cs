@@ -14,7 +14,7 @@ internal sealed partial class MemoryStore
             var ids=scene.SourceEventIds.ToHashSet(StringComparer.Ordinal);
             var all=ReadExperiences(includeSuppressed:true,logErrors:false);
             bool Visible(MemoryTurn t) => !IsExperienceSuppressed(t.EventId)
-                && !IsExperienceSuppressed(t.SourceEventId) && !SuppressedTextMatches(t.Text)
+                && !IsExperienceSuppressed(t.SourceEventId) && !SuppressedTextMatches(t.Text, t.Timestamp)
                 && IsMentionAllowed(t) && IsNativeSupplyAllowed(t);
             supplied=all.Where(t=>ids.Contains(t.EventId) && Visible(t)).ToArray();
             var last=all.LastOrDefault(t=>ids.Contains(t.EventId) && t.Role=="assistant"

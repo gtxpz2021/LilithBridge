@@ -4,31 +4,11 @@ namespace LilithBridge;
 
 /// <summary>
 /// Small coordination boundary for runtime concerns that do not need to know
-/// Unity internals: local fallback replies, quiet consolidation scheduling and
+/// Unity internals: quiet consolidation scheduling and
 /// runtime metadata. This keeps BridgeController focused on native wiring.
 /// </summary>
 internal static class RuntimeDirector
 {
-    public static ApiResult BuildLocalReply(
-        string? userText,
-        ApiResult? original,
-        BridgeConfig config)
-    {
-        bool crisis = PrivacySafety.IsCrisis(userText);
-        var fallback = new ApiResult
-        {
-            IsLocalFallback = true,
-            Text = crisis
-                ? PrivacySafety.LocalSupportReply()
-                : PrivacySafety.LocalFallbackReply(userText),
-            Emotion = crisis ? "emoji_calm_1" : "emoji_calm_1",
-            Action = crisis ? "" : "confuse",
-            LatencyMs = original?.LatencyMs ?? 0
-        };
-        if (original != null) fallback.CopyResponseFrom(original);
-        return fallback;
-    }
-
     public static bool ShouldConsolidateDream(
         BridgeConfig config,
         bool systemReady,

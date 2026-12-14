@@ -247,14 +247,18 @@ internal sealed partial class BridgeController
     [HideFromIl2Cpp]
     internal void CaptureGeneratedPublicReply(ApiResult reply)
     {
-        if (reply.IsAfterbeat) return;
+        if (reply.IsAfterbeat || reply.IsLocalFallback)
+        {
+            reply.GeneratedReceiptCaptured = false;
+            return;
+        }
         reply.GeneratedReceiptCaptured = PersistGeneratedReceipt("capture", reply, () => _memory.CaptureGeneratedReply(reply));
     }
 
     [HideFromIl2Cpp]
     internal void RecordGeneratedPublicDisplay(ApiResult reply, MemoryTurn? rawTurn, int chunkIndex, string actualText)
     {
-        if (reply.IsAfterbeat) return;
+        if (reply.IsAfterbeat || reply.IsLocalFallback) return;
         if (reply.GeneratedReceiptCaptured)
             PersistGeneratedReceipt("display", reply,
                 () => _memory.RecordGeneratedDisplay(reply, rawTurn, chunkIndex, actualText));
@@ -264,7 +268,7 @@ internal sealed partial class BridgeController
     [HideFromIl2Cpp]
     internal void RecordGeneratedPublicEnd(ApiResult reply, string outcome)
     {
-        if (reply.IsAfterbeat) return;
+        if (reply.IsAfterbeat || reply.IsLocalFallback) return;
         if (reply.GeneratedReceiptCaptured)
             PersistGeneratedReceipt("end", reply, () => _memory.RecordGeneratedEnd(reply, outcome));
         _memory.TraceReflectionIntentDelivery(reply, "terminal_delivery_callback_observed");
@@ -315,6 +319,7 @@ internal sealed partial class BridgeController
             _choiceDirector.DismissSilently(timedOut: false, invokeCallback: false);
             CancelPendingDialogue(reason: "sleep");
             _proactiveRequest = false;
+            _activeProactiveKind = "";
             _pendingProactiveReason = null;
         }
         return true;
@@ -374,6 +379,8 @@ internal sealed partial class BridgeController
         if (queued == null)
             return;
         _queuedReply = null;
+        if (queued.DialogueRequest != null)
+            queued.DialogueRequest.StagedChoicePlan = null;
         NativeBubblePresenter.CancelUndispatched(queued, outcome, reason);
         if (queued.Delivery?.IsTerminal == true)
             _memory.EndReflectionDelivery(queued.SourceUserEventId, queued.DialogueRequest?.Id ?? queued.RequestId,
@@ -390,13 +397,17 @@ internal sealed partial class BridgeController
     [HideFromIl2Cpp]
     internal void OnAiBubbleShown(string text, ApiResult? reply, int chunkIndex, bool lastChunk)
     {
+        if (reply != null && !reply.TryMarkShownChunk(chunkIndex))
+            return;
         _aiSpeechActive = true;
         _nativeConversation.Shown();
         if (!string.IsNullOrWhiteSpace(text)) _reflectionActivityObservation.Shown(ReflectionClock());
+        ClearRetryChoiceFeedback();
         if (reply?.NativeLinkage is { } native)
         {
             native.Shown = true;
-            if (!native.EffectsApplied && NativeLinkageAllows(reply))
+            if (!native.EffectsApplied && !reply.IsLocalFallback && NativeLinkageAllows(reply)
+                && reply.TryMarkDisplayEffectsApplied())
             {
                 reply.TryUseSelection(() =>
                 {
@@ -408,7 +419,22 @@ internal sealed partial class BridgeController
                 });
             }
         }
-        else if (reply != null) CancelNativeLinkage("other_speech_shown");
+        else if (reply != null)
+        {
+            CancelNativeLinkage("other_speech_shown");
+            if (!reply.IsAfterbeat && !reply.IsLocalFallback && reply.Error.Length == 0
+                && NativeLinkageAllows(reply) && reply.TryMarkDisplayEffectsApplied())
+            {
+                reply.TryUseSelection(() =>
+                {
+                    HandleDesktopArrangeIntent(reply);
+                    HandleReplyPaper(reply);
+                    NativeWidgetBridge.ExecuteWidgetCommands(reply);
+                    ApplyAutonomousMemory(reply);
+                    return true;
+                });
+            }
+        }
         if (reply != null)
         {
             string rawRequestId = reply.IsAfterbeat && reply.AfterbeatParentRequestId.Length == 32
@@ -451,18 +477,21 @@ internal sealed partial class BridgeController
     [HideFromIl2Cpp]
     internal void OnAiDeliveryEnded(ApiResult reply, string outcome)
     {
+        if (!reply.TryMarkDeliveryEnded())
+            return;
         RecordGeneratedPublicEnd(reply, outcome);
         // The presenter releases its own slot before notifying. A rejected stale
         // reply may settle itself, but must not release another active delivery.
         if (outcome != "completed" && !NativeBubblePresenter.HasPendingReply)
         {
             _aiSpeechActive = false;
-            _lastAiSpeechEndAt = Time.unscaledTime;
+            _lastAiSpeechEndAt = RuntimeClock();
             CancelTtsSpeech("delivery_" + outcome);
         }
         if (outcome == "completed" && reply.DialogueRequest != null)
         {
             reply.DialogueRequest.DeliveryCompleted = true;
+            SettlePrivateLine(reply);
             ObserveSemanticTelemetry(reply);
         }
         if (!reply.IsAfterbeat && !reply.IsLocalFallback && reply.Error.Length == 0
@@ -472,8 +501,8 @@ internal sealed partial class BridgeController
         }
         FinishNativeLinkage(reply, reply.DeliveredText.Length > 0 ? "shown_" + outcome : "unshown_" + outcome);
         SettleAiDelivery(reply);
-        // Only a fully delivered completed turn may become a past-thought source.
-        if (reply.Delivery is { IsFullyDelivered: true })
+        // Only a fully delivered completed model turn may become a past-thought source.
+        if (reply.Delivery is { IsFullyDelivered: true } && !reply.IsLocalFallback)
         {
             if (!reply.IsAfterbeat)
             {
@@ -486,9 +515,9 @@ internal sealed partial class BridgeController
                     TryPresentStagedChoices(reply, waitForLineDone: _aiSpeechActive || NativeBubblePresenter.HasPendingReply);
             }
         }
-        if (reply.IsProactiveTurn && !reply.IsAfterbeat && reply.DeliveredText.Length > 0)
+        if (reply.IsProactiveTurn && !reply.IsAfterbeat && !reply.IsLocalFallback && reply.DeliveredText.Length > 0)
         {
-            float now = Time.unscaledTime;
+            float now = RuntimeClock();
             float nextCooldown = _proactivePacing.ObserveSpokenDelivered(now, reply.ProactiveCandidateKind, _config);
             _memory.RecordB1ProactiveSupply(reply.ProactiveProposalVersions);
             NativeEventLog.Trace("meta.proactive.spoken_backoff", "mod", "system",
@@ -539,7 +568,7 @@ internal sealed partial class BridgeController
             + ";delivered_chars=" + reply.DeliveredText.Length
             + ";shown_chunks=" + (delivery?.ShownChunks.Count ?? 0)
             + ";abandoned_chunks=" + (delivery?.AbandonedChunks ?? 0));
-        if (!reply.IsMemoryOperation && !reply.SkipNaturalMemory)
+        if (!reply.IsMemoryOperation && !reply.SkipNaturalMemory && !reply.IsLocalFallback)
             TryScheduleAutonomousMemoryExtraction(reply);
         if (!reply.IsMemoryOperation && !reply.IsLocalFallback && reply.Error.Length == 0
             && reply.DialogueRequest is { } deliveredRequest)
@@ -547,6 +576,8 @@ internal sealed partial class BridgeController
             var suppliedReflections = deliveredRequest.SnapshotSuppliedReflections();
             if (suppliedReflections.Length > 0)
                 _memory.RecordReflectionDeliveryUsage(suppliedReflections, reply.DeliveredText, reply.RequestId);
+            if (!reply.IsProactiveTurn)
+                _memory.ObserveChatSparkDelivery(reply.RequestId, deliveredRequest.SuppliedSparkNoteId);
         }
         if (_config.PersonaRuntimeEnabled)
         {

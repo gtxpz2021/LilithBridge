@@ -55,9 +55,11 @@ internal sealed class PendingChatAttachment
 /// </summary>
 internal static class ChatAttachmentLoader
 {
-    internal const long MaxTextFileBytes = 64 * 1024;
+    // Long text is kept whole; this is only an explicit upper bound to avoid
+    // loading an unbounded file into memory. Text is never silently truncated.
+    internal const long MaxTextFileBytes = 256 * 1024;
     internal const long MaxImageFileBytes = 12 * 1024 * 1024;
-    internal const int MaxTextChars = 3200;
+    private static string TextFileLimitLabel => (MaxTextFileBytes / 1024) + "KB";
 
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -147,7 +149,7 @@ internal static class ChatAttachmentLoader
 
         if (isChatInputOpen)
         {
-            rejectReason = "这个文件格式暂不适合直接给莉莉丝读（支持图片与 64KB 内可读文本/代码）";
+            rejectReason = "这个文件格式暂不适合直接给莉莉丝读（支持图片与 " + TextFileLimitLabel + " 内可读文本/代码）";
             return DropHandlingKind.RejectInChat;
         }
 
@@ -312,7 +314,7 @@ internal static class ChatAttachmentLoader
         {
             if (info.Length > MaxTextFileBytes)
             {
-                error = "文本文件超过 64KB，请截取需要的片段再发";
+                error = "文本文件超过 " + TextFileLimitLabel + "，请改用更小的文件或分段发送";
                 return false;
             }
             try
@@ -334,8 +336,6 @@ internal static class ChatAttachmentLoader
                     error = structureError;
                     return false;
                 }
-                if (text.Length > MaxTextChars)
-                    text = text[..MaxTextChars] + "\n…（仅读取前 " + MaxTextChars + " 字）";
                 attachment = new PendingChatAttachment
                 {
                     Kind = ChatAttachmentKind.TextFile,
@@ -353,7 +353,7 @@ internal static class ChatAttachmentLoader
             }
         }
 
-        error = "暂只支持图片（png/jpg/webp/bmp）和 64KB 以内的文本/代码文件";
+        error = "暂只支持图片（png/jpg/webp/bmp）和 " + TextFileLimitLabel + " 以内的文本/代码文件";
         return false;
     }
 
@@ -648,7 +648,10 @@ internal static class ChatAttachmentLoader
             return false;
         }
 
-        int inspectLen = Math.Min(text.Length, 8192);
+        // Inspect the whole candidate. Text is no longer cut to a preview before
+        // validation, so a late control character or machine blob must not slip
+        // past an 8K inspection window.
+        int inspectLen = text.Length;
         int replacementCount = 0;
         int controlCount = 0;
         int lineCount = 1;
@@ -683,12 +686,19 @@ internal static class ChatAttachmentLoader
             error = "文件包含不可读控制字符或乱码碎片，不适合直接给莉莉丝阅读";
             return false;
         }
-        if (longestNonSpaceRun > 420)
+        // Prose files (.txt/.md) may legitimately contain long unbroken paragraphs,
+        // including a whole short story on one line. Only code/config-like files
+        // keep the minified/Base64 heuristic.
+        string extension = Path.GetExtension(fileName ?? "");
+        bool proseLike = extension.Equals(".txt", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".md", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".markdown", StringComparison.OrdinalIgnoreCase);
+        if (!proseLike && longestNonSpaceRun > 420)
         {
             error = "文件包含超长编码串或单行压缩数据（如 Base64/Minified），不适合直接阅读";
             return false;
         }
-        if (inspectLen >= 600 && (double)inspectLen / lineCount > 520.0)
+        if (!proseLike && inspectLen >= 600 && (double)inspectLen / lineCount > 520.0)
         {
             error = "文件是单行压缩/序列化机器数据，不适合直接摊开阅读";
             return false;

@@ -9,7 +9,8 @@ internal sealed partial class BridgeController
     private void SubmitRequest(string text, string extraContext = "",
         string userEventId = "", UserMemoryOperationResult? memoryOperation = null,
         bool reviewAuthorized = false, VisionImage? attachedImage = null, bool autonomousImpulse = false,
-        bool skipNaturalMemory = false)
+        bool skipNaturalMemory = false, PocketDiscovery? suppliedDiscovery = null,
+        PendingCraftReveal? suppliedCraftReveal = null)
     {
         if (_requestPending || _storyRecallInProgress)
         {
@@ -63,9 +64,15 @@ internal sealed partial class BridgeController
             : null;
         DialogueRequest? dialogueRequest = !_proactiveRequest
             ? BeginDialogueRequest(requestConfig, userEventId, text, reviewAuthorized: reviewAuthorized, sensoryHint: sensoryHint)
-            : autonomousImpulse ? BeginAutonomousImpulseRequest(requestConfig, text) : null;
+            : autonomousImpulse ? BeginAutonomousImpulseRequest(requestConfig, text)
+            : BeginOrdinaryParticipation(requestConfig, text);
         if (dialogueRequest != null && skipNaturalMemory)
             dialogueRequest.SkipNaturalMemory = true;
+        if (dialogueRequest != null && !_proactiveRequest && _lastTurnConsumedChoiceFeedback.Length > 0)
+        {
+            dialogueRequest.ConsumedChoiceFeedback = _lastTurnConsumedChoiceFeedback;
+            _lastTurnConsumedChoiceFeedback = "";
+        }
         if (dialogueRequest != null && sensorySnapshot.Available && sensorySnapshot.TailText.Length > 0)
         {
             dialogueRequest.SensoryTailText = sensorySnapshot.TailText;
@@ -81,18 +88,18 @@ internal sealed partial class BridgeController
         {
             QueueSemanticDialogue(dialogueRequest,submissionGeneration,recallQuery,
                 ()=>QueueContextRelevance(dialogueRequest,submissionGeneration,recallQuery,requestConfig,
-                    ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage)));
+                    ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage,suppliedDiscovery,suppliedCraftReveal)));
             return;
         }
         if(!_proactiveRequest&&requestConfig.ContextRelevanceEnabled&&dialogueRequest!=null)
             QueueContextRelevance(dialogueRequest,submissionGeneration,recallQuery,requestConfig,
-                ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage));
-        else ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage);
+                ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage,suppliedDiscovery,suppliedCraftReveal));
+        else ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage,suppliedDiscovery,suppliedCraftReveal);
     }
 
     private void ContinueSubmittedRequest(string text,string extraContext,string userEventId,BridgeConfig requestConfig,
         DialogueRequest? dialogueRequest,string recallQuery,string recallQuerySource,long submissionGeneration,
-        VisionImage? attachedImage = null)
+        VisionImage? attachedImage = null, PocketDiscovery? suppliedDiscovery = null, PendingCraftReveal? suppliedCraftReveal = null)
     {
         using var preparationCompose=PreparationTiming.MeasureOn(dialogueRequest?.PreparationTrace,"request.compose");
         var semanticComposeWatch=System.Diagnostics.Stopwatch.StartNew();
@@ -124,26 +131,34 @@ internal sealed partial class BridgeController
         using var memoCapture = new NativeMemoCapture(enabled: requestConfig.MemoWriteEnabled && requestConfig.MemoAnnotationEnabled);
         dialogueRequest?.BeginInitialExperiencePreparation();
         PreparePlacementForDialogueTurn();
-        RefreshRoomDynamicNotice(includePocketHint: !_proactiveRequest, includeCraftRevealHint: !_proactiveRequest);
         CapturePendingRoomDeliverySnapshot(
             out PendingRoomChangeBatch? pendingRoomBatch,
             out string consumedStageLine,
             out PocketDiscovery? consumedPocketDiscovery,
-            out PendingCraftReveal? consumedCraftReveal);
+            out PendingCraftReveal? consumedCraftReveal, suppliedDiscovery);
+        long consumedStageSeq = PeekCurrentStageInteractionSeq();
+        if (_proactiveRequest && suppliedCraftReveal != null)
+            consumedCraftReveal = suppliedCraftReveal;
         if (dialogueRequest != null)
         {
             dialogueRequest.PendingRoomChanges = pendingRoomBatch;
             dialogueRequest.ConsumedStageInteractionLine = consumedStageLine;
+            dialogueRequest.ConsumedStageInteractionSeq = consumedStageSeq;
             dialogueRequest.ConsumedPocketDiscovery = consumedPocketDiscovery;
             dialogueRequest.ConsumedCraftReveal = consumedCraftReveal;
         }
-        string context = ContextBuilder.Build(
+        var initialRoomSnapshot = new RoomDeliverySnapshot(
+            pendingRoomBatch, consumedStageLine, consumedStageSeq, consumedPocketDiscovery, consumedCraftReveal);
+        string context;
+        using (_memory.BeginDeferredSparkScope())
+            context = ContextBuilder.Build(
             _memory,
             _sessionState,
             requestConfig,
             list => recallUsed = list,
             environment: SemanticEnvironmentForTests,
             allowReflectionChatProjection: !_proactiveRequest,
+            reviewAuthorized: dialogueRequest?.ReviewAuthorizedTurn == true,
             recallQueryOverride: recallQuery,
             imageAttached: vision is { DataUrl.Length: > 0 },
             onReflectionProjectionObservation: reflectionObservations.Add,
@@ -157,6 +172,12 @@ internal sealed partial class BridgeController
                 dialogueRequest.BindGeneratedReplyMaterial(_memory,material,recallQuery,requestConfig));
         context += Environment.NewLine + _sessionState.VisualSupply.Describe(
             _memory.GetRequestHistorySelection(requestConfig, finalRequestHistory));
+        if (dialogueRequest != null)
+        {
+            dialogueRequest.SuppliedSparkNoteId = reflectionObservations
+                .FirstOrDefault(o => o.NoteAddedToProjection && string.Equals(o.SupplyReason, "associative_spark", StringComparison.Ordinal))
+                ?.NoteId ?? "";
+        }
         RefreshPlacementAfterDialogueTurn();
         try
         {
@@ -187,6 +208,7 @@ internal sealed partial class BridgeController
         }
         if(dialogueRequest!=null)
         {
+            context += PrivateLineForTurn(dialogueRequest);
             dialogueRequest.MethodRuntimeTracked=methodRuntime.Available&&dialogueRequest.PublicExpressionExtraContextTracked(extraContext);
             dialogueRequest.MethodRuntimeSources=methodRuntime.Sources;
             dialogueRequest.MemoAnnotationTarget=memoCapture.Target;
@@ -223,7 +245,7 @@ internal sealed partial class BridgeController
         context+=dialogueRequest?.InitialExperiencePreparationNote??"";
         if(dialogueRequest?.SemanticMaterial!=null)
             BindSemanticMaterial(dialogueRequest,conversationGeneration,recallQuery,requestConfig,extraContext,
-                context,finalRequestHistory,semanticTrace!,recallUsed??Array.Empty<MemoryTurn>(),thoughtBoundary,claimBoundary,paperSources);
+                context,finalRequestHistory,semanticTrace!,recallUsed??Array.Empty<MemoryTurn>(),thoughtBoundary,claimBoundary,paperSources,initialRoomSnapshot);
         LastRequestComposeMs=semanticComposeWatch.Elapsed.TotalMilliseconds;
         ParticipationSnapshot? participationSnapshot = _proactiveRequest
             ? _sessionState.CaptureParticipationSnapshot() : null;
@@ -256,14 +278,10 @@ internal sealed partial class BridgeController
                 participationSnapshot: participationSnapshot, requestId: sharedSupply?.RequestId,
                 sharedActivitySupply: sharedSupply, requestSourcePermission: dialogueRequest?.WorkCarryPermission,
                 proactiveContinuityQuery: requestPurpose == "proactive" ? recallQuery : null).ConfigureAwait(false);
-            SubmittedMaterialBinding.Apply(result, dialogueRequest, paperSources, memoTarget);
+            SubmittedMaterialBinding.Apply(result, dialogueRequest, paperSources, memoTarget, initialRoomSnapshot);
             result.IsProactiveTurn = isProactiveSubmission;
             result.ProactiveCandidateKind = proactiveSubmissionKind;
             result.SkipNaturalMemory = dialogueRequest?.SkipNaturalMemory == true;
-            result.PendingRoomChanges = pendingRoomBatch;
-            result.ConsumedStageInteractionLine = consumedStageLine;
-            result.ConsumedPocketDiscovery = consumedPocketDiscovery;
-            result.ConsumedCraftReveal = consumedCraftReveal;
             result.NativeLinkage = nativeAttempt;
             result.ConversationGeneration = conversationGeneration;
             _mainThread.Enqueue(() =>

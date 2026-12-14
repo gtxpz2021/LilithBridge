@@ -82,7 +82,7 @@ internal static class ReviewContext
     private static string[] ReviewModes(string operationId,bool allowNewReads,bool allowReconsider,bool allowArchive,bool completedResultOnly)
     {
         var modes=new List<string>();
-        if(allowNewReads){modes.Add("read");modes.Add("discover");modes.Add("message");modes.Add("history");modes.Add("artifact");modes.Add("revisit");modes.Add("thought");if(allowArchive)modes.Add("archive");if(allowReconsider)modes.Add("reconsider");}
+        if(allowNewReads){modes.Add("read");modes.Add("discover");modes.Add("message");modes.Add("history");modes.Add("artifact");modes.Add("revisit");modes.Add("thought");modes.Add("paper");if(allowArchive)modes.Add("archive");if(allowReconsider)modes.Add("reconsider");}
         if(operationId.Length>0){modes.Add("take");modes.Add("status");if(!completedResultOnly)modes.Add("stop");}
         return modes.ToArray();
     }
@@ -164,16 +164,17 @@ internal static class ReviewContext
             scopes.Add("archive_search");
             scopes.Add("my_thoughts");
             scopes.Add("day_dreams");
+            scopes.Add("papers");
             if (allowArchive) scopes.Add("legacy_archive");
         }
         scopes.Add("continue_last");
         string desc = allowArchive
-            ? "按需翻查更早聊天、自己写过的想法/梦境或历史旧档（材料够用就直接开口，不要每轮调用）。"
-            : "按需翻查更早聊天、或自己写过的想法与梦境（眼前材料够用就直接开口，不要每轮调用）。";
-        string scopeDesc = "recent_chat=本会话原话；archive_search=跨会话搜旧话(带ref展开前后文)；my_thoughts=自己的反思笔记与B1想法；day_dreams=梦境与日结；"
-            + (allowArchive ? "legacy_archive=更早导入旧档；" : "")
+            ? "按需翻查更早聊天、桌角纸条、自己想法/梦境或旧档（材料够用就直接开口）。"
+            : "按需翻查更早聊天、桌角纸条或自己想法与梦境（材料够用就直接开口）。";
+        string scopeDesc = "recent_chat=本会话原话；archive_search=跨会话搜旧话(带ref展开)；my_thoughts=反思笔记与B1想法；day_dreams=梦与日结；papers=桌角纸条(带ref读全文)；"
+            + (allowArchive ? "legacy_archive=导入旧档；" : "")
             + (operationId.Length > 0 && completedResultOnly
-                ? "continue_last=取回刚完成的回看结果或续看下一页。"
+                ? "continue_last=取回刚完成的回看结果或续页。"
                 : "continue_last=续看上一次翻查的下一页。");
         return new
         {
@@ -215,7 +216,7 @@ internal static class ReviewContext
             string slim = string.Join(Environment.NewLine, new[]
             {
                 "[本轮回看能力] 眼前材料够用直接开口；仅当玩家问起早先具体经过、或你确知缺一块前因时，再顺手调一次 review_context（每轮最多2次）。",
-                "- scope 选 recent_chat（本会话原话）、archive_search（跨会话搜索，带 ref 展开前后文）、my_thoughts（反思笔记与 B1 想法）、day_dreams（梦与日结）或 continue_last（自动翻下一页）。",
+                "- scope 选 recent_chat（本会话原话）、archive_search（跨会话搜索，带 ref 展开前后文）、my_thoughts（反思笔记与 B1 想法）、day_dreams（梦与日结）、papers（已投递的桌角纸条原文与补记关系）或 continue_last（自动翻下一页）。",
                 "- 边界：查不到不等于没发生；目录摘要与未展开片段不等于已核实事实，也绝不代表玩家读过。"
             });
             return allowArchive
@@ -228,7 +229,7 @@ internal static class ReviewContext
         "- read：按完整消息找回本会话记录，或按 source_refs / next_offset 续读。",
         "- discover：按自己的问题/关键词搜索历史对话与生成回复，再用 message 按 message_ref / next_cursor 跨会话读原文（可用 message_scope=exchange/before/after 看前后语境）。",
         "- history / thought：查看已保存的关系理解版本链、反思 note/lesson 或保留 B1 想法及来路。",
-        "- artifact / revisit：发现与读取自己曾生成的梦境、日结归拢或近期回看记录。",
+        "- artifact / revisit / paper：发现与读取自己曾生成的梦境、日结归拢、近期回看记录，或按需查回已投递的桌角纸条原文及补记关系。",
         "- reconsider：仅在需要重新梳理复杂前因时写一段临时自足笔记。",
         "- 注意边界：查无记录不等于从未发生；分页、未展开片段或他人转述都不当作肯定事实或对方已读。"
     });

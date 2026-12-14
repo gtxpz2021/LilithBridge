@@ -43,6 +43,11 @@ internal sealed partial class MemoryStore
     /// <summary>Similarity floor for the natural-language command matcher (proposal §7-2).</summary>
     public const double NaturalCommandSimilarityFloor = 0.5;
 
+    internal bool IsTextSuppressedAt(string text, DateTimeOffset? candidateTimeUtc = null)
+    {
+        lock (_experienceLock) return SuppressedTextMatches(text, candidateTimeUtc);
+    }
+
     /// <summary>
     /// Words that put a message unmistakably in memory context. "别提多高兴了" is a
     /// discourse marker, "删掉记忆里那条关于 X 的记录" is a request; only the second
@@ -92,13 +97,31 @@ internal sealed partial class MemoryStore
         HashSet<string> ids = SuppressedExperienceIds();
         if (ids.Contains(turn.EventId) || ids.Contains(turn.SourceEventId) || turn.SourceEventIds.Any(ids.Contains))
             return false;
-        return !SuppressedTextMatches(turn.Text) && !SuppressedTextMatches(turn.Evidence);
+        return !SuppressedTextMatches(turn.Text, turn.Timestamp) && !SuppressedTextMatches(turn.Evidence, turn.Timestamp);
     }
 
-    private bool SuppressedTextMatches(string text) => _autonomous
-        .Where(t => t.LifecycleState is "forgotten" or "deleting")
-        .SelectMany(t => new[]{t.Text,t.Evidence}).Any(q => q.Length > 0
-            && (text == q || q.Length >= 4 && text.Contains(q,StringComparison.Ordinal)));
+    private bool SuppressedTextMatches(string text) => SuppressedTextMatches(text, null);
+
+    private bool SuppressedTextMatches(string text, DateTimeOffset? candidateTimeUtc)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        foreach (MemoryTurn t in _autonomous)
+        {
+            if (t.LifecycleState is not ("forgotten" or "deleting")) continue;
+            if (candidateTimeUtc.HasValue && candidateTimeUtc.Value > DateTimeOffset.MinValue)
+            {
+                DateTimeOffset cutoff = t.SettledAt.HasValue && t.SettledAt.Value > t.Timestamp
+                    ? t.SettledAt.Value
+                    : t.Timestamp;
+                if (cutoff > DateTimeOffset.MinValue && candidateTimeUtc.Value > cutoff)
+                    continue;
+            }
+            if ((t.Text.Length > 0 && (text == t.Text || t.Text.Length >= 4 && text.Contains(t.Text, StringComparison.Ordinal)))
+                || (t.Evidence.Length > 0 && (text == t.Evidence || t.Evidence.Length >= 4 && text.Contains(t.Evidence, StringComparison.Ordinal))))
+                return true;
+        }
+        return false;
+    }
 
     public IReadOnlyList<MemoryTurn> GetUserRequestedMemories(string? query, int max)
     {
@@ -439,18 +462,22 @@ internal sealed partial class MemoryStore
                     if (sourceIds.Contains(turn.SourceEventId)) sourceIds.Add(turn.EventId);
                 ids = sourceIds.ToArray();
             }
+            DateTimeOffset opTime = input.Timestamp > DateTimeOffset.MinValue ? input.Timestamp : DateTimeOffset.UtcNow;
             var changed = new MemoryTurn
             {
                 EventId=Guid.NewGuid().ToString("N"), RecallId=id, Revision=(target?.Revision ?? 0)+1,
+                Timestamp=opTime, CreatedAt=opTime, UpdatedAt=opTime,
                 OperationId=input.EventId, SourceEventId=input.EventId, SourceEventIds=ids,
                 RequestKind=kind,
                 Role="user", Kind="autonomous", Origin="user", Source="explicit_user",
-                LastDecayAt=DateTimeOffset.UtcNow,
+                LastDecayAt=opTime,
                 Text=kind is "remember" or "correct" ? text : target!.Text,
                 Evidence=input.Text, Validity="user_reported", Tier="archival",
                 LifecycleState=kind == "suppress" ? "forgotten" : kind == "delete" ? "deleting" : "active"
             };
             _autonomous.Add(changed);
+            _b1ResolutionMemo.Clear();
+            _b1FoundMemo.Clear();
             if (!SaveList("v4-native-autonomous-memory.json",_autonomous))
             {
                 _autonomous.Clear(); _autonomous.AddRange(backup);
@@ -523,18 +550,22 @@ internal sealed partial class MemoryStore
             foreach (MemoryTurn turn in ReadExperiences(true))
                 if (ids.Contains(turn.SourceEventId)) ids.Add(turn.EventId);
             string text = targets[0].Text;
+            DateTimeOffset groupOpTime = input.Timestamp > DateTimeOffset.MinValue ? input.Timestamp : DateTimeOffset.UtcNow;
             var changed = new MemoryTurn
             {
                 EventId = Guid.NewGuid().ToString("N"),
                 RecallId = targets[0].RecallId,
                 Revision = targets[0].Revision + 1,
+                Timestamp = groupOpTime,
+                CreatedAt = groupOpTime,
+                UpdatedAt = groupOpTime,
                 OperationId = input.EventId,
                 SourceEventId = input.EventId,
                 SourceEventIds = ids.ToArray(),
                 RequestKind = kind,
                 Role = "user",
                 Kind = "autonomous",
-                LastDecayAt = DateTimeOffset.UtcNow,
+                LastDecayAt = groupOpTime,
                 Origin = "user",
                 Source = "explicit_user",
                 Text = text,
@@ -544,6 +575,8 @@ internal sealed partial class MemoryStore
                 LifecycleState = kind == "delete" ? "deleting" : "forgotten"
             };
             _autonomous.Add(changed);
+            _b1ResolutionMemo.Clear();
+            _b1FoundMemo.Clear();
             if (!SaveList("v4-native-autonomous-memory.json", _autonomous))
             {
                 _autonomous.Clear();
@@ -618,6 +651,7 @@ internal sealed partial class MemoryStore
                     quotes.Add(turn.Text);
                 foreach (MemoryTurn turn in derived.Where(t => ids.Contains(t.EventId) && t.Kind != MentionBoundaryKind))
                     if (turn.Text.Length > 0) quotes.Add(turn.Text);
+                PersistedSelfDraftStore.PurgeForDeletedSources(_root, ids, quotes);
                 bool BoundSource(MemoryTurn t) => ids.Contains(t.EventId) || ids.Contains(t.SourceEventId)
                     || t.SourceEventIds.Any(ids.Contains) || t.SourceNoteIds.Any(ids.Contains)
                     || t.SourceDayIds.Any(ids.Contains);
@@ -782,4 +816,107 @@ internal sealed partial class MemoryStore
     }
     private static string Unquote(string text) => Clean(text).Trim('“','”','"');
     private static bool SameTarget(string left,string right) => string.Equals(Clean(left).TrimEnd('。','.'),Clean(right).TrimEnd('。','.'),StringComparison.OrdinalIgnoreCase);
+
+    internal static string PrivateLineTurnKind(MemoryTurn turn) => turn.Kind switch
+    {
+        "reflection.note" => "note",
+        "reflection.lesson" => "lesson",
+        "relationship.reading" => "reading",
+        DayConsolidationKind or DayDreamKind => "day",
+        _ => "utterance"
+    };
+
+    internal string ComputePrivateLineEntityFingerprint(string kind, string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return "";
+        lock (_experienceLock)
+        {
+            if (kind == "paper")
+            {
+                var pStore = ResolvePaperStoreForRead(null);
+                var p = pStore?.GetDeliveredSnapshot().FirstOrDefault(x => x.Id == id);
+                return p == null ? "" : B1Hash(p.Text + "|" + p.RevisesPaperId);
+            }
+            using var _ = BeginBorrowedB1BooleanRead();
+            BeginB1Read(borrowArchive: true);
+            var turn = B1Turn(kind, id);
+            return turn == null ? "" : SourceVersion(kind, turn).Fingerprint;
+        }
+    }
+
+    internal PrivateLineGuardOutcome EvaluatePrivateLineDependency(PrivateLineDependency dep)
+    {
+        if (string.IsNullOrWhiteSpace(dep.Id))
+            return new(PrivateLineValidity.Valid, "empty");
+        lock (_experienceLock)
+        {
+            var suppressed = SuppressedExperienceIds();
+            if (suppressed.Contains(dep.Id))
+                return new(PrivateLineValidity.PermanentlyInvalidated, "source_withdrawn:" + dep.Kind);
+
+            if (dep.Kind == "paper")
+            {
+                var pStore = ResolvePaperStoreForRead(null);
+                var p = pStore?.GetDeliveredSnapshot().FirstOrDefault(x => x.Id == dep.Id);
+                if (p == null)
+                    return new(PrivateLineValidity.PermanentlyInvalidated, "paper_missing");
+                if (dep.Fingerprint.Length > 0 && B1Hash(p.Text + "|" + p.RevisesPaperId) != dep.Fingerprint)
+                    return new(PrivateLineValidity.PermanentlyInvalidated, "paper_version_changed");
+                return IsMentionTextAllowed(p.Text)
+                    ? new(PrivateLineValidity.Valid, "ok")
+                    : new(PrivateLineValidity.TemporarilyWithheld, "paper_mention_paused");
+            }
+
+            using var _ = BeginBorrowedB1BooleanRead();
+            BeginB1Read(borrowArchive: true);
+            if (dep.Kind == "b1")
+            {
+                var doc = LoadB1();
+                if (doc == null) return new(PrivateLineValidity.TemporarilyWithheld, "b1_unavailable");
+                string mgmt = B1ManagementState(doc, dep.Id);
+                if (doc.DeletedVersions.Contains(dep.Id) || mgmt is "withdrawn" or "deleting" or "deleted" or "suppressed")
+                    return new(PrivateLineValidity.PermanentlyInvalidated, "b1_withdrawn");
+                var entry = FindB1(doc, dep.Id);
+                if (entry == null)
+                    return new(PrivateLineValidity.PermanentlyInvalidated, "b1_missing");
+                return IsMentionTextAllowed(entry.Text)
+                    ? new(PrivateLineValidity.Valid, "ok")
+                    : new(PrivateLineValidity.TemporarilyWithheld, "b1_mention_paused");
+            }
+
+            var turn = B1Turn(dep.Kind, dep.Id);
+            if (turn == null)
+                return new(PrivateLineValidity.PermanentlyInvalidated, "source_deleted_or_missing:" + dep.Kind);
+            if (turn.SourceEventIds.Any(suppressed.Contains) || (turn.SourceEventId.Length > 0 && suppressed.Contains(turn.SourceEventId)))
+                return new(PrivateLineValidity.PermanentlyInvalidated, "parent_source_withdrawn:" + dep.Kind);
+            if (dep.Fingerprint.Length > 0 && SourceVersion(dep.Kind, turn).Fingerprint != dep.Fingerprint)
+                return new(PrivateLineValidity.PermanentlyInvalidated, "source_version_changed:" + dep.Kind);
+            if (!IsMentionAllowed(turn))
+                return new(PrivateLineValidity.TemporarilyWithheld, "source_mention_paused:" + dep.Kind);
+            return new(PrivateLineValidity.Valid, "ok");
+        }
+    }
+
+    internal bool ParaphrasesPermanentlyRetractedSource(string draftText)
+    {
+        if (string.IsNullOrWhiteSpace(draftText)) return false;
+        lock (_experienceLock)
+        {
+            var retractedTexts = _autonomous
+                .Where(t => IsActiveLifecycle(t) && t.RequestKind is "forget" or "retract" or "delete")
+                .SelectMany(t => new[] { t.Text, t.Evidence })
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .ToArray();
+            if (retractedTexts.Length == 0) return false;
+            var draftTokens = MemorySemantics.MatchingTokens(draftText);
+            foreach (string r in retractedTexts)
+            {
+                if (draftText.Contains(r, StringComparison.Ordinal)) return true;
+                var rTokens = MemorySemantics.MatchingTokens(r);
+                if (rTokens.Count >= 2 && rTokens.Count(draftTokens.Contains) >= Math.Min(2, rTokens.Count))
+                    return true;
+            }
+            return false;
+        }
+    }
 }

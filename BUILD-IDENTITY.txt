@@ -1,25 +1,25 @@
 {
-  "product_version": "0.5.0-beta",
-  "product_sha256": "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04",
+  "product_version": "0.5.1-beta",
+  "product_sha256": "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a",
   "product_artifacts": {
     "LilithBridge.deps.json": {
-      "sha256": "095a729bea4e3d30e6591a3b5d83375a3e3719fdc28190982a09f648231546b8",
+      "sha256": "4acc6df917ceb139209e74ac71d8cff884e3c89837de8540b4dae7c963f9ccd2",
       "bytes": 438
     },
     "LilithBridge.dll": {
-      "sha256": "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04",
-      "bytes": 5085696
+      "sha256": "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a",
+      "bytes": 5518848
     },
     "LilithBridge.pdb": {
-      "sha256": "829d5513ca761a7be4dd48a90f307f8df59b06e56540fa70c7f7ac0535971c34",
-      "bytes": 933428
+      "sha256": "246f94910bb21492b7233fe35752cdb036730243f1325691dcb55ad91d30a50d",
+      "bytes": 999560
     }
   },
   "stage_runtime_net48": [
     {
       "name": "LilithStageHost.exe",
-      "bytes": 52224,
-      "sha256": "cc4fa35a14813ff2a2cfc44af5917f683258132640e2e48dfd5a11cd4c3f75e5"
+      "bytes": 152576,
+      "sha256": "4dec00b0a0213c3950ad771b9490e63b7f85f6c6a94bdb8592d7fb04b07a8ef2"
     },
     {
       "name": "LilithStageHost.exe.config",
@@ -42,14 +42,14 @@
       "sha256": "462b36fd1be6ca9f7563466a89e57c41ef4a4def3e0a84fa885d203aea4a3aaf"
     }
   ],
-  "product_source_files": 372,
-  "product_source_tree_sha256": "0d9d71fef2119ce55b8f9814b433f49f60a2e0f66c5756a931cfe44895f103f2",
-  "installer_build": "0.1.5.31-v0.5.0-beta.1",
-  "installer_sha256": "4786cfe4f4f307912d9aeb28c1224455c0091b703487467b94d5051d0da57db6",
-  "handoff_sha256": "045c17980647f5b03ea6187ed4dce4283f9446981681d9df553681e28400da37",
-  "manifest_sha256": "8d39cd176fd761c5eb33a6ad0cb6b61134652a9b610e2cf83dda5ed2e357633f",
-  "profile_sha256": "f979671f1deae252b49c5c8a5c9ec15e76a79f9b5c3ed751d98ee5c13b8dce5c",
-  "installer_schema": 18,
+  "product_source_files": 377,
+  "product_source_tree_sha256": "e3de00282850f0e930b251b5fc1902a22c569ecf843d414139f36e5589be5353",
+  "installer_build": "0.1.5.34-v0.5.1-beta.2",
+  "installer_sha256": "590549ff835829c85782f8950d23fd2148fd663d0080b2941cfdd40cc4d6a6a5",
+  "handoff_sha256": "4306e121e2212cb0530a35a5c7b8ed200d3a54ab7a8a4e311aa51d6ab8c4cd46",
+  "manifest_sha256": "0ef4b0a24e9ee20179d0a9bb54c16496d51697560b80567f86ee4eabfb0fdadd",
+  "profile_sha256": "443cccfdb300d7503e841988e1e3cb4b6d335f6c4531cd7e61aeee29f6f624f6",
+  "installer_schema": 19,
   "config_schema": 1,
   "supported_config_schema": 1,
   "handoff_protocol": 1,
@@ -57,6 +57,7 @@
   "product_unit_eval_checks_passed": {
     "verify_all_include_semantic_ab": "passed",
     "eval_dll": 134,
+    "eval_dll_synthetic_seed": 132,
     "freeze_carry_tests": 262,
     "perf_bench": "exit_0",
     "dedup_verify": "passed",
@@ -65,9 +66,16 @@
     "semantic_geometry_tests": 13,
     "semantic_ab_golden_bench": "passed",
     "real_bge_probe": "passed",
-    "bugfix_tests": 288
+    "bugfix_tests": 513,
+    "r4_continuity_suite": 242,
+    "r4_continuity_defaults": 174,
+    "host_fixes": 20,
+    "r3_trial_lab_webview2": 18,
+    "config_refresh_race_probe": "passed (source-identical probe; HostFix.ConfigRefresh on final 3cc476c9)"
   },
   "installer_wizard_ui_run": false,
+  "installer_signed": false,
+  "final_artifact_real_window_rerun": false,
   "source_contains_no_daily_backups_or_private_data": true,
   "original_corpus_license_status": "not_established; non-MIT"
 }

@@ -217,8 +217,15 @@ internal sealed partial class MemoryStore
             lock (_experienceLock)
             {
                 if (!string.Equals(Path.GetFullPath(config.DataDirectory), _root, StringComparison.OrdinalIgnoreCase)) return null;
-                if (!File.Exists(B1DatabasePath)) return CurrentB1SelectionGeneration() == 0
-                    ? new(this, config, 0, Array.Empty<B1SelectionEvent>(), "") : null;
+                if (!File.Exists(B1DatabasePath))
+                {
+                    if (CurrentB1SelectionGeneration() != 0) return null;
+                    // The database is created lazily during the first request. Use
+                    // the same empty-notice permission stamp as an existing
+                    // generation-0 database, so the post-migration recheck does not
+                    // reject the first message as selection_changed.
+                    return new(this, config, 0, Array.Empty<B1SelectionEvent>(), "", B1Hash(""));
+                }
                 var doc = ReadB1Storage(true, initializeMissing: false);
                 return doc == null ? null : new(this, config, doc.ControlGeneration, doc.SelectionEvents.ToArray(), B1SelectionNotice(doc, config), B1Hash(B1SelectionNotice(doc, config, false)));
             }

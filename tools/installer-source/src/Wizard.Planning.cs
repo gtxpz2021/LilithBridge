@@ -67,6 +67,7 @@ namespace LilithSetup
             string voiceLine = options.VoicePack
                 ? (voiceSource != null ? "语音包：已识别 " + voiceSource.DisplayName + "，将一键部署 TTS 语音与 F8 语音输入。" : "语音包：已有本地 TTS/STT 环境就绪，将同步最新脚本并启用。")
                 : (voiceSource != null ? "语音包：同目录已检测到 " + voiceSource.DisplayName + "（勾选左侧“莉莉丝语音包”即可一键安装）。" : (existingVoice.Ready ? "语音包：已有本地语音环境，保持现有设置（脚本自动同步）。" : "语音包：未勾选（把分卷或整合语音包放在同目录即可自动识别安装）。"));
+            if (host.Warnings.Count > 0) state += "\r\n" + String.Join("\r\n",host.Warnings);
             return state + "。" + ExistingDataRoot.Review(root).Summary + "\r\n" + (options.KeepService ? "保留原服务与登录；" + LoginGuidance.InGame : "仅保存明确填写的API字段，原OpenAI/ChatGPT选择不变。") + "\r\n" + StorySetup.Plan(storySnapshot, options, data) + "\r\n" + voiceLine + "\r\n插件来源：" + origin + "。目标：" + root + "\r\n预计新增联网下载 " + (missing / 1048576.0).ToString("F1") + " MiB；已核验缓存 " + cached + " 项；本地资源包待自动解压 " + archived + " 项。建议可用空间 " + (budget / 1073741824.0).ToString("F1") + " GiB。";
         }
     }

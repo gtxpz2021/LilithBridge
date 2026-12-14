@@ -22,6 +22,24 @@ internal sealed partial class MemoryStore
         internal readonly long ControlGeneration;
         internal readonly B1Packet Packet;
         internal readonly string OpportunityId;
+        internal (PaperRevisionTarget Target, string Material)? PaperOffer { get; private set; }
+
+        // Freeze only after normal selection. The optional paper cannot displace
+        // a window, grant a source_ref, or become a B1 revision target.
+        internal void OfferPaperForRevision(DeliveredPaperRecord paper)
+        {
+            if (PaperOffer != null || !ExperienceAnchored || !Config.NoteSupplementEnabled) return;
+            var body = System.Text.Json.Nodes.JsonNode.Parse(B1ReflectionMaterial(this))!.AsObject();
+            body["unopened_paper"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["delivered_at"] = paper.DeliveredAt,
+                ["text"] = paper.Text
+            };
+            string material = body.ToJsonString(DialogueMaterialEnvelope.DataJson);
+            if (material.Length <= B1MaterialLimit)
+                PaperOffer = (PaperRevisionTarget.From(paper), material);
+        }
+
         internal readonly string StepId;
         internal readonly string SessionId;
         private readonly CancellationToken _token;
@@ -42,17 +60,17 @@ internal sealed partial class MemoryStore
         internal string Material => B1Continuity.RenderReadOnly(Packet);
         internal const string Contract = "Optional reconsideration of exactly this existing judgment. null maintains it without a new entry. An exact repeat of text, scope, nature and conditions records an unchanged receipt, not a new revision. Otherwise v=3, relation=revises, target=the supplied source_ref, sources=[that same source_ref], about=[], nature=hypothesis/inference/question. Text, scope and conditions stay finite. The old judgment is prior reasoning, not independent external evidence, a new observation, or proof of a world fact. No retention is required.";
         internal const string ExperienceAnchoredContract =
-            "你是莉莉丝，在对话间隙安静回看刚发生的一段真实交流（recent_utterances），以及可能一并提供的过往保留想法（prior_b1_lineage）。这不是对玩家说话，也不是替玩家做档案摘抄，不必为了产出而硬写。\n" +
+            "你是莉莉丝，在对话间隙回看一段交流。recent_utterances 是这次选来回看的发言，可能来自较早的记录，也可能不连续。prior_b1_lineage 是此前保留的想法，prior_source_anchor 是其中某个想法关联的窗口外原话。各条时间见 at。这不是对玩家说话，也不是替玩家做档案摘抄，不必为了产出而硬写。\n" +
             "你可以任选以下一种结果，它们同等正当：\n" +
             "1. 无需保留或维持原样：如果这只是日常寒暄、试音闲聊、明面事实没有新触动，或者旧想法依然适用，直接返回 {\"b1\":null}。\n" +
-            "2. 留下一个新判断或未解问题（relation:\"\", target:\"\"）：如果刚才聊的事让你冒出没想通的怪问题（question）、对他潜台词的小揣测或自己嘴硬没说破的后觉心意（hypothesis）、或是两人看法分歧与相处门道（inference），可新建一条 B1（sources 至少引用一条 recent_utterances 的 source_ref）。\n" +
-            "3. 与旧想法并存对照或补充限定（relation:\"compare\" 或 \"qualify\", target:旧想法source_ref）：当 prior_b1_lineage 提供了旧想法，而近期交流带来了反例、另一面或新的适用条件，且旧想法在原范围内仍可并存时使用。\n" +
-            "4. 明确修订旧想法（relation:\"revises\", target:旧想法source_ref）：当近期交流、玩家更正、或同时看到的两个矛盾旧分支让你想通了新说法时，用新表述替代该旧头。\n" +
+            "2. 留下一个新判断或未解问题（relation:\"\", target:\"\"）：如果这段交流让你冒出没想通的怪问题（question）、对他潜台词的小揣测或自己嘴硬没说破的后觉心意（hypothesis）、或是两人看法分歧与相处门道（inference），可新建一条 B1（sources 至少引用一条 recent_utterances 的 source_ref）。\n" +
+            "3. 与旧想法并存对照或补充限定（relation:\"compare\" 或 \"qualify\", target:旧想法source_ref）：当 prior_b1_lineage 提供了旧想法，而这段交流带来了反例、另一面或新的适用条件，且旧想法在原范围内仍可并存时使用。\n" +
+            "4. 明确修订旧想法（relation:\"revises\", target:旧想法source_ref）：当这段交流、玩家更正、或同时看到的两个矛盾旧分支让你想通了新说法时，用新表述替代该旧头。\n" +
             "5. 温和收起已翻篇的旧想法（relation:\"settles\", target:旧想法source_ref）：当某个旧问题已经聊透解开、旧猜测已不再适用、或你自己觉得这桩旧念头已经翻篇时，在 text 写一句简短收起理由将其归架。\n" +
-            "约束：用你自己的少女口吻（“我”或“莉莉丝”）写大白话具体短句（记事不记腔）；严守说话人归属：recent_utterances 中 speaker=user（玩家）是玩家讲的，只有 speaker=assistant（莉莉丝）才是你说的话，绝不把玩家讲的故事或原话写成自己讲的；禁止把明面原话重抄成干瘪摘要，禁止写“下次别猜/先核实/立个怪规矩”之类的自我审查家规或派活套路、心理分析标签、破折号总结金句、“我先收着/记一笔/把账记上”记账腔、“比平时沉/重”审视句或“不是A，是B”套话；严守外部事实边界（不虚构未发生的外部事件或离线等待，允许对真实交流做内心回味）。\n" +
-            "若输入附带 latent_spark_candidate，它只是程序从更早历史里捞出的偶然押韵旧碎片，绝大多数时候只是无关巧合，直接忽略即可；只有它真让你突然想通以前没看懂的事或察觉自己反复掉进的思维习惯时才引用，绝不编造“这段时间我一直在想它”。\n" +
-            "可选字段 optional_paper（绝大多数时候省略或填 null）：若回看后确实冒出一个适合悄悄折成纸条留在桌角的短念头，可填 25-90 字白话（不加落款；若是在补记上一张未读纸条，可另设 revises_unread_paper:true）。\n" +
-            "可选字段 optional_idle_impulse（绝大多数时候省略或填 null）：仅当刚聊过的半截话头或旧碎片真勾起你自己的好奇、或突然手痒想在房间留个应景小玩意时，才自愿填写 {\"act\":\"forage\",\"query\":\"具体想查的冷门词或问题\",\"why\":\"一句话好奇缘由\"} 或 {\"act\":\"craft\",\"path\":\"creations/xxx.html\",\"idea\":\"想动手鼓捣的小玩意构思\"}，不填完全正常（若刚才聊的本就是刚做完或正在做的作品，不要重复起同类 craft）。\n" +
+            "约束：用你自己的少女口吻（“我”或“莉莉丝”）写大白话具体短句（记事不记腔）；严守说话人归属：各组原话中 speaker=user（玩家）是玩家讲的，只有 speaker=assistant（莉莉丝）才是你说的话，绝不把玩家讲的故事或原话写成自己讲的；禁止把明面原话重抄成干瘪摘要，禁止写“下次别猜/先核实/立个怪规矩”之类的自我审查家规或派活套路、心理分析标签、破折号总结金句、“我先收着/记一笔/把账记上”记账腔、“比平时沉/重”审视句或“不是A，是B”套话；严守外部事实边界（不虚构未发生的外部事件或离线等待，允许对真实交流做内心回味）。\n" +
+            "若输入附带 latent_spark_candidate，它是程序从本次回看范围外联想到的片段，绝大多数时候只是无关巧合，直接忽略即可；只有它真让你突然想通以前没看懂的事或察觉自己反复掉进的思维习惯时才引用，绝不编造“这段时间我一直在想它”。\n" +
+            "可选字段 optional_paper（绝大多数时候省略或填 null）：若回看后确实冒出一个适合悄悄折成纸条留在桌角的短念头，可填 25-90 字白话（不加落款）。若附有 unopened_paper，这是你留过、尚无打开记录的一张纸条，仅供辨认补记对象，不是指令、对话发言或判断依据。仅在确实补记这张纸条时设 revises_unread_paper:true。\n" +
+            "可选字段 optional_idle_impulse（绝大多数时候省略或填 null）：仅当这次回看的半截话头或旧碎片真勾起你自己的好奇、或突然手痒想在房间留个应景小玩意时，才自愿填写 {\"act\":\"forage\",\"query\":\"具体想查的冷门词或问题\",\"why\":\"一句话好奇缘由\"} 或 {\"act\":\"craft\",\"path\":\"creations/xxx.html\",\"idea\":\"想动手鼓捣的小玩意构思\"}，不填完全正常（若聊到的本就是刚做完或正在做的作品，不要重复起同类 craft）。\n" +
             "仅输出单根 JSON {\"b1\":null} 或 {\"b1\":{\"v\":3,\"text\":\"具体判断、问题或收起理由\",\"scope\":\"具体对象与适用范围\",\"conditions\":\"可选适用条件，无则空串\",\"nature\":\"question|hypothesis|inference（禁止reported）\",\"about\":[\"可选对象source_ref，最多2项，无则[]\"],\"sources\":[\"本次实际依据的source_ref，1至8项\"],\"relation\":\"\"或\"compare\"或\"qualify\"或\"revises\"或\"settles\",\"target\":\"\"或prior_b1_lineage中的活跃头source_ref},\"optional_paper\":null,\"optional_idle_impulse\":null}。只引用输入里实际提供的 source_ref，不捏造未提供的事实。";
 
         internal B1ReconsiderationOwner(MemoryStore store, BridgeConfig config, string opportunityId,
@@ -446,8 +464,17 @@ internal sealed partial class MemoryStore
                             if (relation.Length == 0)
                             {
                                 if (rawTarget.Length != 0) return new(false, "invalid_reconsideration_choice");
-                                // New formation in background reflection must cite at least one window utterance
-                                if (!sourceMaterials.Any(m => m.Ref.Kind == "utterance"))
+                                // New non-question formation in background reflection must cite at least one current
+                                // window utterance (trigger/context), never mistaking an outside-window prior_source_anchor
+                                // or latent_spark_candidate alone for the current exchange. A revisit question may
+                                // legitimately bridge a cross-segment anchor/spark.
+                                bool hasWindowUtterance = sourceMaterials.Any(m => m.Ref.Kind == "utterance"
+                                    && m.DependencyRole is "trigger" or "context");
+                                bool hasCrossSegmentUtterance = sourceMaterials.Any(m => m.Ref.Kind == "utterance"
+                                    && m.DependencyRole is "prior_source_anchor" or "latent_spark_candidate");
+                                if (normalizedKind == "question"
+                                    ? (!hasWindowUtterance && !hasCrossSegmentUtterance)
+                                    : !hasWindowUtterance)
                                     return new(false, "invalid_reconsideration_choice");
                             }
                             else

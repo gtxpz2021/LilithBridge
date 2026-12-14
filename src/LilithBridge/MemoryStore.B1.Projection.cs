@@ -468,24 +468,50 @@ internal sealed partial class MemoryStore
             var input = B1Turn("utterance", request.UserEventId);
             if (input == null || input.Role != "user" || input.Origin != "user" || input.DeliveryState != "received"
                 || Clean(input.Text) != Clean(query) || !IsMentionAllowed(input) || !IsNativeSupplyAllowed(input)
-                || SuppressedExperienceIds().Contains(input.EventId) || SuppressedTextMatches(input.Text)) return false;
-            var records = inputs
-                .GroupBy(t => B1Kind(t) + ":" + t.EventId).Select(g => g.First()).ToList();
-            var suppressed = SuppressedExperienceIds();
-            foreach (var old in records)
-            {
-                var current = B1Turn(B1Kind(old), old.EventId);
-                if (current == null || current.Text != old.Text || current.Revision!=old.Revision
-                    ||current.LifecycleState!=old.LifecycleState||current.Validity!=old.Validity
-                    || current.Role!=old.Role || current.Origin!=old.Origin || current.DeliveryState!=old.DeliveryState || suppressed.Contains(current.EventId)
-                    || suppressed.Contains(current.SourceEventId) || SuppressedTextMatches(current.Text)
-                    || !IsMentionAllowed(current) || !IsNativeSupplyAllowed(current)) return false;
-                if (current.SourceEventIds.Any(suppressed.Contains) || current.ContextDependencies.Any(d => !_b1Permission(d))) return false;
-                if (B1Kind(current) is "note" or "lesson" or "reading" or "day"
-                    && !_b1Permission(new(B1Kind(current), current.EventId, ""))) return false;
-            }
-            return true;
+                || SuppressedExperienceIds().Contains(input.EventId) || SuppressedTextMatches(input.Text, input.Timestamp)) return false;
+            return ReviewRecordsCurrentLocked(inputs);
         }
+    }
+
+    // A spontaneous read has no player utterance. Only the owning, on-demand
+    // read path can use it. Never grant B1 writes, query exceptions or reconsider.
+    private bool OrdinaryReviewInputsPermitted(DialogueRequest request)
+    {
+        if (!request.IsAutonomousImpulse || !request.IsOrdinaryParticipation
+            || request.IsCancelled || !request.RequestConfig.ProactiveScopedReadEnabled
+            || ReviewContextModes.Normalize(request.RequestConfig.ReviewContextMode) != ReviewContextModes.OnDemand
+            || request.UserEventId.Length != 0 || request.ReviewCurrentText.Length != 0
+            || request.ReviewAuthorizedTurn || request.ReconsiderCalls != 0
+            || !ReferenceEquals(request.ReviewStore,this) || request.ReviewSessionIdentity != ReviewSessionIdentity
+            || request.ReviewDataRoot != DataPaths.Root() || request.ReviewConfigRoot != request.RequestConfig.DataDirectory)
+            return false;
+        var records = request.ReviewSourceRecords.Values.ToArray();
+        if (!ReviewRecordsStillPermitted(records)) return false;
+        lock (_experienceLock)
+        {
+            BeginB1Read();
+            return ReviewRecordsCurrentLocked(records);
+        }
+    }
+
+    private bool ReviewRecordsCurrentLocked(IEnumerable<MemoryTurn> inputs)
+    {
+        var records = inputs
+            .GroupBy(t => B1Kind(t) + ":" + t.EventId).Select(g => g.First()).ToList();
+        var suppressed = SuppressedExperienceIds();
+        foreach (var old in records)
+        {
+            var current = B1Turn(B1Kind(old), old.EventId);
+            if (current == null || current.Text != old.Text || current.Revision!=old.Revision
+                ||current.LifecycleState!=old.LifecycleState||current.Validity!=old.Validity
+                || current.Role!=old.Role || current.Origin!=old.Origin || current.DeliveryState!=old.DeliveryState || suppressed.Contains(current.EventId)
+                || suppressed.Contains(current.SourceEventId) || SuppressedTextMatches(current.Text, current.Timestamp)
+                || !IsMentionAllowed(current) || !IsNativeSupplyAllowed(current)) return false;
+            if (current.SourceEventIds.Any(suppressed.Contains) || current.ContextDependencies.Any(d => !_b1Permission(d))) return false;
+            if (B1Kind(current) is "note" or "lesson" or "reading" or "day"
+                && !_b1Permission(new(B1Kind(current), current.EventId, ""))) return false;
+        }
+        return true;
     }
 
     private static (int Start, int End)? LocateQueryFocusSpan(string text, string query)

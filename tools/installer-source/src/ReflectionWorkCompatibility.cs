@@ -46,12 +46,32 @@ namespace LilithSetup
                 // v0.4.6 & v0.5.0-beta may close one already-finished pass on the next launch.
                 // The receipt itself must not stop installation. See Check.
                 || imageHash == "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef"
+                || imageHash == "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04"
+                || imageHash == "3b1c5222d769e972e6c143d784c1f50abb4c20a1a1d602b8245088a402e49b51"
+                // Earlier v0.5.1-beta candidate (same Work/receipt envelope).
+                || imageHash == "b3405429e44f3618c9b6270d226bb06e09675f98880e52376fd85165f0efe26d"
+                // v0.5.1-beta 6281e9c5 build (the immediately preceding local .33
+                // package); its CurrentWorkReader bypass accepted this envelope.
+                || imageHash == "6281e9c50b6a7e17c64800b08a875a7ce206ea3af55d04e5f6fffd3af91fb13d"
+                // v0.4.0 through v0.4.5 public images. Their Work envelope is the
+                // same record shape as v0.4.6/v0.5.0; the optional RevisitContext,
+                // Purpose and DeferOrdinary fields are accepted by the parser below.
+                // Those releases did not whitelist their own image, so an unfinished
+                // pass from them used to block the next upgrade.
+                || imageHash == "ffe08b05eddca0ae3ef7c4be619b5974a472a7bf7990abff5e9b4a8d93bfc8df"
+                || imageHash == "310561f95e5b7fdb916e03db90157635214253fd148816d5db7e9b41b1a817ea"
+                || imageHash == "1be326698ff78dfd8a3574f76c87aa81a5f025ac78a0b0a8851a518dec72f6c6"
+                || imageHash == "29dc4d8ac8efc8337480ae409bb5ed66e39300decffb6c5e6e9be4ff221f8cdd"
+                || imageHash == "9a5c6c8056dcdfafe807824dbb77dcd233a1291ad968e26b213070d406cff674"
+                || imageHash == "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090"
                 || imageHash == CurrentWorkReader;
         }
 
         // This exact image keeps the receipt byte for byte and does not use the
         // strict schema below as an install gate. Older images still do.
-        internal const string CurrentWorkReader = "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04";
+        // v0.5.1-beta 08bde6ab...: daily-continuity defaults-on build; Work/receipt
+        // envelope remains readable by this image. Installer hashes and preserves it.
+        internal const string CurrentWorkReader = "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a";
 
         static FileAttributes? Attributes(string path)
         {
@@ -100,14 +120,14 @@ namespace LilithSetup
                 // .103 and model-options variant: same persisted readers, exact bound images.
                 || imageHash == "83168a8fd166b87c56d0ebc3fa9a5cae0f045b2f07b5622e38cb180a3bc54dda"
                 || imageHash == "afd03ea7b66f8ad3b5d2513467803e326c40253f3d742d7f681b2a6e74fd4ca7"
-                || imageHash == "e4c865ca691559e8b9fe784c88cc7c491f825e32f8cf051b0496f027319152ff" || imageHash == "bfb40b65f2bfeb2963cb753967e6d6d8cb5fac864896103927c1994c321858e6" || imageHash == "ea9fe04b2fa22fbc903538d46790a624cfe634153874daa79495c28f7fe1e802" || imageHash == "61122db554cdc2f71ae52dabae49d4c9fb8bb09c5266e57583353681572bfaf5" || imageHash == "4de072f7e01f0e820f1ae6c7069963165bf969d4e99f21b8e9d8638e54bcf492" || imageHash == "2576304bf3d9fc5c1ed4db241a58b9b5b97d49efea69b4bce8266b1612a8a6a3" || imageHash == "ffe08b05eddca0ae3ef7c4be619b5974a472a7bf7990abff5e9b4a8d93bfc8df" || imageHash == "2a2a26e41bba3776384c710cfc68b6a4685133935912cb37bda17356c3f0f0b4" || imageHash == "310561f95e5b7fdb916e03db90157635214253fd148816d5db7e9b41b1a817ea" || imageHash == "1be326698ff78dfd8a3574f76c87aa81a5f025ac78a0b0a8851a518dec72f6c6" || imageHash == "29dc4d8ac8efc8337480ae409bb5ed66e39300decffb6c5e6e9be4ff221f8cdd" || imageHash == "9a5c6c8056dcdfafe807824dbb77dcd233a1291ad968e26b213070d406cff674" || imageHash == "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090" || imageHash == "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef" || imageHash == "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04";
+                || imageHash == "e4c865ca691559e8b9fe784c88cc7c491f825e32f8cf051b0496f027319152ff" || imageHash == "bfb40b65f2bfeb2963cb753967e6d6d8cb5fac864896103927c1994c321858e6" || imageHash == "ea9fe04b2fa22fbc903538d46790a624cfe634153874daa79495c28f7fe1e802" || imageHash == "61122db554cdc2f71ae52dabae49d4c9fb8bb09c5266e57583353681572bfaf5" || imageHash == "4de072f7e01f0e820f1ae6c7069963165bf969d4e99f21b8e9d8638e54bcf492" || imageHash == "2576304bf3d9fc5c1ed4db241a58b9b5b97d49efea69b4bce8266b1612a8a6a3" || imageHash == "ffe08b05eddca0ae3ef7c4be619b5974a472a7bf7990abff5e9b4a8d93bfc8df" || imageHash == "2a2a26e41bba3776384c710cfc68b6a4685133935912cb37bda17356c3f0f0b4" || imageHash == "310561f95e5b7fdb916e03db90157635214253fd148816d5db7e9b41b1a817ea" || imageHash == "1be326698ff78dfd8a3574f76c87aa81a5f025ac78a0b0a8851a518dec72f6c6" || imageHash == "29dc4d8ac8efc8337480ae409bb5ed66e39300decffb6c5e6e9be4ff221f8cdd" || imageHash == "9a5c6c8056dcdfafe807824dbb77dcd233a1291ad968e26b213070d406cff674" || imageHash == "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090" || imageHash == "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef" || imageHash == "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04" || imageHash == "3b1c5222d769e972e6c143d784c1f50abb4c20a1a1d602b8245088a402e49b51" || imageHash == "b3405429e44f3618c9b6270d226bb06e09675f98880e52376fd85165f0efe26d" || imageHash == "6281e9c50b6a7e17c64800b08a875a7ce206ea3af55d04e5f6fffd3af91fb13d" || imageHash == "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a";
         }
         // Exact private image whose converter supports explicit and MAIN revisit receipts.
         // Header preflight only; no migration, Work replay or data downgrade.
         static bool SupportsRevisitReceipt(string imageHash)
-        { return imageHash == "ea9fe04b2fa22fbc903538d46790a624cfe634153874daa79495c28f7fe1e802" || imageHash == "61122db554cdc2f71ae52dabae49d4c9fb8bb09c5266e57583353681572bfaf5" || imageHash == "4de072f7e01f0e820f1ae6c7069963165bf969d4e99f21b8e9d8638e54bcf492" || imageHash == "2576304bf3d9fc5c1ed4db241a58b9b5b97d49efea69b4bce8266b1612a8a6a3" || imageHash == "ffe08b05eddca0ae3ef7c4be619b5974a472a7bf7990abff5e9b4a8d93bfc8df" || imageHash == "2a2a26e41bba3776384c710cfc68b6a4685133935912cb37bda17356c3f0f0b4" || imageHash == "310561f95e5b7fdb916e03db90157635214253fd148816d5db7e9b41b1a817ea" || imageHash == "1be326698ff78dfd8a3574f76c87aa81a5f025ac78a0b0a8851a518dec72f6c6" || imageHash == "29dc4d8ac8efc8337480ae409bb5ed66e39300decffb6c5e6e9be4ff221f8cdd" || imageHash == "9a5c6c8056dcdfafe807824dbb77dcd233a1291ad968e26b213070d406cff674" || imageHash == "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090" || imageHash == "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef" || imageHash == "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04"; }
+        { return imageHash == "ea9fe04b2fa22fbc903538d46790a624cfe634153874daa79495c28f7fe1e802" || imageHash == "61122db554cdc2f71ae52dabae49d4c9fb8bb09c5266e57583353681572bfaf5" || imageHash == "4de072f7e01f0e820f1ae6c7069963165bf969d4e99f21b8e9d8638e54bcf492" || imageHash == "2576304bf3d9fc5c1ed4db241a58b9b5b97d49efea69b4bce8266b1612a8a6a3" || imageHash == "ffe08b05eddca0ae3ef7c4be619b5974a472a7bf7990abff5e9b4a8d93bfc8df" || imageHash == "2a2a26e41bba3776384c710cfc68b6a4685133935912cb37bda17356c3f0f0b4" || imageHash == "310561f95e5b7fdb916e03db90157635214253fd148816d5db7e9b41b1a817ea" || imageHash == "1be326698ff78dfd8a3574f76c87aa81a5f025ac78a0b0a8851a518dec72f6c6" || imageHash == "29dc4d8ac8efc8337480ae409bb5ed66e39300decffb6c5e6e9be4ff221f8cdd" || imageHash == "9a5c6c8056dcdfafe807824dbb77dcd233a1291ad968e26b213070d406cff674" || imageHash == "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090" || imageHash == "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef" || imageHash == "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04" || imageHash == "3b1c5222d769e972e6c143d784c1f50abb4c20a1a1d602b8245088a402e49b51" || imageHash == "b3405429e44f3618c9b6270d226bb06e09675f98880e52376fd85165f0efe26d" || imageHash == "6281e9c50b6a7e17c64800b08a875a7ce206ea3af55d04e5f6fffd3af91fb13d" || imageHash == "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a"; }
         static bool SupportsFinalReceipt(string imageHash)
-        { return imageHash == "61122db554cdc2f71ae52dabae49d4c9fb8bb09c5266e57583353681572bfaf5" || imageHash == "4de072f7e01f0e820f1ae6c7069963165bf969d4e99f21b8e9d8638e54bcf492" || imageHash == "2576304bf3d9fc5c1ed4db241a58b9b5b97d49efea69b4bce8266b1612a8a6a3" || imageHash == "ffe08b05eddca0ae3ef7c4be619b5974a472a7bf7990abff5e9b4a8d93bfc8df" || imageHash == "2a2a26e41bba3776384c710cfc68b6a4685133935912cb37bda17356c3f0f0b4" || imageHash == "310561f95e5b7fdb916e03db90157635214253fd148816d5db7e9b41b1a817ea" || imageHash == "1be326698ff78dfd8a3574f76c87aa81a5f025ac78a0b0a8851a518dec72f6c6" || imageHash == "29dc4d8ac8efc8337480ae409bb5ed66e39300decffb6c5e6e9be4ff221f8cdd" || imageHash == "9a5c6c8056dcdfafe807824dbb77dcd233a1291ad968e26b213070d406cff674" || imageHash == "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090" || imageHash == "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef" || imageHash == "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04"; }
+        { return imageHash == "61122db554cdc2f71ae52dabae49d4c9fb8bb09c5266e57583353681572bfaf5" || imageHash == "4de072f7e01f0e820f1ae6c7069963165bf969d4e99f21b8e9d8638e54bcf492" || imageHash == "2576304bf3d9fc5c1ed4db241a58b9b5b97d49efea69b4bce8266b1612a8a6a3" || imageHash == "ffe08b05eddca0ae3ef7c4be619b5974a472a7bf7990abff5e9b4a8d93bfc8df" || imageHash == "2a2a26e41bba3776384c710cfc68b6a4685133935912cb37bda17356c3f0f0b4" || imageHash == "310561f95e5b7fdb916e03db90157635214253fd148816d5db7e9b41b1a817ea" || imageHash == "1be326698ff78dfd8a3574f76c87aa81a5f025ac78a0b0a8851a518dec72f6c6" || imageHash == "29dc4d8ac8efc8337480ae409bb5ed66e39300decffb6c5e6e9be4ff221f8cdd" || imageHash == "9a5c6c8056dcdfafe807824dbb77dcd233a1291ad968e26b213070d406cff674" || imageHash == "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090" || imageHash == "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef" || imageHash == "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04" || imageHash == "3b1c5222d769e972e6c143d784c1f50abb4c20a1a1d602b8245088a402e49b51" || imageHash == "b3405429e44f3618c9b6270d226bb06e09675f98880e52376fd85165f0efe26d" || imageHash == "6281e9c50b6a7e17c64800b08a875a7ce206ea3af55d04e5f6fffd3af91fb13d" || imageHash == "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a"; }
         static void RequiredText(Dictionary<string, object> value, string key)
         { SetupCore.Require(DataJson.Get(value, key) is string && !String.IsNullOrWhiteSpace((string)value[key]) && ((string)value[key]).Length <= 256, "LBINSTALL_WORK_STATE_UNKNOWN"); }
         static DateTimeOffset RequiredTime(Dictionary<string, object> value, string key)
@@ -165,6 +185,41 @@ namespace LilithSetup
                 string text = DataJson.Get(origin, key) as string;
                 SetupCore.Require(!String.IsNullOrWhiteSpace(text) && text.Length <= 256, "LBINSTALL_WORK_STATE_UNKNOWN");
             }
+        }
+        // Explicit revisit context is part of the journal since v0.4.0. The
+        // installer never replays it; it only verifies the envelope is readable
+        // so an unfinished pass from an older image does not become a false
+        // data-state block.
+        static void RevisitContext(object value)
+        {
+            if (value == null) return;
+            var context = value as Dictionary<string, object>;
+            SetupCore.Require(context != null, "LBINSTALL_WORK_STATE_UNKNOWN");
+            Known(context, "EntryPoint", "CauseId", "RequestedAt", "DataRoot", "SessionId", "Target", "Main");
+            foreach (string key in new[] { "EntryPoint", "CauseId", "DataRoot", "SessionId" })
+                RequiredText(context, key);
+            RequiredTime(context, "RequestedAt");
+            SetupCore.Require(DataJson.Get(context, "Target") is Dictionary<string, object>, "LBINSTALL_WORK_STATE_UNKNOWN");
+            if (DataJson.Get(context, "Main") != null)
+                SetupCore.Require(DataJson.Get(context, "Main") is Dictionary<string, object>, "LBINSTALL_WORK_STATE_UNKNOWN");
+        }
+        // The persisted Source was folded into {format,version,text} before it
+        // became a plain string. The product's converter has always accepted
+        // both; the installer must not reject an older journal only because of
+        // that envelope. See ReflectionSourceJsonConverter for the same formats.
+        static void Source(object value)
+        {
+            if (value is string) return;
+            var source = value as Dictionary<string, object>;
+            SetupCore.Require(source != null, "LBINSTALL_WORK_STATE_UNKNOWN");
+            Known(source, "format", "version", "text");
+            string format = DataJson.Get(source, "format") as string;
+            SetupCore.Require(format == "reflection_generated_public_v1"
+                || format == "reflection_request_origin_v1"
+                || format == "reflection_generated_public_request_origin_v1"
+                || format == "reflection_purpose_v1", "LBINSTALL_WORK_STATE_UNKNOWN");
+            SetupCore.Require(Integer(DataJson.Get(source, "version")) && Convert.ToInt64(source["version"]) == 1
+                && DataJson.Get(source, "text") is string, "LBINSTALL_WORK_STATE_UNKNOWN");
         }
         static void CompletedFields(Dictionary<string, object> doc, string imageHash)
         {
@@ -224,15 +279,27 @@ namespace LilithSetup
         }
         static void Work(Dictionary<string, object> work, string imageHash)
         {
-            Known(work, "Request", "Window", "Target", "Result", "Progress", "RequestedAgain", "RetryHistory", "StartedInSessionId");
+            Known(work, "Request", "Window", "Target", "Result", "Progress", "RequestedAgain", "RetryHistory", "StartedInSessionId", "Purpose");
+            int purpose = 0;
+            if (work.ContainsKey("Purpose"))
+            {
+                SetupCore.Require(Integer(work["Purpose"]) && Convert.ToInt64(work["Purpose"]) <= 1, "LBINSTALL_WORK_STATE_UNKNOWN");
+                purpose = Convert.ToInt32(work["Purpose"]);
+            }
             var request = DataJson.Get(work, "Request") as Dictionary<string, object>;
             var window = DataJson.Get(work, "Window") as object[];
             var target = DataJson.Get(work, "Target") as Dictionary<string, object>;
             SetupCore.Require(request != null && DataJson.Get(request, "RequestId") is string
-                && ((string)request["RequestId"]).Length > 0 && DataJson.Get(request, "Source") is string
-                && window != null && window.Length > 0 && window.All(t => t is Dictionary<string, object>)
+                && ((string)request["RequestId"]).Length > 0
+                && window != null && (window.Length > 0 || purpose == 1) && window.All(t => t is Dictionary<string, object>)
                 && target != null, "LBINSTALL_WORK_STATE_UNKNOWN");
-            Known(request, "RequestId", "Source", "Evidence", "Notes", "Lessons", "Readings", "DayArtifacts", "Settled", "Dependencies", "RevisionTargets", "NoteHistory", "NoteHistoryPermissions", "GeneratedPublicContext", "PurposeContexts", "RelationshipHistoryRecords", "RelationshipHistoryVersions", "RequestOriginContext", "SelectionGeneration", "ShortAliases");
+            Source(DataJson.Get(request, "Source"));
+            Known(request, "RequestId", "Source", "Evidence", "Notes", "Lessons", "Readings", "DayArtifacts", "Settled", "Dependencies", "RevisionTargets", "NoteHistory", "NoteHistoryPermissions", "GeneratedPublicContext", "PurposeContexts", "RelationshipHistoryRecords", "RelationshipHistoryVersions", "RequestOriginContext", "SelectionGeneration", "ShortAliases", "RevisitContext");
+            RevisitContext(DataJson.Get(request, "RevisitContext"));
+            // Explicit revisit actually carries an empty Window/Target by design;
+            // require the matching context rather than accepting an empty dialogue pass.
+            if (purpose == 1)
+                SetupCore.Require(DataJson.Get(request, "RevisitContext") is Dictionary<string, object>, "LBINSTALL_WORK_STATE_UNKNOWN");
             foreach (string k in new[] { "Evidence", "Notes", "Lessons", "Readings", "DayArtifacts", "Settled" })
             {
                 var rows = DataJson.Get(request, k) as object[];
@@ -259,7 +326,9 @@ namespace LilithSetup
             var result = DataJson.Get(work, "Result") as Dictionary<string, object>;
             if (result != null)
             {
-                Known(result, "Note", "Lesson", "Relationship", "Summary", "Thought", "Patches");
+                Known(result, "Note", "Lesson", "Relationship", "Summary", "Thought", "Patches", "DeferOrdinary");
+                if (result.ContainsKey("DeferOrdinary"))
+                    SetupCore.Require(result["DeferOrdinary"] is bool, "LBINSTALL_WORK_STATE_UNKNOWN");
                 foreach (string k in new[] { "Summary", "Thought" })
                     SetupCore.Require(DataJson.Get(result, k) is string, "LBINSTALL_WORK_STATE_UNKNOWN");
                 foreach (string k in new[] { "Note", "Lesson", "Relationship" })

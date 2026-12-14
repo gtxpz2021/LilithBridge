@@ -234,7 +234,7 @@ internal sealed partial class BridgeController
         }
         if (ReferenceEquals(_queuedReply?.NativeLinkage, attempt)) CancelQueuedReply(reason);
         if (attempt!.Shown) CancelAiSpeech(reason);
-        if (_proactiveRequest) { _requestPending = false; _proactiveRequest = false; }
+        if (_proactiveRequest) { _requestPending = false; _proactiveRequest = false; _activeProactiveKind = ""; }
         NativeEventLog.Trace("native.linkage.closed", "mod", "system", reason,
             "block=" + attempt.BlockId + ";attempt=" + attempt.Id + ";shown=" + attempt.Shown);
     }

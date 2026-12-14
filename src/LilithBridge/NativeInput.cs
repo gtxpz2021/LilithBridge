@@ -21,6 +21,15 @@ internal static class NativeInput
     private static IntPtr _keyboardHookHandle;
     private static bool _hookAttempted;
     private static int _claimEnterActive;
+    private static IntPtr _noActivateOwner;
+    private static bool OwnsEnterNow()
+    {
+        if (HasSystemBypassModifier()) return false;
+        var window = GetForegroundWindowHandle();
+        if (window == IntPtr.Zero) return false;
+        GetWindowThreadProcessId(window, out uint owner);
+        return owner == (uint)Environment.ProcessId || window == Volatile.Read(ref _noActivateOwner);
+    }
     private static long _claimHeartbeatTicks;
     private static int _swallowedEnterHeld;
     private static long _swallowedEnterAtTicks;
@@ -94,6 +103,7 @@ internal static class NativeInput
     {
         if (OperatingSystem.IsWindows())
         {
+            if ((key is KeyCode.Return or KeyCode.KeypadEnter) && !OwnsEnterNow()) return false;
             if (key is KeyCode.Return or KeyCode.KeypadEnter && IsSwallowedEnterDown())
                 return true;
             if (TryGetVirtualKey(key, out int virtualKey))
@@ -130,8 +140,10 @@ internal static class NativeInput
     /// If Unity ever pauses or stops ticking for >250ms, the hook automatically
     /// passes every key through untouched.
     /// </summary>
-    public static void UpdateEnterInterception(bool shouldConsumeEnter)
+    public static void UpdateEnterInterception(bool shouldConsumeEnter, IntPtr noActivateOwner = default)
     {
+        Volatile.Write(ref _noActivateOwner, shouldConsumeEnter ? noActivateOwner : IntPtr.Zero);
+        if (!shouldConsumeEnter) Interlocked.Exchange(ref _swallowedEnterHeld, 0);
         if (!OperatingSystem.IsWindows())
             return;
         if (shouldConsumeEnter && !_hookAttempted)
@@ -185,7 +197,7 @@ internal static class NativeInput
                 int msg = wParam.ToInt32();
                 if (msg is WmKeyUp or WmSysKeyUp)
                 {
-                    if (Interlocked.Exchange(ref _swallowedEnterHeld, 0) == 1)
+                    if (Interlocked.Exchange(ref _swallowedEnterHeld, 0) == 1 && OwnsEnterNow())
                         return (IntPtr)1;
                 }
                 else if (msg is WmKeyDown or WmSysKeyDown)
@@ -193,7 +205,7 @@ internal static class NativeInput
                     if (Volatile.Read(ref _claimEnterActive) == 1)
                     {
                         long ageTicks = Stopwatch.GetTimestamp() - Interlocked.Read(ref _claimHeartbeatTicks);
-                        if (ageTicks >= 0 && ageTicks <= Stopwatch.Frequency / 4 && !HasSystemBypassModifier())
+                        if (ageTicks >= 0 && ageTicks <= Stopwatch.Frequency / 4 && OwnsEnterNow())
                         {
                             Interlocked.Exchange(ref _swallowedEnterAtTicks, Stopwatch.GetTimestamp());
                             Interlocked.Exchange(ref _swallowedEnterHeld, 1);
@@ -207,7 +219,9 @@ internal static class NativeInput
     }
 
     private static bool HasSystemBypassModifier() =>
-        (GetAsyncKeyState(VkMenu) & 0x8000) != 0
+        (GetAsyncKeyState(0x10) & 0x8000) != 0
+        || (GetAsyncKeyState(0x11) & 0x8000) != 0
+        || (GetAsyncKeyState(VkMenu) & 0x8000) != 0
         || (GetAsyncKeyState(VkLWin) & 0x8000) != 0
         || (GetAsyncKeyState(VkRWin) & 0x8000) != 0;
 
@@ -350,6 +364,9 @@ internal static class NativeInput
         {
             virtualKey = key switch
             {
+                KeyCode.Mouse0 => 0x01,
+                KeyCode.Mouse1 => 0x02,
+                KeyCode.Mouse2 => 0x04,
                 KeyCode.Backspace => 0x08,
                 KeyCode.Return or KeyCode.KeypadEnter => 0x0D,
                 KeyCode.Escape => 0x1B,

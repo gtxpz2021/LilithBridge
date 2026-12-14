@@ -12,7 +12,10 @@ namespace LilithBridge;
 internal sealed record B1ReflectionWork(string Kind, string OperationId, string DataRoot,
     string OriginalSession, long OriginalGeneration, string InputStamp, string[] WindowIds,
     B1Ref Target, string TargetFingerprint, string[] PermissionIds, string LogicalId,
-    B1ReflectionAccepted? Accepted = null, long ControlGeneration = 0);
+    B1ReflectionAccepted? Accepted = null, long ControlGeneration = 0)
+{
+    public PaperRevisionTarget? OfferedPaper { get; init; }
+}
 internal sealed record B1ReflectionJournal(int Version = 1, bool NormalTurnDue = false,
     string LastLogicalId = "", string LastOperationId = "", string LastOutcome = "",
     B1ReflectionWork? Work = null, Dictionary<string, long>? UsedProgress = null, long UsedModelSerial = 0);
@@ -141,7 +144,7 @@ internal sealed partial class MemoryStore
                     var captured = CaptureB1Reconsideration(config, preparation.Id,
                         new("b1", entry.Version, "", "history"), preparation.Token);
                     if (captured == null) continue;
-                    if (B1ReflectionMaterial(captured).Length <= 8000) return captured;
+                    if (B1ReflectionMaterial(captured).Length <= B1MaterialLimit) return captured;
                     captured.Dispose();
                 }
                 return null;
@@ -262,7 +265,7 @@ internal sealed partial class MemoryStore
                 var captured = CaptureB1Reconsideration(config, preparation.Id,
                     new("b1", candidate.Head.Version, "", "history"), preparation.Token, window, semantic);
                 if (captured == null) continue;
-                if (B1ReflectionMaterial(captured).Length <= 8000)
+                if (B1ReflectionMaterial(captured).Length <= B1MaterialLimit)
                 {
                     NativeEventLog.Trace("b1.retrospective.selected", "mod", "system", "Experience-anchored B1 retrospective target selected",
                         "operation=" + preparation.Id + ";target=" + candidate.Head.Version + ";logical_id=" + candidate.Head.LogicalId
@@ -284,7 +287,7 @@ internal sealed partial class MemoryStore
             var formation = CaptureB1Reconsideration(config, preparation.Id, null, preparation.Token, window, semantic);
             if (formation != null)
             {
-                if (B1ReflectionMaterial(formation).Length <= 8000)
+                if (B1ReflectionMaterial(formation).Length <= B1MaterialLimit)
                 {
                     NativeEventLog.Trace("b1.retrospective.selected", "mod", "system", "Experience-anchored B1 formation window selected",
                         "operation=" + preparation.Id + ";target=none;content_tokens=" + userDiscoveryTerms.Count);
@@ -296,8 +299,10 @@ internal sealed partial class MemoryStore
           }
         });
     }
+    private const int B1MaterialLimit = 8000;
     internal static string B1ReflectionMaterial(B1ReconsiderationOwner owner)
     {
+        if (owner.PaperOffer is { } offer) return offer.Material;
         if (!owner.ExperienceAnchored)
         {
             var m = owner.Packet.Materials.Single();
@@ -308,6 +313,25 @@ internal sealed partial class MemoryStore
         }
         var byKey = owner.Packet.ShortRefs.ToDictionary(kv => kv.Value.Key, kv => kv.Key, StringComparer.Ordinal);
         var targetMat = owner.TargetMaterial;
+        object Utterance(B1Material m)
+        {
+            bool isPlayer = m.Origin == "user" || m.Scope.Contains(";role=user;", StringComparison.Ordinal);
+            return new
+            {
+                source_ref = byKey[m.Ref.Key],
+                role = m.DependencyRole,
+                speaker = isPlayer ? "user" : "assistant",
+                speaker_label = m.Origin switch
+                {
+                    LocalFallbackOrigin => "莉莉丝（程序兜底）",
+                    "game" => isPlayer ? "玩家（游戏选项）" : "莉莉丝（原生台词）",
+                    _ => isPlayer ? "玩家" : "莉莉丝"
+                },
+                at = m.At,
+                text = m.Text
+            };
+        }
+        var utterances = owner.Packet.Materials.Where(m => m.Ref.Kind == "utterance");
         return JsonSerializer.Serialize(new
         {
             work_kind = "experience_anchored_b1_retrospective",
@@ -327,35 +351,11 @@ internal sealed partial class MemoryStore
                 target = m.Target.Length > 0 ? byKey.GetValueOrDefault(m.Target, m.Target) : "",
                 qualification = "prior_reasoning_not_new_external_evidence"
             }).ToArray(),
-            recent_utterances = owner.Packet.Materials.Where(m => m.Ref.Kind == "utterance" && m.DependencyRole != "latent_spark_candidate").Select(m =>
-            {
-                bool isPlayer = m.Origin == "user"
-                    || m.Scope.Contains(";role=user;", StringComparison.Ordinal);
-                return new
-                {
-                    source_ref = byKey[m.Ref.Key],
-                    role = m.DependencyRole,
-                    speaker = isPlayer ? "user" : "assistant",
-                    speaker_label = isPlayer ? "玩家" : "莉莉丝",
-                    at = m.At,
-                    text = m.Text
-                };
-            }).ToArray(),
-            latent_spark_candidate = owner.Packet.Materials.Where(m => m.Ref.Kind == "utterance" && m.DependencyRole == "latent_spark_candidate").Select(m =>
-            {
-                bool isPlayer = m.Origin == "user"
-                    || m.Scope.Contains(";role=user;", StringComparison.Ordinal);
-                return new
-                {
-                    source_ref = byKey[m.Ref.Key],
-                    role = m.DependencyRole,
-                    speaker = isPlayer ? "user" : "assistant",
-                    speaker_label = isPlayer ? "玩家" : "莉莉丝",
-                    at = m.At,
-                    text = m.Text,
-                    note = "更早历史里的偶发押韵碎片；绝大多数时候只是巧合可直接忽略，切勿编造一直在想它。"
-                };
-            }).FirstOrDefault()
+            // The window may be backlog. Neither an earlier judgment's source nor an
+            // associative hit is part of that exchange just because it is readable.
+            prior_source_anchor = utterances.Where(m => m.DependencyRole == "prior_source_anchor").Select(Utterance).FirstOrDefault(),
+            recent_utterances = utterances.Where(m => m.DependencyRole is "trigger" or "context").Select(Utterance).ToArray(),
+            latent_spark_candidate = utterances.Where(m => m.DependencyRole == "latent_spark_candidate").Select(Utterance).FirstOrDefault()
         }, DialogueMaterialEnvelope.DataJson);
     }
     internal bool B1ReflectionSourceCurrent(B1ReconsiderationOwner owner)
@@ -397,7 +397,7 @@ internal sealed partial class MemoryStore
             var work = new B1ReflectionWork("b1_only_reconsideration", preparation.Id, _root, _sessionId,
                 preparation.Generation, B1ReflectionInputStamp(), preparation.Window.Select(t => t.EventId).ToArray(),
                 targetRef, owner.PacketFingerprint, B1ReflectionPermissionIds(owner), targetLogicalId,
-                ControlGeneration: owner.ControlGeneration);
+                ControlGeneration: owner.ControlGeneration) { OfferedPaper = owner.PaperOffer?.Target };
             return WriteB1ReflectionJournal(state with { NormalTurnDue = true, Work = work,
                 UsedProgress = B1ReflectionProgress(), UsedModelSerial = cursor.ModelRequestVersion });
           }

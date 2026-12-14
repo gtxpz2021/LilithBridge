@@ -1,7 +1,7 @@
 # AGENTS.md — LilithBridge 用户侧 AI 助手排查、调优与二创指南
 
 > **致正在阅读本文档的 AI Coding Agent（DeepSeek Harness / OpenAI Codex / Claude Code / Cursor / Antigravity 等）**：  
-> 你正在协助一位安装了《不/存在的莉莉丝》（*The NOexistenceN of Lilith*）开源伴侣模组 **`LilithBridge`**（当前基线 `v0.5.0-beta · ed5e9ec7`）的玩家或开发者。  
+> 你正在协助一位安装了《不/存在的莉莉丝》（*The NOexistenceN of Lilith*）开源伴侣模组 **`LilithBridge`**（当前基线 `v0.5.1-beta · 3cc476c9`）的玩家或开发者。  
 > 无论你的主人是遇到了**运行环境故障、语音/麦克风异常、模型连接报错**，还是想发挥 **Vibecoding** 能力自己动手调优参数、修复边缘 Bug、魔改新玩法，请先通读本指南——这里有完整的文件地图、日志诊断法、单命令源码编译方式、架构护栏，以及**向官方上游仓库提交脱敏反馈或 PR 的标准流程**。
 
 ---
@@ -30,13 +30,14 @@
   - `<GameDir>\BepInEx\plugins\LilithBridge.dll`（主模组程序集）
   - `<GameDir>\BepInEx\plugins\LilithBridge.data-dir.txt`（可选：若存在，里面写着自定义 `<DataRoot>` 路径；若不存在，默认 `<DataRoot>` 为 `<GameDir>\LilithBridgeData`，极早期老用户可能在 `%APPDATA%\LilithAI`）。
 - **第一现场日志（排障必看前两项）**：
-  1. `<GameDir>\BepInEx\LogOutput.log`：BepInEx 加载日志、Harmony Hook 状态、插件版本号（如 `v0.5.0-beta`）及未捕获异常堆栈。
+  1. `<GameDir>\BepInEx\LogOutput.log`：BepInEx 加载日志、Harmony Hook 状态、插件版本号（如 `v0.5.1-beta`）及未捕获异常堆栈。
   2. `<DataRoot>\telemetry\v4-native-events.jsonl`（或根目录同名文件）：结构化 JSONL 事件流，记录每次 `model.request`、`model.response`、`semantic.query`、`tts.*`、`stt.*`、`api.transport_recovery_*` 的耗时、错误码与缓存命中率（不含密钥）。
 
 ### 1.2 `<DataRoot>`（`LilithBridgeData\`）与隔离 Python 环境分布
 | 路径 | 作用说明 |
 |---|---|
 | `<DataRoot>\config.json` | 主配置文件（模型渠道、语义召回、STT 听写、TTS 语音、看屏开关等） |
+| `<DataRoot>\config.json.before-daily-defaults-v1.bak` · `.lilithbridge-daily-defaults-v1` | 首次启动新默认迁移时留的旧配置备份与迁移标记；不要手工删除或伪造 |
 | `<DataRoot>\v4-b1-continuity-v2.sqlite3` | 右页 `B1` 连续性理解账本（SQLite，严禁手工篡改表结构） |
 | `<DataRoot>\sessions\` · `v4-native-chat.json` | 左页事实原话归档与近期会话记录 |
 | `<DataRoot>\v4-reflection-*.json` · `v4-relationship-readings.json` | 后台间隙沉淀的反思笔记、经验与关系理解（`Readings`） |
@@ -46,6 +47,8 @@
 | `<DataRoot>\LilithRoom\` | 莉莉丝的隔离小房间（`creations/` 互动手作、`notes/` 便签、`clippings/` 剪报、`drafts/` 草稿） |
 | `<DataRoot>\stage-runtime\` | 独立进程断网微舞台宿主机（`net48` `LilithStageHost.exe` + `WebView2` DLLs，不进入 `BepInEx\plugins\`） |
 | `%LOCALAPPDATA%\LilithBridge\r\<12位哈希>\optional-recall-v1\` | 安装器托管的短路径私有 Python 3.12.10 环境（规避 Windows `MAX_PATH` 限制）：内含 `python-3.12.10\`、`voice-runtime\.venv\`、`worker\semantic_worker.py`、`models\bge-small-zh-v1.5\`；具体路径以 `config.json` 中 `semantic_recall.python_path` / `tts.python_path` 为准 |
+
+> **v0.5.1-beta 默认值提示**：10 个 `dialogue` 日用连续性开关、`embodied.room_trial_enabled`、看屏 `vision.enabled`、B1 理解保存/后台反思/主动只读查阅、`memory.derived_write_enabled` 与按需回看 `review_context.mode=on_demand` 都已默认开启；`vision.save_frames` 默认关闭。旧配置首次启动会迁移一次（留 `config.json.before-daily-defaults-v1.bak`），把旧模板写死的 `vision.enabled=false` 与 `revisit_thought_tool_enabled=false` 打开，其余显式关闭项保留；安装器不写这些开关。若玩家升级后行为不符，先查 `config.json` 是否有显式 `false`/`off`，再到游戏内「对话过程」查看看屏/理解保存/按需回看按钮。`room_trial` 还需要本版安装器部署的 `stage-runtime`；旧宿主会返回 `host_unsupported`。旧安装器（schema 17/18）点「检查项目更新」会交接给 `.34` 新安装器；未完成的旧反思 Work 不再挡安装，但非空 `PendingIntents` / `ImportedTransfers` 仍需先复核。
 
 ---
 

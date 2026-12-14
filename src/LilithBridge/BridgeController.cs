@@ -266,14 +266,15 @@ internal sealed partial class BridgeController : MonoBehaviour
         bool hasCharacterFocusLease = HasActiveCharacterFocusLease(Time.unscaledTime);
         bool gameHasInputFocus = DialogueUiFocus.AllowsKeyboard(
             isGameForeground,
-            effectiveUnityFocus || (anyModalOrInputUiOpen && hasCharacterFocusLease),
+            effectiveUnityFocus,
             overlayActive,
             anyModalOrInputUiOpen,
             hasCharacterFocusLease);
         bool shouldInterceptEnter = Time.unscaledTime < _swallowEnterReleaseUntil
             || (anyModalOrInputUiOpen && gameHasInputFocus)
             || (!anyModalOrInputUiOpen && gameHasInputFocus && CanOpenReplyWindow());
-        NativeInput.UpdateEnterInterception(shouldInterceptEnter);
+        NativeInput.UpdateEnterInterception(shouldInterceptEnter && gameHasInputFocus,
+            hasCharacterFocusLease && !isGameForeground ? _leaseExternalForegroundHwnd : IntPtr.Zero);
 
         bool enterDown = NativeInput.IsKeyDown(KeyCode.Return)
             || NativeInput.IsKeyDown(KeyCode.KeypadEnter);
@@ -1093,14 +1094,16 @@ internal sealed partial class BridgeController : MonoBehaviour
         TickNativeLinkage();
         if (!_config.ProactiveEnabled || !_systemReady)
             return;
-        if (_systemReadyAt > 0f && Time.unscaledTime - _systemReadyAt < 30f)
+        float now = RuntimeClock();
+        DateTime localNow = LocalNow();
+        if (_systemReadyAt > 0f && now - _systemReadyAt < 30f)
             return;
         if (_aiSpeechActive || NativeBubblePresenter.HasPendingReply || _queuedReply != null
             || HasActiveNativeStoryForProactive() || NativeWidgetBridge.IsPomodoroWorkActive())
         {
-            if (Time.unscaledTime >= _nextProactiveLog)
+            if (now >= _nextProactiveLog)
             {
-                _nextProactiveLog = Time.unscaledTime + 3f;
+                _nextProactiveLog = now + 3f;
                 NativeEventLog.Trace("meta.proactive.priority_gate", "mod", "system",
                     "proactive suppressed while native dialogue or AI playback is active",
                     "ai_speech=" + _aiSpeechActive
@@ -1109,29 +1112,29 @@ internal sealed partial class BridgeController : MonoBehaviour
             }
             return;
         }
-        if (Time.unscaledTime - _lastAiSpeechEndAt < _config.ProactiveAfterReplyCooldownSeconds
-            || Time.unscaledTime - _lastNativeDialogueEndAt
+        if (now - _lastAiSpeechEndAt < _config.ProactiveAfterReplyCooldownSeconds
+            || now - _lastNativeDialogueEndAt
                 < _config.ProactiveAfterNativeDialogueCooldownSeconds)
         {
-            if (Time.unscaledTime >= _nextProactiveLog)
+            if (now >= _nextProactiveLog)
             {
-                _nextProactiveLog = Time.unscaledTime + 3f;
+                _nextProactiveLog = now + 3f;
                 NativeEventLog.Trace("meta.proactive.quiet_gate", "mod", "system",
                     "proactive suppressed during post-conversation quiet window",
                     "reply_seconds_left=" + Math.Max(0f,
                         _config.ProactiveAfterReplyCooldownSeconds
-                            - (Time.unscaledTime - _lastAiSpeechEndAt)).ToString("0")
+                            - (now - _lastAiSpeechEndAt)).ToString("0")
                     + ";native_seconds_left=" + Math.Max(0f,
                         _config.ProactiveAfterNativeDialogueCooldownSeconds
-                            - (Time.unscaledTime - _lastNativeDialogueEndAt)).ToString("0"));
+                            - (now - _lastNativeDialogueEndAt)).ToString("0"));
             }
             return;
         }
         if (NativeStateInspector.IsNativeQuietForMod())
         {
-            if (Time.unscaledTime >= _nextProactiveLog)
+            if (now >= _nextProactiveLog)
             {
-                _nextProactiveLog = Time.unscaledTime + 3f;
+                _nextProactiveLog = now + 3f;
                 NativeEventLog.Trace("meta.proactive.native_gate", "mod", "system",
                     "native quiet state suppressed proactive",
                     NativeStateInspector.Describe());
@@ -1140,9 +1143,9 @@ internal sealed partial class BridgeController : MonoBehaviour
         }
         if (_listening || _requestPending || _queuedReply != null || HasActiveNativeStoryForProactive())
         {
-            if (_pendingProactiveReason != null && Time.unscaledTime >= _nextProactiveLog)
+            if (_pendingProactiveReason != null && now >= _nextProactiveLog)
             {
-                _nextProactiveLog = Time.unscaledTime + 3f;
+                _nextProactiveLog = now + 3f;
                 NativeEventLog.Trace("meta.proactive.deferred", "mod", "system",
                     "proactive message deferred",
                     "reason=" + _pendingProactiveReason
@@ -1153,22 +1156,24 @@ internal sealed partial class BridgeController : MonoBehaviour
             }
             return;
         }
-        if (!_proactivePacing.IsGlobalReady(Time.unscaledTime))
+        if (!_proactivePacing.IsGlobalReady(now))
         {
-            if (_pendingProactiveReason != null && Time.unscaledTime >= _nextProactiveLog)
+            if (_pendingProactiveReason != null && now >= _nextProactiveLog)
             {
-                _nextProactiveLog = Time.unscaledTime + 3f;
+                _nextProactiveLog = now + 3f;
                 NativeEventLog.Trace("meta.proactive.cooldown", "mod", "system",
                     "proactive message in cooldown",
                     "reason=" + _pendingProactiveReason
                     + ";unanswered=" + _proactivePacing.ConsecutiveUnansweredSpeeches
-                    + ";left=" + _proactivePacing.RemainingSeconds(Time.unscaledTime).ToString("0"));
+                    + ";left=" + _proactivePacing.RemainingSeconds(now).ToString("0"));
             }
             return;
         }
 
         // Do not auto-fire proactive LLM turns solely because a native game idle line played.
         RefreshTimeAndReturnState();
+        PocketDiscovery? suppliedDiscovery = null;
+        int selectedSensoryProactiveSeq = 0;
         // Select from current state only after the existing wait gates release.
         if (_pendingProactiveReason == null)
         {
@@ -1193,11 +1198,11 @@ internal sealed partial class BridgeController : MonoBehaviour
             string? sensoryProactiveReason = _config.SensoryProactiveReleaseEnabled && sensory.Available ? sensory.PendingProactive?.Reason : null;
             int sensoryProactiveSeq = sensory.Available ? (sensory.PendingProactive?.Seq ?? 0) : 0;
             string? sensoryInterruptCost = _config.SensoryProactiveGateEnabled && sensory.Available ? sensory.InterruptCost : null;
-            HashSet<string> suppressedKinds = _proactivePacing.BuildSuppressedKinds(Time.unscaledTime, DateTime.Now);
+            HashSet<string> suppressedKinds = _proactivePacing.BuildSuppressedKinds(now, localNow);
             if (_midSessionLingerFiredSincePlayerActivity)
                 suppressedKinds.Add("mid_session_linger");
             bool returnSettled = _config.ProactiveOnReturn
-                && (_lastReturnAt <= 0f || Time.unscaledTime - _lastReturnAt >= ProactiveReturnSettleSeconds);
+                && (_lastReturnAt <= 0f || now - _lastReturnAt >= ProactiveReturnSettleSeconds);
             double quietSeconds = _sessionState.HasStartedConversation()
                 ? NativeStateInspector.TimeSinceLastInteractionSeconds
                 : -1;
@@ -1220,8 +1225,9 @@ internal sealed partial class BridgeController : MonoBehaviour
                 _pendingProactiveReason = candidate.Reason;
                 _pendingProactiveKind = candidate.Kind;
                 _pendingProactiveRecallQuery = candidate.RecallQuery;
+                suppliedDiscovery = candidate.SuppliedDiscovery;
                 if (sensoryProactiveSeq > 0 && candidate.Kind == (sensoryProactiveKind ?? "activity_settled"))
-                    _sensoryClient.AcknowledgeConsumed(_config, sensoryProactiveSeq, consumedProactive: true);
+                    selectedSensoryProactiveSeq = sensoryProactiveSeq;
                 NativeEventLog.Trace("meta.proactive.event_candidate", "mod", "system",
                     "event-driven proactive candidate selected",
                     "kind=" + candidate.Kind + ";priority=" + candidate.Priority.ToString("0.00"));
@@ -1233,18 +1239,21 @@ internal sealed partial class BridgeController : MonoBehaviour
         string dispatchedKind = _pendingProactiveKind;
         _pendingProactiveReason = null;
         _pendingProactiveKind = "";
-        _lastProactiveAt = Time.unscaledTime;
-        _proactivePacing.MarkDispatched(Time.unscaledTime, dispatchedKind, DateTime.Now, _config);
+        bool dispatched = (string.Equals(dispatchedKind, "mid_session_linger", StringComparison.Ordinal)
+            || string.Equals(dispatchedKind, "own_discovery", StringComparison.Ordinal))
+            && _config.EmbodiedVerbsEnabled
+            ? SubmitAutonomousImpulse(reason, dispatchedKind, suppliedDiscovery)
+            : SubmitProactive(reason, dispatchedKind, suppliedDiscovery);
+        if (!dispatched)
+            return;
+        if (selectedSensoryProactiveSeq > 0)
+            _sensoryClient.AcknowledgeConsumed(_config, selectedSensoryProactiveSeq, consumedProactive: true);
+        _lastProactiveAt = now;
+        _proactivePacing.MarkDispatched(now, dispatchedKind, localNow, _config);
         if (string.Equals(dispatchedKind, "mid_session_linger", StringComparison.Ordinal))
             _midSessionLingerFiredSincePlayerActivity = true;
         NativeEventLog.Trace("meta.proactive.send", "mod", "system",
             "proactive message sending", reason);
-        if ((string.Equals(dispatchedKind, "mid_session_linger", StringComparison.Ordinal)
-            || string.Equals(dispatchedKind, "own_discovery", StringComparison.Ordinal))
-            && _config.EmbodiedVerbsEnabled)
-            SubmitAutonomousImpulse(reason, dispatchedKind);
-        else
-            SubmitProactive(reason, dispatchedKind);
     }
 
     private static bool HasActiveNativeStoryForProactive()
@@ -1691,6 +1700,10 @@ internal sealed partial class BridgeController : MonoBehaviour
         RefreshSttUi();
         // Editing pauses the unseen tail; only a formal submission cancels it.
         _listening = true;
+        // A click or Enter that opens the input box is not a lingering social
+        // touch. Mark this open so the proactive scheduler can exclude the
+        // gesture even when its touch event is recorded just before/after.
+        _sessionState.MarkInputOpened();
         NativeBubblePresenter.PauseForEditing();
         _ignoreEnterUntil = Time.unscaledTime + 0.35f;
         NotifyDirectCharacterInteraction(120f);
@@ -1716,6 +1729,7 @@ internal sealed partial class BridgeController : MonoBehaviour
         _reviewAuthorization.Reset();
         _listening = false;
         _ignoreEscapeUntil = Time.unscaledTime + 0.40f;
+        OnInputCancelledForEmbodiedVerbs();
         _inputField.Hide();
         // Closing an unsubmitted draft preserves the original request identity.
         ActionExecutor.Clear();
@@ -1840,6 +1854,7 @@ internal sealed partial class BridgeController : MonoBehaviour
             FinishNativeLinkage(result, "failed_or_invalid");
             _requestPending = false;
             _proactiveRequest = false;
+            _activeProactiveKind = "";
             return; // Never manufacture a local in-character reply to this event.
         }
         NativeBubblePresenter.ObserveGenerated(result);
@@ -1848,11 +1863,14 @@ internal sealed partial class BridgeController : MonoBehaviour
         _requestPending = false;
         if (result.Response.Outcome == "cancelled")
         {
+            _proactiveRequest = false;
+            _activeProactiveKind = "";
             _memory.EndReflectionDelivery(result.SourceUserEventId, result.DialogueRequest?.Id ?? result.RequestId, "cancelled", false);
             return;
         }
         if (result.Error.Length > 0)
         {
+            bool wasProactiveError = _proactiveRequest || result.IsProactiveTurn;
             NativeEventLog.Trace(
                 "deepseek.error",
                 "mod",
@@ -1860,43 +1878,7 @@ internal sealed partial class BridgeController : MonoBehaviour
                 PrivacySafety.Redact(result.Error),
                 "request_id=" + result.RequestId + ";attempt_id=" + result.Response.AttemptId
                 + ";outcome=" + result.Response.Outcome);
-            if(TransportFailurePresentation.HandlesReplyFailure(result))
-            {
-                if(!_proactiveRequest)
-                {
-                    _inputField.StageReplyFailure(TransportFailurePresentation.Draft(result,_currentUserText),_listening || _historyWindow.IsOpen, TransportFailurePresentation.NoticeFor(result));
-                    // Stage first; respect the normal reply-window gate before restoring focus.
-                    if(!_historyWindow.IsOpen && NativeInput.IsGameForeground() && CanOpenReplyWindow())OpenInput();
-                }
-                _memory.EndReflectionDelivery(result.SourceUserEventId, result.DialogueRequest?.Id ?? result.RequestId, "failed", false);
-                NativeEventLog.Trace(result.Response.Outcome == "empty_visible_reply" ? "api.empty_reply_notice" : "api.transport_notice",
-                    "mod","system","reply failed; no character fallback",
-                    "request_id="+result.RequestId+";attempt_id="+result.Response.AttemptId
-                    +";transport_retry_count="+result.PreviousTransportAttempts.Count+";further_retry=false");
-                return;
-            }
-            if (_config.ApiFallbackEnabled)
-            {
-                ApiResult fallback = RuntimeDirector.BuildLocalReply(
-                    _currentUserText,
-                    result,
-                    _config);
-                fallback.CopyRequestFrom(result);
-                NativeEventLog.Trace(
-                    "api.fallback",
-                    "mod",
-                    "lilith",
-                    "API failed; local in-character fallback shown",
-                    "kind=" + (result.Error.Contains("timeout", StringComparison.OrdinalIgnoreCase)
-                        ? "timeout"
-                        : result.Error.Contains("HTTP", StringComparison.OrdinalIgnoreCase)
-                            ? "http"
-                            : "other")
-                    + ";request_id=" + result.RequestId + ";attempt_id=" + result.Response.AttemptId);
-                ApplyAiResult(fallback);
-            }
-            else
-                _memory.EndReflectionDelivery(result.SourceUserEventId, result.DialogueRequest?.Id ?? result.RequestId, "failed_or_empty", false);
+            FinishUndeliveredReply(result, wasProactiveError);
             return;
         }
         if (TrySettleProactiveSilence(result)) return;
@@ -1919,19 +1901,17 @@ internal sealed partial class BridgeController : MonoBehaviour
             }
             else
             {
-            NativeEventLog.Trace("api.empty", "mod", "system", "model returned empty content");
-            if (_config.ApiFallbackEnabled)
-            {
-                ApiResult fallback = RuntimeDirector.BuildLocalReply(
-                    _currentUserText,
-                    result,
-                    _config);
-                fallback.CopyRequestFrom(result);
-                ApplyAiResult(fallback);
-            }
-            else
-                _memory.EndReflectionDelivery(result.SourceUserEventId, result.DialogueRequest?.Id ?? result.RequestId, "failed_or_empty", false);
-            return;
+                bool wasProactiveEmpty = _proactiveRequest || result.IsProactiveTurn;
+                NativeEventLog.Trace("api.empty", "mod", "system", "model returned empty content");
+                if (wasProactiveEmpty)
+                {
+                    _proactiveRequest = false;
+                    _activeProactiveKind = "";
+                    _memory.EndReflectionDelivery(result.SourceUserEventId, result.DialogueRequest?.Id ?? result.RequestId, "failed_or_empty", false);
+                    return;
+                }
+                FinishUndeliveredReply(result, false);
+                return;
             }
         }
 
@@ -2030,6 +2010,7 @@ internal sealed partial class BridgeController : MonoBehaviour
             FinishNativeLinkage(result, "failed_or_invalid");
             _requestPending = false;
             _proactiveRequest = false;
+            _activeProactiveKind = "";
             return; // Never manufacture a local in-character reply to this event.
         }
         NativeBubblePresenter.ObserveGenerated(result);
@@ -2046,19 +2027,8 @@ internal sealed partial class BridgeController : MonoBehaviour
         if (!ReferenceEquals(result, requestResult)) repaired = false;
         if (result == null || string.IsNullOrWhiteSpace(result.Text) && !NativeMemoReplySegments.AwaitingSettlement(result))
         {
-            if (!_config.ApiFallbackEnabled || !_config.SafetyFallbackEnabled)
-            {
-                _memory.EndReflectionDelivery(requestResult.SourceUserEventId,
-                    requestResult.DialogueRequest?.Id ?? requestResult.RequestId, "empty", false);
-                return;
-            }
-            result = new ApiResult
-            {
-                IsLocalFallback = true,
-                Text = PrivacySafety.LocalFallbackReply(_currentUserText),
-                Emotion = "emoji_calm_1",
-                Action = "confuse"
-            };
+            FinishUndeliveredReply(requestResult, _proactiveRequest || requestResult.IsProactiveTurn);
+            return;
         }
         result.CopyRequestFrom(requestResult);
         result.CopyResponseFrom(requestResult);
@@ -2285,19 +2255,14 @@ internal sealed partial class BridgeController : MonoBehaviour
             NativeEventLog.Trace("b1.commit", "mod", "system", "ordinary reply retention",
                 "step=" + b1StepId + ";outcome=" + retained.Outcome + ";version=" + retained.Version);
         }
-        if (result.NativeLinkage == null)
+        if (result.NativeLinkage == null && !result.IsLocalFallback && !result.SelectionCurrent())
         {
-            if (!result.TryUseSelection(() =>
-            {
-                HandleDesktopArrangeIntent(result);
-                HandleReplyPaper(result);
-                NativeWidgetBridge.ExecuteWidgetCommands(result);
-                _sessionState.WorkingDesk.ObserveLilithReply(result.Text);
-                ApplyAutonomousMemory(result);
-                return true;
-            })) return;
-        } // Native-event controls settle only after the first actual display.
+            _proactiveRequest = false;
+            _activeProactiveKind = "";
+            return;
+        } // Reply-attached paper/widget/desk/memory effects settle on first actual display in OnAiBubbleShown.
         _proactiveRequest = false;
+        _activeProactiveKind = "";
         QueueGeneratedReply(result);
         _queuedReplyBlockedByStory = HasActiveNativeStory();
         if (result.LatencyMs >= 6000)
@@ -2485,7 +2450,7 @@ internal sealed partial class BridgeController : MonoBehaviour
         // leak into the delivery-time extraction gate.
         result.MainModelCandidateCount = 0;
         result.MainModelCandidateWrites = 0;
-        if (result.IsMemoryOperation || !_config.AutonomousMemoryEnabled)
+        if (result.IsMemoryOperation || result.IsLocalFallback || !_config.AutonomousMemoryEnabled)
             return;
 
         int candidates = 0;

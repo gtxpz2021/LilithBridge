@@ -46,13 +46,19 @@ namespace LilithSetup {
   }
   static void HashFile(ICryptoTransform h,string p){SetupCore.NoReparse(p);using(var s=File.OpenRead(p)){var b=new byte[81920];int n;while((n=s.Read(b,0,b.Length))>0)h.TransformBlock(b,0,n,b,0);}}
   static void HashText(ICryptoTransform h,string text){var b=Encoding.UTF8.GetBytes(text);h.TransformBlock(b,0,b.Length,b,0);}
-  public static bool InteropMatchesCurrentGame(string game){
-   string marker=P(game,"BepInEx/interop/assembly-hash.txt");if(!File.Exists(marker))return false;
+  public static bool InteropMatchesCurrentGame(string game){return InteropMatchesCurrentGame(game,new List<string>());}
+  static bool InteropMatchesCurrentGame(string game,List<string> warnings){
+   string marker=P(game,"BepInEx/interop/assembly-hash.txt");if(!File.Exists(marker)){warnings.Add("缺少 BepInEx/interop/assembly-hash.txt。");return false;}
+   string actual=File.ReadAllText(marker).Trim();
+   if(!System.Text.RegularExpressions.Regex.IsMatch(actual,@"\A[0-9a-fA-F]{32}\z")){warnings.Add("assembly-hash.txt 格式不兼容，预期 32 位十六进制。请检查是否混用了不同构建的 BepInEx。");return false;}
+   var versions=new List<string>();
    using(var md5=MD5.Create()){
     HashFile(md5,P(game,"GameAssembly.dll"));string libs=P(game,"BepInEx/unity-libs");if(Directory.Exists(libs))foreach(var f in Directory.EnumerateFiles(libs,"*.dll",SearchOption.TopDirectoryOnly)){HashText(md5,Path.GetFileName(f));HashFile(md5,f);}
     string map=P(game,"BepInEx/DeobfuscationMap.csv.gz");if(File.Exists(map))HashFile(md5,map);
-    foreach(var name in new[]{"Il2CppInterop.Generator","Cpp2IL.Core"})using(var a=AssemblyDefinition.ReadAssembly(P(game,"BepInEx/core/"+name+".dll"),new ReaderParameters{ReadSymbols=false,ReadingMode=ReadingMode.Deferred}))HashText(md5,a.Name.Version.ToString());
-    md5.TransformFinalBlock(new byte[0],0,0);return String.Equals(BitConverter.ToString(md5.Hash).Replace("-","").ToLowerInvariant(),File.ReadAllText(marker).Trim(),StringComparison.OrdinalIgnoreCase);
+    foreach(var name in new[]{"Il2CppInterop.Generator","Cpp2IL.Core"})using(var a=AssemblyDefinition.ReadAssembly(P(game,"BepInEx/core/"+name+".dll"),new ReaderParameters{ReadSymbols=false,ReadingMode=ReadingMode.Deferred})){versions.Add(name+" "+a.Name.Version);HashText(md5,a.Name.Version.ToString());}
+    md5.TransformFinalBlock(new byte[0],0,0);string expected=BitConverter.ToString(md5.Hash).Replace("-","").ToLowerInvariant();
+    if(String.Equals(expected,actual,StringComparison.OrdinalIgnoreCase))return true;
+    warnings.Add("assembly-hash.txt 与游戏不匹配。预期 "+expected+"，实际 "+actual+"。"+String.Join("，",versions)+"。");return false;
    }
   }
   public static HostCapabilityReport Inspect(string rawGame,string plugin){
@@ -70,7 +76,7 @@ namespace LilithSetup {
    bool autoUpdate;string generationReason;
    if(!InteropConfiguration.Read(game,out autoUpdate,out generationReason)){r.State="NeedsInteropConfiguration";r.Detail="Effective IL2CPP generation settings need review: "+generationReason;r.Warnings.Add(r.Detail);return r;}
    if(!File.Exists(P(game,"BepInEx/interop/Assembly-CSharp.dll"))){r.State=autoUpdate?"PendingFirstRun":"InteropGenerationDisabled";r.Detail=autoUpdate?"Start this prepared game once, let the loader generate interop, close it, then recheck.":"Interop is missing and automatic generation is disabled. No settings or caches were removed.";return r;}
-   try{r.InteropFresh=InteropMatchesCurrentGame(game);}catch(Exception e){r.Warnings.Add("Interop freshness could not be read: "+e.GetType().Name);}
+   try{r.InteropFresh=InteropMatchesCurrentGame(game,r.Warnings);}catch(Exception e){r.Warnings.Add("无法读取接口哈希或加载器版本，错误类型 "+e.GetType().Name);}
    if(!r.InteropFresh){r.State=autoUpdate?"PendingRegeneration":"InteropGenerationDisabled";r.Detail=autoUpdate?"Generated interfaces are stale. Start the selected game to regenerate, exit, then recheck before installation.":"Generated interfaces are stale and automatic generation is disabled. No settings or caches were removed.";return r;}
    try{r.ContractFailures.AddRange(CheckContract(plugin,game));r.ContractPassed=r.ContractFailures.Count==0;}catch(Exception e){r.State="NeedsHostReview";r.Detail="Current generated interfaces could not be inspected.";r.Warnings.Add(e.GetType().Name);return r;}
    if(!r.ContractPassed){r.State="ConfirmedIncompatible";r.Detail="Current generated interop is missing required plugin interfaces. See exact member failures.";return r;}

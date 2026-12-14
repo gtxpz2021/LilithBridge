@@ -32,10 +32,12 @@ internal sealed partial class BridgeController
         _reviewHandoff.Configuration=()=>_config;
         owner.ReviewHandoff=_reviewHandoff;
         owner.MethodOwner=_memory.SyncReadMethods(config);
-        owner.ReviewStore=_memory;owner.ReviewCurrentText=userText??"";
+        owner.ReviewStore=_memory;owner.PaperTraces=_paperTraces;owner.ReviewCurrentText=userText??"";
         owner.ReviewDataRoot=DataPaths.Root();owner.ReviewConfigRoot=config.DataDirectory;owner.ReviewSessionIdentity=_memory.ReviewSessionIdentity;
         if (config.RevisitThoughtToolEnabled)
             owner.RevisitAction = (choice, callId, basis, permission) => AdmitMainThoughtRevisit(owner, choice, callId, basis, permission);
+        if (config.SealedEncounterEnabled)
+            owner.EncounterWorkspace = new SealedEncounterWorkspace(DataPaths.Root());
         _reviewHandoff.BeginWorkReferenceTurn(owner);
         AttachEmbodiedVerbs(owner, allowAmbush: true);
         _activeDialogue = owner;
@@ -101,6 +103,7 @@ internal sealed partial class BridgeController
             || _reviewHandoff.HasRunning || !_activeDialogue.DeliveryCompleted);
         if(!preserveReview)_reviewHandoff.Stop();
         _activeDialogue?.PreparationTrace?.Finish("cancelled");
+        CloseActiveTrialSessionBestEffort("dialogue_cancelled_" + reason);
         // Nullable-owner proactive callbacks share this cancellation generation.
         _conversationGeneration++;
         InvalidateB1ReflectionForInput();
@@ -112,10 +115,13 @@ internal sealed partial class BridgeController
         CancelNativeLinkage(reason);
         CancelQueuedReply(reason);
         _requestPending = false;
+        _proactiveRequest = false;
+        _activeProactiveKind = "";
         _storyRecallInProgress = false;
         _memoryRecallInProgress = false;
         if (_activeDialogue == null) {CancelAiSpeech(reason);return;}
         var cancelled = _activeDialogue;
+        cancelled.StagedChoicePlan = null;
         cancelled.Cancel();
         _pendingScreenCapture?.Completion.TrySetCanceled(cancelled.Token);
         _pendingScreenCapture = null;

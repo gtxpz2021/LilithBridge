@@ -372,7 +372,7 @@ internal sealed class LilithChoiceSession
             ChoiceOutcomeKind.Clicked =>
                 $"在选项（{resolution.AllOriginalLabels}）里点了『{resolution.EffectiveLabel}』",
             ChoiceOutcomeKind.TableFlipped =>
-                $"刚才弹出的选项（{resolution.AllOriginalLabels}）被对方直接按回车掀掉没选",
+                $"选项（{resolution.AllOriginalLabels}）已关闭，未点选",
             _ => null
         };
         if (string.IsNullOrEmpty(details))
@@ -392,7 +392,8 @@ internal sealed class LilithChoiceSession
         IsActive = false;
         Outcome = ChoiceOutcomeKind.TableFlipped;
         string allLabels = Plan.FormatLabelsSummary();
-        string stageNote = $"[舞台反馈] 你刚才弹出的选项（{allLabels}）被他直接按回车掀掉没选，他自己开口说了下面这话";
+        // This path also handles voice and direct input. No text need follow a dismissal.
+        string stageNote = $"[舞台反馈] 选项（{allLabels}）已关闭，未点选。";
         return new LilithChoiceResolution(
             ChoiceOutcomeKind.TableFlipped, -1, "", "", false, allLabels, stageNote, "");
     }
@@ -404,7 +405,7 @@ internal sealed class LilithChoiceSession
         IsActive = false;
         Outcome = timedOut ? ChoiceOutcomeKind.TimedOut : ChoiceOutcomeKind.Cancelled;
         string allLabels = Plan.FormatLabelsSummary();
-        string stageNote = $"刚才弹出的选项（{allLabels}）搁到散掉也没被点（未知对方是否在忙）";
+        string stageNote = $"选项（{allLabels}）{(timedOut ? "超时关闭" : "已取消")}，未点选。";
         return new LilithChoiceResolution(
             Outcome, -1, "", "", false, allLabels, stageNote, "");
     }
@@ -1010,12 +1011,18 @@ internal sealed class LilithChoiceDirector
         if (resolution != null)
         {
             NativeEventLog.Trace("choices.table_flip", "mod", "player",
-                "player pressed Enter to dismiss AI choices and speak freely",
+                "AI choices closed without a selection",
                 resolution.AllOriginalLabels);
             callback?.Invoke(resolution);
         }
         return resolution;
     }
+
+    /// <summary>
+    /// Direct free-text submission while AI choices are still open (e.g., voice/direct submit
+    /// without hitting Enter first) preserves the offered-choice context instead of discarding it.
+    /// </summary>
+    public LilithChoiceResolution? HandleDirectFreeInputOverride() => HandleEnterTableFlip();
 
     public void DismissSilently(bool timedOut, bool invokeCallback = true)
     {
@@ -1046,7 +1053,7 @@ internal sealed class LilithChoiceDirector
 
     private void HideCurrentCarrier(bool popAnim)
     {
-        if (_boundNativeController != null)
+        if (!ReferenceEquals(_boundNativeController, null))
         {
             try
             {
@@ -1070,7 +1077,7 @@ internal sealed class LilithChoiceDirector
 
     private void DestroyFallbackUi()
     {
-        if (_fallbackRoot != null)
+        if (!ReferenceEquals(_fallbackRoot, null))
         {
             try { UnityEngine.Object.Destroy(_fallbackRoot); }
             catch { }

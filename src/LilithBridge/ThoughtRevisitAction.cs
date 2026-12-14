@@ -6,7 +6,10 @@ using System.Threading.Tasks;
 namespace LilithBridge;
 
 internal sealed record ThoughtRevisitTarget(DaySourceDependency Target, string VisibleText, string Location);
-internal sealed record ThoughtRevisitChoice(DaySourceDependency Target, string Reason);
+internal sealed record ThoughtRevisitChoice(DaySourceDependency Target, string Reason)
+{
+    internal bool IncludeCurrentMessage { get; init; }
+}
 internal sealed record ThoughtRevisitReceipt(string Status, string Reason, string OperationId = "");
 
 // One voluntary admission attempt per MAIN owner, including a busy/refused

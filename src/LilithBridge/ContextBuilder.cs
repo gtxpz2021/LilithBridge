@@ -107,7 +107,8 @@ internal static class ContextBuilder
         bool sourceEnvelopeForRequest = false,
         Action<string, IReadOnlyList<RequestSourceBody>>? onSceneBodyReferences = null,
         Action<ExperienceBodyView>? onContextBodySources = null,
-        Action<GeneratedReplyMaterial>? onGeneratedReplyMaterial = null)
+        Action<GeneratedReplyMaterial>? onGeneratedReplyMaterial = null,
+        bool reviewAuthorized = false)
     {
         string retrievalQuery = recallQueryOverride ?? state.LastUserText;
         if ((!config.SemanticRecallEnabled && !config.ContextRelevanceEnabled) || !playerDirected) semanticRecall = null;
@@ -180,7 +181,7 @@ internal static class ContextBuilder
                 requestTime,
                 requestHistory, includeVisionStatus, selection,
                 playerDirected ? semanticRecall : null, semanticTrace, playerDirected,
-                sourceEnvelopeForRequest, onSceneBodyReferences, onContextBodySources, onGeneratedReplyMaterial),
+                sourceEnvelopeForRequest, onSceneBodyReferences, onContextBodySources, onGeneratedReplyMaterial, reviewAuthorized),
                 config, selection, onMaterialSelection, memory, state, requestHistory, sourceEnvelopeForRequest);
         }
 
@@ -341,7 +342,7 @@ internal static class ContextBuilder
             allowReflectionChatProjection, onReflectionProjectionObservation,
             experienceSelection, semanticRecall, semanticTrace, playerDirected,
             sourceEnvelopeForRequest ? onContextBodySources : null, onGeneratedReplyMaterial,
-            sourceEnvelopeForRequest, onSceneBodyReferences);
+            sourceEnvelopeForRequest, onSceneBodyReferences, reviewAuthorized);
 
         if (config.MemoryCompressionEnabled && config.HistoryCompactionMode == "auxiliary_extracts")
         {
@@ -449,7 +450,7 @@ internal static class ContextBuilder
             // Memo context is optional and must never break a request.
         }
         AppendPaperTracesBlock(builder, state, memory);
-        AppendWorkingDeskAndWidgetsBlock(builder, state, memory, imageAttached == true);
+        AppendWorkingDeskAndWidgetsBlock(builder, state, memory, config, imageAttached == true);
 
         if (includeVisionStatus) AppendVisionLine(builder, config, imageAttached);
 
@@ -505,13 +506,18 @@ internal static class ContextBuilder
         bool sourceEnvelopeForRequest = false,
         Action<string, IReadOnlyList<RequestSourceBody>>? onSceneBodyReferences = null,
         Action<ExperienceBodyView>? onContextBodySources = null,
-        Action<GeneratedReplyMaterial>? onGeneratedReplyMaterial = null)
+        Action<GeneratedReplyMaterial>? onGeneratedReplyMaterial = null,
+        bool reviewAuthorized = false)
     {
         // A proactive turn must not inherit the player's last finished topic as
         // its retrieval query; the caller passes the topic it actually wants
         // (or an empty string for "no query-driven retrieval").
         string retrievalQuery = recallQueryOverride ?? state.LastUserText;
-        bool queryRetrieval = !string.IsNullOrWhiteSpace(retrievalQuery);
+        string contMode = (config.ContinuityRuntimeMode ?? "default").Trim().ToLowerInvariant();
+        bool suppressAutoExperienceRecall = contMode is "chronological_lean" or "ondemand_recall";
+        bool suppressReflectionSupply = contMode == "chronological_lean"
+            || (contMode == "ondemand_recall" && !config.AssociativeSparkEnabled);
+        bool queryRetrieval = !string.IsNullOrWhiteSpace(retrievalQuery) && !suppressAutoExperienceRecall;
         var factTexts = new HashSet<string>(StringComparer.Ordinal);
         IReadOnlyList<MemoryTurn> profile = memory.FilterMentionSupply(memory.GetProfileEntries(8));
         IReadOnlyList<MemoryTurn> recalled = config.AutonomousMemoryEnabled
@@ -772,7 +778,7 @@ internal static class ContextBuilder
             // Memo context is optional and must never break a request.
         }
         AppendPaperTracesBlock(builder, state, memory);
-        AppendWorkingDeskAndWidgetsBlock(builder, state, memory, imageAttached == true);
+        AppendWorkingDeskAndWidgetsBlock(builder, state, memory, config, imageAttached == true);
 
         if (includeVisionStatus) AppendVisionLine(builder, config, imageAttached);
 
@@ -791,7 +797,7 @@ internal static class ContextBuilder
             allowReflectionChatProjection, onReflectionProjectionObservation,
             experienceSelection, semanticRecall, semanticTrace, playerDirected,
             sourceEnvelopeForRequest ? onContextBodySources : null, onGeneratedReplyMaterial,
-            sourceEnvelopeForRequest, onSceneBodyReferences);
+            sourceEnvelopeForRequest, onSceneBodyReferences, reviewAuthorized);
 
         AppendRealTimeLine(builder, requestTime);
         memory.AppendMentionBoundaryContext(builder);
@@ -811,9 +817,14 @@ internal static class ContextBuilder
         IReadOnlyList<MemoryTurn>? experienceSelection,
         SemanticRecallResult? semanticRecall, SemanticRecallTrace? semanticTrace,
         bool playerDirected, Action<ExperienceBodyView>? onContextBodySources, Action<GeneratedReplyMaterial>? onGeneratedReplyMaterial,
-        bool sourceEnvelopeForRequest, Action<string,IReadOnlyList<RequestSourceBody>>? onSceneBodyReferences)
+        bool sourceEnvelopeForRequest, Action<string,IReadOnlyList<RequestSourceBody>>? onSceneBodyReferences,
+        bool reviewAuthorized)
     {
-        bool queryRetrieval = !string.IsNullOrWhiteSpace(retrievalQuery);
+        string contMode = (config.ContinuityRuntimeMode ?? "default").Trim().ToLowerInvariant();
+        bool suppressAutoExperienceRecall = contMode is "chronological_lean" or "ondemand_recall";
+        bool suppressReflectionSupply = contMode == "chronological_lean"
+            || (contMode == "ondemand_recall" && !config.AssociativeSparkEnabled);
+        bool queryRetrieval = !string.IsNullOrWhiteSpace(retrievalQuery) && !suppressAutoExperienceRecall;
         ContextRelevancePlan? relevancePlan=null;
         bool relevanceActive=config.ContextRelevanceEnabled&&playerDirected&&semanticRecall?.RelevanceBypassed!=true;
         if(config.ContextRelevanceEnabled&&playerDirected&&semanticRecall?.RelevanceBypassed==true)
@@ -908,7 +919,7 @@ internal static class ContextBuilder
             }
         }
 
-        if (semanticRecall != null && config.LongTermMemoryEnabled && config.ExperienceArchiveEnabled)
+        if (semanticRecall != null && !suppressAutoExperienceRecall && config.LongTermMemoryEnabled && config.ExperienceArchiveEnabled)
         {
             // Build's public entry requires the caller to retain this same trace.
             IReadOnlyList<MemoryTurn> semantic;
@@ -938,7 +949,7 @@ internal static class ContextBuilder
         }
 
         if (semanticTrace != null) foreach(var rank in directRanks)semanticTrace.DirectRanks[rank.Key]=rank.Value;
-        if (config.ReflectionEnabled)
+        if (config.ReflectionEnabled && !suppressReflectionSupply)
         {
             // The composer owns the supply facts; the note decisions travel up from
             // MemoryStore and are annotated here, so a probe never has to rebuild
@@ -979,14 +990,22 @@ internal static class ContextBuilder
             }
             string thoughts;
             using (PreparationTiming.Measure("ctx.reflection_recall"))
-                thoughts = memory.BuildReflectionRecallContext(retrievalQuery, suppliedExperienceIds,
+                thoughts = memory.BuildReflectionRecallContextForMode(retrievalQuery, suppliedExperienceIds,
                 list => { suppliedMemories.AddRange(list); if (semanticTrace != null) semanticTrace.Dependents.AddRange(list.Select(t => t.Copy())); },
-                config.ReflectionRecallInChat && allowReflectionChatProjection && queryRetrieval
+                config.ReflectionRecallInChat && allowReflectionChatProjection && (!string.IsNullOrWhiteSpace(retrievalQuery))
                     && !MemorySemantics.DeclinesArchiveRecall(retrievalQuery),
                 observe, directRanks,semanticRecall,
                 memory.SelectReflectionFocus(suppliedHistory, includeCurrentInput: playerDirected
                     && suppliedHistory.LastOrDefault(t => t.Role == "user")?.Text == MemoryStore.Clean(state.LastUserText))
-                    .Select(t => t.EventId));
+                    .Select(t => t.EventId),
+                allowAssociativeSpark: config.AssociativeSparkEnabled,
+                includeSourceHandles: config.CanExpandThoughtSources && playerDirected && config.LongTermMemoryEnabled
+                    && config.ExperienceArchiveEnabled && (ReviewContextModes.Normalize(config.ReviewContextMode) switch
+                    {
+                        ReviewContextModes.OnDemand => true,
+                        ReviewContextModes.Request => reviewAuthorized,
+                        _ => false
+                    }));
             // Read-only supply trace: which boolean in the final conjunction held,
             // and whether anything was built from it. Added while the note-supply
             // probe was splitting stage four; it decides nothing.
@@ -1012,7 +1031,9 @@ internal static class ContextBuilder
     {
         string persona = string.Join(Environment.NewLine, state.BuildPersonaContext(playerDirected)
             .Split('\n').Where(memory.IsMentionTextAllowed));
-        if (!config.PerspectiveProjectionEnabled)
+        if (!config.PerspectiveProjectionEnabled
+            || string.Equals(config.ContinuityRuntimeMode, "chronological_lean", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(config.ContinuityRuntimeMode, "ondemand_recall", StringComparison.OrdinalIgnoreCase))
             return persona;
         // The reading is the request-time selection's decision, not a second
         // query lookup: the composer and SelfPositionView share one answer.
@@ -1303,7 +1324,7 @@ internal static class ContextBuilder
         }
     }
 
-    private static void AppendWorkingDeskAndWidgetsBlock(StringBuilder builder, SessionState state, MemoryStore memory, bool imageAttached)
+    private static void AppendWorkingDeskAndWidgetsBlock(StringBuilder builder, SessionState state, MemoryStore memory, BridgeConfig config, bool imageAttached)
     {
         try
         {
@@ -1312,6 +1333,15 @@ internal static class ContextBuilder
             {
                 builder.AppendLine();
                 builder.AppendLine(desk);
+            }
+            if (config.EmbodiedVerbsEnabled && config.EmbodiedRoomEnabled)
+            {
+                string lookups = state.WorkingDesk.BuildRoomLookupBlock(memory);
+                if (lookups.Length > 0)
+                {
+                    builder.AppendLine();
+                    builder.AppendLine(lookups);
+                }
             }
         }
         catch

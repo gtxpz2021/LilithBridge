@@ -9,6 +9,9 @@ using System.Threading.Tasks;
 
 namespace LilithBridge;
 
+// A local production record. No player text, review, preference or inferred motive.
+internal sealed record CraftBrief(string EntryPoint, string Idea, DateTimeOffset CompletedAtUtc);
+
 internal sealed record PendingCraftReveal(
     string RelativePath,
     string Idea,
@@ -19,6 +22,17 @@ internal sealed record PendingCraftReveal(
     int PreferredWidth = 0,
     int PreferredHeight = 0)
 {
+    public string EntryPoint { get; init; } = "unknown";
+    public bool FileWritten { get; init; } = true;
+    public bool VersionConflict { get; init; }
+    public string ConflictReason { get; init; } = "";
+    public string WrittenSha256 { get; init; } = "";
+    public string ConflictCopyPath { get; init; } = "";
+    public string ConflictCopySha256 { get; init; } = "";
+    public string DiskSha256AtConflict { get; init; } = "";
+    public bool TargetWrittenBeforeConflict { get; init; }
+    public bool DiskChangedAfterWrite { get; init; }
+
     public PendingCraftReveal(
         string RelativePath,
         string Idea,
@@ -70,7 +84,16 @@ internal sealed class LilithCraftWorker : ILilithCraftQueue, IDisposable
     private bool _busy;
     private string _activeTargetPath = "";
     private PendingCraftReveal? _pendingReveal;
+    private PendingCraftReveal? _pendingIdleReveal;
+    private const int MaxPendingRevealsPerLane = 8;
+    private List<PendingCraftReveal>? _queuedDialogueReveals = new();
+    private List<PendingCraftReveal>? _queuedIdleReveals = new();
+    private List<PendingCraftReveal> QueuedDialogueReveals => _queuedDialogueReveals ??= new List<PendingCraftReveal>();
+    private List<PendingCraftReveal> QueuedIdleReveals => _queuedIdleReveals ??= new List<PendingCraftReveal>();
+    private const int BriefLimit = 12;
+    private readonly List<(string Path, string Sha, CraftBrief Brief)> _briefs = new();
     private Task? _activeTask;
+    private CancellationTokenSource? _activeJobCts;
     private bool _disposed;
 
     public LilithCraftWorker(
@@ -121,32 +144,211 @@ internal sealed class LilithCraftWorker : ILilithCraftQueue, IDisposable
         return (StageAirlockPolicy.ClampStageWidth(w), StageAirlockPolicy.ClampStageHeight(h));
     }
 
+    internal Func<string, bool>? BriefAllowed { get; set; }
+    internal Func<string, DateTimeOffset, bool>? BriefAllowedAt { get; set; }
+
+    public int PendingRevealCount
+    {
+        get
+        {
+            lock (_stateLock)
+                return (_pendingReveal != null ? 1 : 0) + (_queuedDialogueReveals?.Count ?? 0)
+                     + (_pendingIdleReveal != null ? 1 : 0) + (_queuedIdleReveals?.Count ?? 0);
+        }
+    }
+
+    internal IReadOnlyList<PendingCraftReveal> PeekAllPendingReveals()
+    {
+        lock (_stateLock)
+        {
+            var list = new List<PendingCraftReveal>(PendingRevealCount);
+            if (_pendingReveal != null) list.Add(_pendingReveal);
+            if (_queuedDialogueReveals != null) list.AddRange(_queuedDialogueReveals);
+            if (_pendingIdleReveal != null) list.Add(_pendingIdleReveal);
+            if (_queuedIdleReveals != null) list.AddRange(_queuedIdleReveals);
+            return list;
+        }
+    }
+
+    private bool IsBriefTextPermitted(string text, DateTimeOffset atUtc)
+    {
+        if (string.IsNullOrEmpty(text)) return true;
+        if (BriefAllowed?.Invoke(text) == false) return false;
+        if (BriefAllowedAt?.Invoke(text, atUtc) == false) return false;
+        return true;
+    }
+
+    public CraftBrief? FindBrief(string relativePath, string sha256)
+        => FindBriefChecked(relativePath, sha256, bodyText: null);
+
+    internal CraftBrief? FindBriefChecked(string relativePath, string sha256, string? bodyText)
+    {
+        if (string.IsNullOrEmpty(sha256)) return null;
+        lock (_stateLock)
+        {
+            foreach (var entry in _briefs)
+            {
+                if (string.Equals(entry.Path, relativePath, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(entry.Sha, sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    DateTimeOffset ts = entry.Brief.CompletedAtUtc;
+                    if (!IsBriefTextPermitted(entry.Brief.Idea, ts)
+                        || !IsBriefTextPermitted(relativePath, ts)
+                        || (!string.IsNullOrEmpty(bodyText) && !IsBriefTextPermitted(bodyText, ts)))
+                        return null;
+                    return entry.Brief;
+                }
+            }
+            return null;
+        }
+    }
+
+    private void RecordBriefLocked(string path, string sha, string entryPoint, string idea, DateTimeOffset completedAtUtc)
+    {
+        if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(sha)) return;
+        // Only an explicit lookup of a matching artifact (exact path + exact SHA-256) may bring this back.
+        _briefs.RemoveAll(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.Sha, sha, StringComparison.OrdinalIgnoreCase));
+        _briefs.Insert(0, (path, sha, new CraftBrief(entryPoint, idea, completedAtUtc)));
+        if (_briefs.Count > BriefLimit) _briefs.RemoveAt(BriefLimit);
+    }
+
+    private static string EffectiveRevealPath(PendingCraftReveal r) =>
+        r.VersionConflict && !string.IsNullOrWhiteSpace(r.ConflictCopyPath) ? r.ConflictCopyPath : r.RelativePath;
+
+    private void RemoveMatchingFromLaneLocked(ref PendingCraftReveal? head, List<PendingCraftReveal> queue, Func<PendingCraftReveal, bool> predicate)
+    {
+        queue.RemoveAll(item => predicate(item));
+        if (head != null && predicate(head))
+        {
+            if (queue.Count > 0)
+            {
+                head = queue[0];
+                queue.RemoveAt(0);
+            }
+            else
+            {
+                head = null;
+            }
+        }
+    }
+
+    private static void EnqueueInLaneLocked(ref PendingCraftReveal? head, List<PendingCraftReveal> queue, PendingCraftReveal reveal)
+    {
+        if (head == null)
+        {
+            head = reveal;
+            return;
+        }
+        queue.Add(reveal);
+        // Bound total items in lane (head + queue <= MaxPendingRevealsPerLane) by dropping oldest head only on extreme overflow.
+        while (1 + queue.Count > MaxPendingRevealsPerLane)
+        {
+            head = queue[0];
+            queue.RemoveAt(0);
+        }
+    }
+
+    private void Publish(PendingCraftReveal reveal)
+    {
+        lock (_stateLock)
+        {
+            string effPath = EffectiveRevealPath(reveal);
+            // Same-path non-conflict revisions supersede earlier non-conflict notices for that same path
+            // across BOTH lanes (so a newer private revision never inherits an earlier dialogue wake,
+            // while distinct paths and conflict copies NEVER overwrite each other!).
+            if (!reveal.VersionConflict)
+            {
+                Func<PendingCraftReveal, bool> sameNormalPath = existing =>
+                    !existing.VersionConflict
+                    && string.Equals(existing.RelativePath, reveal.RelativePath, StringComparison.OrdinalIgnoreCase);
+                RemoveMatchingFromLaneLocked(ref _pendingReveal, QueuedDialogueReveals, sameNormalPath);
+                RemoveMatchingFromLaneLocked(ref _pendingIdleReveal, QueuedIdleReveals, sameNormalPath);
+            }
+            else if (!string.IsNullOrWhiteSpace(reveal.ConflictCopyPath))
+            {
+                Func<PendingCraftReveal, bool> sameConflictCopy = existing =>
+                    existing.VersionConflict
+                    && string.Equals(existing.ConflictCopyPath, reveal.ConflictCopyPath, StringComparison.OrdinalIgnoreCase);
+                RemoveMatchingFromLaneLocked(ref _pendingReveal, QueuedDialogueReveals, sameConflictCopy);
+                RemoveMatchingFromLaneLocked(ref _pendingIdleReveal, QueuedIdleReveals, sameConflictCopy);
+            }
+
+            if (reveal.IsAutonomousIdle)
+                EnqueueInLaneLocked(ref _pendingIdleReveal, QueuedIdleReveals, reveal);
+            else
+                EnqueueInLaneLocked(ref _pendingReveal, QueuedDialogueReveals, reveal);
+
+            string sha = reveal.VersionConflict ? reveal.ConflictCopySha256 : reveal.WrittenSha256;
+            RecordBriefLocked(effPath, sha, reveal.EntryPoint, reveal.Idea, reveal.CompletedAtUtc);
+        }
+    }
+
     public PendingCraftReveal? PeekPendingReveal()
     {
-        lock (_stateLock) return _pendingReveal;
+        lock (_stateLock) return _pendingReveal ?? _pendingIdleReveal;
     }
 
     public PendingCraftReveal? ConsumePendingReveal()
     {
         lock (_stateLock)
         {
-            PendingCraftReveal? reveal = _pendingReveal;
-            _pendingReveal = null;
-            return reveal;
+            var next = _pendingReveal ?? _pendingIdleReveal;
+            if (next != null) ClearPendingRevealIfMatches(next);
+            return next;
         }
     }
 
-    public void ClearPendingRevealIfMatches(string relativePath)
+    public void ClearPendingRevealIfMatches(PendingCraftReveal supplied)
     {
-        if (string.IsNullOrWhiteSpace(relativePath)) return;
+        if (supplied == null) return;
         lock (_stateLock)
         {
-            if (_pendingReveal != null
-                && string.Equals(_pendingReveal.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase))
+            var dlgQ = QueuedDialogueReveals;
+            var idleQ = QueuedIdleReveals;
+            // A newer revision can finish at the same path while the reply is in flight;
+            // remove ONLY exact reference match and promote next FIFO item in that lane!
+            if (ReferenceEquals(_pendingReveal, supplied))
             {
-                _pendingReveal = null;
+                if (dlgQ.Count > 0)
+                {
+                    _pendingReveal = dlgQ[0];
+                    dlgQ.RemoveAt(0);
+                }
+                else
+                {
+                    _pendingReveal = null;
+                }
+            }
+            else
+            {
+                dlgQ.RemoveAll(item => ReferenceEquals(item, supplied));
+            }
+
+            if (ReferenceEquals(_pendingIdleReveal, supplied))
+            {
+                if (idleQ.Count > 0)
+                {
+                    _pendingIdleReveal = idleQ[0];
+                    idleQ.RemoveAt(0);
+                }
+                else
+                {
+                    _pendingIdleReveal = null;
+                }
+            }
+            else
+            {
+                idleQ.RemoveAll(item => ReferenceEquals(item, supplied));
             }
         }
+    }
+
+    internal void CancelCurrentJob()
+    {
+        CancellationTokenSource? cts;
+        lock (_stateLock) cts = _activeJobCts;
+        try { cts?.Cancel(); } catch { }
     }
 
     public LilithCraftEnqueueResult Enqueue(LilithCraftJobRequest request)
@@ -163,18 +365,34 @@ internal sealed class LilithCraftWorker : ILilithCraftQueue, IDisposable
 
             _busy = true;
             _activeTargetPath = request.TargetPath;
-            _activeTask = Task.Run(() => RunJobAsync(request, _shutdownCts.Token));
+            // Capture exact disk baseline (existence, SHA-256, NTFS file identity/timestamps)
+            // synchronously at Enqueue time so any external edit/delete/recreate is detected.
+            RoomFileBaseline initialBaseline = _room.CaptureBaseline(request.TargetPath);
+            RoomReadResult initialRead = _room.ReadFile(request.TargetPath, markDraftReviewed: false);
+            string initialCode = initialRead.Ok && !initialRead.IsImage ? initialRead.TextContent : "";
+            var jobCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+            _activeJobCts = jobCts;
+            _activeTask = Task.Run(() => RunJobAsync(request, initialBaseline, initialCode, jobCts));
             return new LilithCraftEnqueueResult(true, "craft_started", request.TargetPath, "", "");
         }
     }
 
-    private async Task RunJobAsync(LilithCraftJobRequest request, CancellationToken token)
+    private async Task RunJobAsync(LilithCraftJobRequest request, RoomFileBaseline initialBaseline, string initialExistingCode, CancellationTokenSource jobCts)
     {
+        CancellationToken token = jobCts.Token;
         bool isSvg = string.Equals(Path.GetExtension(request.TargetPath), ".svg", StringComparison.OrdinalIgnoreCase);
         var (targetW, targetH) = ResolveTargetDimensions(request);
         bool previewVerified = false;
         string[] remainingErrors = Array.Empty<string>();
         bool wroteFile = false;
+        bool versionConflict = false;
+        string conflictReason = "";
+        string writtenSha256 = "";
+        string conflictCopyPath = "";
+        string conflictCopySha256 = "";
+        string diskShaAtConflict = "";
+        bool targetWrittenBeforeConflict = false;
+        bool diskChangedAfterWrite = false;
 
         Task<StageRenderResult>? InvokePreviewAsync(string relPath, int w, int h, CancellationToken ct)
         {
@@ -187,11 +405,8 @@ internal sealed class LilithCraftWorker : ILilithCraftQueue, IDisposable
 
         try
         {
-            // Check existing file if revising an existing creation.
-            string existingCode = "";
-            RoomReadResult existingRead = _room.ReadFile(request.TargetPath, markDraftReviewed: false);
-            if (existingRead.Ok && !existingRead.IsImage)
-                existingCode = existingRead.TextContent;
+            string existingCode = initialExistingCode;
+            RoomFileBaseline expectedBaseline = initialBaseline;
 
             // Optional local workbench (dsh) draft when explicitly enabled & healthy online.
             string workbenchDraft = "";
@@ -225,15 +440,29 @@ internal sealed class LilithCraftWorker : ILilithCraftQueue, IDisposable
                     targetW = parsedW;
                     targetH = parsedH;
                 }
-                RoomWriteResult wr = _room.WriteText(request.TargetPath, code, author: "lilith");
-                wroteFile = wr.Ok;
+                RoomWriteResult wr = _room.WriteTextIfExpectedBaseline(request.TargetPath, code, expectedBaseline, author: "lilith");
+                if (wr.Ok)
+                {
+                    wroteFile = true;
+                    writtenSha256 = wr.Sha256;
+                    expectedBaseline = new RoomFileBaseline(true, wr.Sha256, wr.DiskCreationUtcTicks, wr.DiskLastWriteUtcTicks, wr.ByteSize, wr.DiskVolumeSerial, wr.DiskFileIndex);
+                }
+                else if (string.Equals(wr.Status, "version_conflict", StringComparison.Ordinal))
+                {
+                    versionConflict = true;
+                    conflictReason = wr.Error.Length > 0 ? wr.Error : "file_modified_concurrently";
+                    conflictCopyPath = wr.ConflictCopyPath;
+                    conflictCopySha256 = wr.ConflictCopySha256;
+                    diskShaAtConflict = wr.DiskSha256;
+                }
             }
 
             // Step 2 & Step 3: Offscreen WebView2 preview + up to 2 Self-Heal passes
-            for (int healPass = 0; healPass <= MaxSelfHealPasses; healPass++)
+            for (int healPass = 0; !versionConflict && healPass <= MaxSelfHealPasses; healPass++)
             {
                 token.ThrowIfCancellationRequested();
 
+                previewVerified = false; // A failed retry cannot reuse an earlier version’s result.
                 bool structuralOk = IsStructurallyComplete(code, isSvg);
                 VisionImage? previewImage = null;
                 string[] currentErrors = Array.Empty<string>();
@@ -243,7 +472,17 @@ internal sealed class LilithCraftWorker : ILilithCraftQueue, IDisposable
                     try
                     {
                         StageRenderResult render = await previewTask.ConfigureAwait(false);
-                        if (render.Ok)
+                        // Verify disk still matches writtenSha256 after preview completes!
+                        RoomFileBaseline afterPreview = _room.CaptureBaseline(request.TargetPath);
+                        bool unchangedDuringPreview = afterPreview.Exists
+                            && string.Equals(afterPreview.Sha256, writtenSha256, StringComparison.OrdinalIgnoreCase);
+                        if (!unchangedDuringPreview)
+                        {
+                            previewVerified = false;
+                            diskChangedAfterWrite = true;
+                            diskShaAtConflict = afterPreview.Sha256;
+                        }
+                        else if (render.Ok)
                         {
                             previewVerified = true;
                             currentErrors = render.JsErrors ?? Array.Empty<string>();
@@ -282,30 +521,79 @@ internal sealed class LilithCraftWorker : ILilithCraftQueue, IDisposable
                         targetW = repW;
                         targetH = repH;
                     }
-                    RoomWriteResult wr = _room.WriteText(request.TargetPath, code, author: "lilith");
-                    wroteFile = wr.Ok;
+                    RoomWriteResult wr = _room.WriteTextIfExpectedBaseline(request.TargetPath, code, expectedBaseline, author: "lilith");
+                    if (wr.Ok)
+                    {
+                        wroteFile = true;
+                        writtenSha256 = wr.Sha256;
+                        diskChangedAfterWrite = false;
+                        expectedBaseline = new RoomFileBaseline(true, wr.Sha256, wr.DiskCreationUtcTicks, wr.DiskLastWriteUtcTicks, wr.ByteSize, wr.DiskVolumeSerial, wr.DiskFileIndex);
+                    }
+                    else if (string.Equals(wr.Status, "version_conflict", StringComparison.Ordinal))
+                    {
+                        versionConflict = true;
+                        targetWrittenBeforeConflict = wroteFile;
+                        conflictReason = wr.Error.Length > 0 ? wr.Error : "file_modified_concurrently";
+                        conflictCopyPath = wr.ConflictCopyPath;
+                        conflictCopySha256 = wr.ConflictCopySha256;
+                        diskShaAtConflict = wr.DiskSha256;
+                        break;
+                    }
                 }
             }
 
-            if (wroteFile)
+            if (versionConflict)
             {
                 var reveal = new PendingCraftReveal(
                     request.TargetPath,
                     request.Idea,
-                    previewVerified,
+                    false,
+                    Array.Empty<string>(),
+                    DateTimeOffset.UtcNow,
+                    request.IsAutonomousIdle,
+                    targetW,
+                    targetH)
+                {
+                    EntryPoint = request.EntryPoint,
+                    FileWritten = false,
+                    VersionConflict = true,
+                    ConflictReason = conflictReason,
+                    WrittenSha256 = targetWrittenBeforeConflict ? writtenSha256 : "",
+                    ConflictCopyPath = conflictCopyPath,
+                    ConflictCopySha256 = conflictCopySha256,
+                    DiskSha256AtConflict = diskShaAtConflict,
+                    TargetWrittenBeforeConflict = targetWrittenBeforeConflict,
+                    DiskChangedAfterWrite = diskChangedAfterWrite
+                };
+                Publish(reveal);
+                NativeEventLog.Trace("craft.version_conflict", "mod", "system",
+                    request.TargetPath, $"reason={conflictReason};copy={conflictCopyPath};idle={request.IsAutonomousIdle}");
+                _onCompleted?.Invoke(reveal);
+            }
+            else if (wroteFile)
+            {
+                var reveal = new PendingCraftReveal(
+                    request.TargetPath,
+                    request.Idea,
+                    previewVerified && !diskChangedAfterWrite,
                     remainingErrors,
                     DateTimeOffset.UtcNow,
                     request.IsAutonomousIdle,
                     targetW,
-                    targetH);
-
-                lock (_stateLock)
+                    targetH)
                 {
-                    _pendingReveal = reveal;
-                }
+                    EntryPoint = request.EntryPoint,
+                    FileWritten = true,
+                    VersionConflict = false,
+                    WrittenSha256 = writtenSha256,
+                    DiskSha256AtConflict = diskChangedAfterWrite ? diskShaAtConflict : "",
+                    DiskChangedAfterWrite = diskChangedAfterWrite
+                };
+
+                Publish(reveal);
                 NativeEventLog.Trace("craft.completed", "mod", "lilith",
                     request.TargetPath,
-                    $"preview_verified={previewVerified};js_errors={remainingErrors.Length};idle={request.IsAutonomousIdle};size={targetW}x{targetH}");
+                    $"preview_verified={reveal.PreviewVerified};disk_changed={diskChangedAfterWrite};js_errors={remainingErrors.Length};idle={request.IsAutonomousIdle};size={targetW}x{targetH}");
                 _onCompleted?.Invoke(reveal);
             }
             else
@@ -316,7 +604,15 @@ internal sealed class LilithCraftWorker : ILilithCraftQueue, IDisposable
         }
         catch (OperationCanceledException)
         {
-            NativeEventLog.Trace("craft.cancelled", "mod", "system", request.TargetPath);
+            // If file bytes were already written before cancellation during preview/repair,
+            // keep the craft brief indexed for that exact path+sha without publishing a completion reveal.
+            if (wroteFile && writtenSha256.Length > 0)
+            {
+                lock (_stateLock)
+                    RecordBriefLocked(request.TargetPath, writtenSha256, request.EntryPoint + "（写入后已取消）", request.Idea, DateTimeOffset.UtcNow);
+            }
+            NativeEventLog.Trace("craft.cancelled", "mod", "system",
+                request.TargetPath, $"file_written={wroteFile};sha={writtenSha256}");
         }
         catch (Exception error)
         {
@@ -326,9 +622,12 @@ internal sealed class LilithCraftWorker : ILilithCraftQueue, IDisposable
         {
             lock (_stateLock)
             {
+                if (ReferenceEquals(_activeJobCts, jobCts))
+                    _activeJobCts = null;
                 _busy = false;
                 _activeTargetPath = "";
             }
+            try { jobCts.Dispose(); } catch { }
         }
     }
 
@@ -386,10 +685,27 @@ internal sealed class LilithCraftWorker : ILilithCraftQueue, IDisposable
         else if (!string.IsNullOrWhiteSpace(existingCode))
         {
             sb.AppendLine("现有版本代码（请按上面新点子迭代改进）：");
-            sb.AppendLine(existingCode.Length > 6000 ? existingCode[..6000] : existingCode);
+            // ReadFile already bounds source to MaxReadTextChars and marks a
+            // truncation. Keep that full revision context: the interactive JS
+            // and closing markup live after the old 6000-char cut.
+            sb.AppendLine(existingCode);
         }
         sb.Append("请直接输出完整单文件代码，并为关键交互接入 window.lilithStage.emit。");
         return sb.ToString();
+    }
+
+    private const int MaxRepairSourceChars = LilithRoomSandbox.MaxReadTextChars;
+    private const int RepairTailChars = 4000;
+
+    private static string BoundRepairSource(string currentCode)
+    {
+        if (currentCode.Length <= MaxRepairSourceChars) return currentCode;
+        int head = Math.Max(0, MaxRepairSourceChars - RepairTailChars);
+        int omitted = currentCode.Length - head - RepairTailChars;
+        return currentCode[..head]
+            + "\n...[当前代码共 " + currentCode.Length + " 字；中间 " + omitted
+            + " 字已省略，以下保留结尾部分]...\n"
+            + currentCode[^RepairTailChars..];
     }
 
     private static string BuildRepairPrompt(LilithCraftJobRequest request, string currentCode, string[] errors, bool isSvg, int targetW, int targetH)
@@ -401,40 +717,41 @@ internal sealed class LilithCraftWorker : ILilithCraftQueue, IDisposable
         foreach (string err in errors.Take(8))
             sb.AppendLine("- " + err);
         sb.AppendLine("当前代码：");
-        sb.AppendLine(currentCode.Length > 9000 ? currentCode[..9000] : currentCode);
+        // Repairs need both the head and the trailing script/closing tags. The
+        // old 9000-char prefix cut the very JS that runtime errors refer to.
+        sb.AppendLine(BoundRepairSource(currentCode));
         sb.Append("请修复以上问题并直接输出完整可运行的单文件代码。");
         return sb.ToString();
     }
 
     public static string FormatInProgressNotice(string activePath) =>
-        $"[小房间动态] 你刚起意的小玩意（{activePath}）还在收尾中。";
+        $"[小房间动态] {activePath} 还在制作中。";
 
     public static string FormatPendingRevealNotice(PendingCraftReveal reveal)
     {
-        string sizeHint = reveal.PreferredWidth > 0 && reveal.PreferredHeight > 0
-            ? $"（{reveal.PreferredWidth}×{reveal.PreferredHeight}）"
-            : "";
-        string statusText = reveal.RemainingJsErrors.Length > 0
-            ? $"已放好在 {reveal.RelativePath}{sizeHint}，不过试跑时还留着 {reveal.RemainingJsErrors.Length} 个小毛病（{string.Join("；", reveal.RemainingJsErrors.Take(2))}）"
-            : reveal.PreviewVerified
-                ? $"已经做好并试跑正常，放在 {reveal.RelativePath}{sizeHint}"
-                : $"已写好放在 {reveal.RelativePath}{sizeHint}";
-        return $"[小房间动态] 你刚鼓捣的小玩意「{reveal.Idea}」{statusText}；想摆给他看时可调 lilith_room(action=\"present\", path=\"{reveal.RelativePath}\")（可自选 width/height，说话时直接聊作品本身，不用念路径或技术词）。";
+        if (reveal.VersionConflict)
+        {
+            string copyNote = !string.IsNullOrWhiteSpace(reveal.ConflictCopyPath)
+                ? $"本次制作版本已另存为 {reveal.ConflictCopyPath}（可调 inspect 或 preview 查看）；"
+                : "";
+            string diskNote = string.Equals(reveal.ConflictReason, "target_deleted_concurrently", StringComparison.Ordinal)
+                ? $"原路径 {reveal.RelativePath} 在制作期间已被外部移除（未自动重建）"
+                : $"磁盘上的 {reveal.RelativePath} 在制作期间发生了外部变更（未覆盖原件，不能仅凭文件变化断定修改来源）";
+            return $"[小房间动态] 你刚才打算写进 {reveal.RelativePath} 的小玩意「{reveal.Idea}」没覆盖写入：{diskNote}。{copyNote}你可以先调 lilith_room(action=\"inspect\") 核对两份内容，再决定采用哪份、另存或作罢。";
+        }
+        string size = reveal.PreferredWidth > 0 && reveal.PreferredHeight > 0
+            ? $"（{reveal.PreferredWidth}×{reveal.PreferredHeight}）" : "";
+        string check = reveal.DiskChangedAfterWrite
+            ? "写入后文件又变了，原离屏预览已不再对应当前磁盘版本"
+            : reveal.RemainingJsErrors.Length > 0
+                ? $"加载时报告了 {reveal.RemainingJsErrors.Length} 项脚本错误"
+                : reveal.PreviewVerified ? "后台加载时未报告脚本错误" : "未确认是否能加载";
+        return $"[小房间动态] 当时的构思「{reveal.Idea}」。制作时写入 {reveal.RelativePath}{size}。{check}。"
+            + "这次制作没有试按或展示。可用 preview 私下看一帧（仅首帧，不含后续互动或结局），inspect 读完整源码。";
     }
 
     public static string BuildCraftReadyContext(PendingCraftReveal reveal)
-    {
-        string sizeHint = reveal.PreferredWidth > 0 && reveal.PreferredHeight > 0
-            ? $"，默认尺寸 {reveal.PreferredWidth}×{reveal.PreferredHeight}"
-            : "";
-        string checkNote = reveal.RemainingJsErrors.Length > 0
-            ? $"刚试跑时还留着一点小毛病（{string.Join("；", reveal.RemainingJsErrors.Take(2))}），你可以大方拿半成品自嘲耍赖，也可以先收着。"
-            : reveal.PreviewVerified
-                ? "刚试跑过，画面和按钮都正常。"
-                : "文件已经放好（当前环境未跑预览）。";
-        return $"[小玩意完工提醒] 你刚起意做的东西（{reveal.RelativePath}{sizeHint}，构思：{reveal.Idea}）已经收尾好了。{checkNote}"
-            + $"若此刻想摆上桌角给他玩，调 lilith_room(action=\"present\", path=\"{reveal.RelativePath}\")（想换浮窗大小可传 width/height）并按你自己的口吻自然搭一句（别念文件名或提“后台/离屏自检”）；不想打扰也可以静默略过或留张纸条。";
-    }
+        => FormatPendingRevealNotice(reveal);
 
     public void Dispose()
     {

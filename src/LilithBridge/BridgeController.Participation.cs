@@ -96,17 +96,119 @@ internal sealed partial class BridgeController
     private readonly ProactivePacingState _proactivePacing = new();
     private string _pendingProactiveKind = "";
     private string _activeProactiveKind = "";
+    internal Func<float>? ParticipationClockForTests { get; set; }
+    internal Func<DateTime>? LocalClockForTests { get; set; }
 
     [HideFromIl2Cpp]
     internal ProactivePacingState ProactivePacing => _proactivePacing;
+
+    [HideFromIl2Cpp]
+    private float RuntimeClock() => ParticipationClockForTests?.Invoke() ?? SafeUnscaledTime();
+
+    [HideFromIl2Cpp]
+    private DateTime LocalNow() => LocalClockForTests?.Invoke() ?? DateTime.Now;
 
     private void AcknowledgeProactivePlayerReply(float now)
     {
         _proactivePacing.ObservePlayerReply(now, _config);
     }
 
-    private void SubmitProactive(string reason, string kind = "")
+    // Ordinary participation keeps the original timer, context and read-only B1
+    // consumer. This opportunity exists independently of rooms or other UI.
+    [HideFromIl2Cpp]
+    internal DialogueRequest? BeginOrdinaryParticipation(BridgeConfig cfg, string text)
     {
+        if (!cfg.EmbodiedVerbsEnabled || !cfg.EmbodiedIdleLifeEnabled)
+            return null;
+        var owner = new DialogueRequest(cfg, "", capture: null, userText: text, modeOverride: null,
+            purpose: "ordinary_participation", reviewAuthorized: false, sensoryHint: null)
+        {
+            IsAutonomousImpulse = true, IsOrdinaryParticipation = true, ReviewStore = _memory,
+            ReviewDataRoot = DataPaths.Root(), ReviewConfigRoot = cfg.DataDirectory,
+            ReviewSessionIdentity = _memory.ReviewSessionIdentity,
+            // The scheduler's internal prompt is not a player query or a grant to mention anything.
+            ReviewCurrentText = "",
+            QuietStageBusy = RuntimeClock() - _lastStageInteractionAt < 120f
+        };
+        if (cfg.EmbodiedRoomEnabled)
+        {
+            LilithRoomSandbox room = EnsureRoomSandbox();
+            owner.UnifiedRoomHandler = (args, ct) => HandleUnifiedRoomToolCallAsync(owner, room, args, ct);
+        }
+        _activeDialogue = owner;
+        return owner;
+    }
+
+    private bool _persistedSelfDraftLoadedThisSession;
+
+    [HideFromIl2Cpp]
+    internal string PrivateLineForTurn(DialogueRequest owner)
+    {
+        if (owner.IsCancelled || !owner.RequestConfig.EmbodiedVerbsEnabled
+            || (owner.IsAutonomousImpulse && !owner.IsOrdinaryParticipation)) return "";
+        string extra = owner.IsOrdinaryParticipation && owner.UnifiedRoomHandler != null
+            ? "\n私下的动作不需要配台词。" : "";
+        string? roomRoot = _roomSandbox?.RootPath ?? Path.Combine(DataPaths.Root(), "LilithRoom");
+        using var mentionScope = _memory.BeginMentionRequest(owner.ReviewCurrentText, !owner.IsAutonomousImpulse);
+        var slot = _sessionState.CurrentLineSlot;
+        if (slot.Value == null && owner.RequestConfig.PersistedSelfDraftEnabled && !_persistedSelfDraftLoadedThisSession)
+        {
+            _persistedSelfDraftLoadedThisSession = true;
+            var restored = PersistedSelfDraftStore.LoadValidated(DataPaths.Root(), _memory, roomRoot);
+            if (restored != null && _sessionState.ReplaceLine(slot, restored))
+                slot = _sessionState.CurrentLineSlot;
+        }
+        var line = slot.Value;
+        if (line != null)
+        {
+            var guard = PrivateLineSourceGuard.Evaluate(line, _memory, roomRoot);
+            if (guard.Validity == PrivateLineValidity.PermanentlyInvalidated)
+            {
+                _sessionState.ReplaceLine(slot, null);
+                if (owner.RequestConfig.PersistedSelfDraftEnabled)
+                    PersistedSelfDraftStore.Save(DataPaths.Root(), null);
+                owner.LineAtStart = _sessionState.CurrentLineSlot;
+                return extra;
+            }
+            // A different occasion or temporary mention pause neither reads nor destroys the pending draft.
+            if (line.When != (owner.IsOrdinaryParticipation ? "quiet" : "next_exchange")
+                || guard.Validity == PrivateLineValidity.TemporarilyWithheld) return extra;
+            extra += "\n[你先前留给自己的一行，未公开的旧稿，可放下] " +
+                ReviewContext.Serialize(new { at = line.WrittenAt.ToLocalTime(), text = line.Text });
+        }
+        owner.LineAtStart = slot;
+        return extra;
+    }
+
+    [HideFromIl2Cpp]
+    internal void SettlePrivateLine(ApiResult result)
+    {
+        if (result.IsAfterbeat || result.IsLocalFallback || result.Error.Length > 0 ||
+            result.DialogueRequest is not { IsCancelled: false, LineAtStart: { } slot } owner) return;
+        var next = owner.StagedLine;
+        if (next != null)
+        {
+            string? roomRoot = _roomSandbox?.RootPath ?? Path.Combine(DataPaths.Root(), "LilithRoom");
+            var check = PrivateLineSourceGuard.Evaluate(next, _memory, roomRoot);
+            if (check.Validity == PrivateLineValidity.PermanentlyInvalidated)
+                next = null;
+        }
+        if (slot.Value == null && next == null) return;
+        if (!_sessionState.ReplaceLine(slot, next)) return;
+        if (owner.RequestConfig.PersistedSelfDraftEnabled)
+            PersistedSelfDraftStore.Save(DataPaths.Root(), next);
+        NativeEventLog.Trace("continuity.self_line", "mod", "lilith", next == null ? "released" : "held",
+            $"read={slot.Value != null};from={(owner.IsOrdinaryParticipation ? "quiet" : "dialogue")};to={next?.When ?? "none"};chars={next?.Text.Length ?? 0}");
+    }
+
+    private bool SubmitProactive(string reason, string kind, PocketDiscovery? suppliedDiscovery)
+    {
+        if (_requestPending || _storyRecallInProgress)
+        {
+            NativeEventLog.Trace("meta.proactive.pending_blocked", "mod", "system",
+                "proactive request skipped because another request is pending", "kind=" + kind);
+            return false;
+        }
         try
         {
             if (reason.StartsWith("玩家现在正在使用：", StringComparison.Ordinal))
@@ -136,7 +238,8 @@ internal sealed partial class BridgeController
         }
         SubmitRequest(
             _currentUserText,
-            extraContext: proactiveExtra, userEventId: "");
+            extraContext: proactiveExtra, userEventId: "", suppliedDiscovery: suppliedDiscovery);
+        return true;
     }
 
     // Runs before the empty-result fallback and all action / note / memory effects.
@@ -151,7 +254,7 @@ internal sealed partial class BridgeController
             || result.Error.Length != 0 || result.Response.Outcome != "accepted")
             return false;
 
-        float now = UnityEngine.Time.unscaledTime;
+        float now = RuntimeClock();
         string kind = result.ProactiveCandidateKind.Length > 0 ? result.ProactiveCandidateKind : _activeProactiveKind;
         bool savedNote = false;
         if (result.NoteSupplement.Count > 0 && _config.NoteSupplementEnabled)
@@ -170,6 +273,7 @@ internal sealed partial class BridgeController
             _proactivePacing.ObserveQuiet(now, kind, _config);
 
         _memory.RecordB1ProactiveSupply(result.ProactiveProposalVersions);
+        SettlePrivateLine(result);
         CommitDeliveredRoomChanges(result);
 
         FinishNativeLinkage(result, savedNote ? "quiet_note" : "quiet");
@@ -181,7 +285,7 @@ internal sealed partial class BridgeController
         _sessionState.MarkConversationStarted();
         result.DeliveryOutcome = savedNote ? "quiet_note" : "quiet";
         NativeEventLog.Trace(savedNote ? "meta.proactive.quiet_note" : "meta.proactive.quiet", "mod", "system",
-            savedNote ? "proactive candidate settled via silent paper note" : "proactive candidate considered; no speech or side effects",
+            savedNote ? "proactive candidate settled via silent paper note" : "proactive candidate considered; no public speech",
             "request_id=" + result.RequestId + ";attempt_id=" + result.Response.AttemptId + ";kind=" + kind);
         return true;
     }

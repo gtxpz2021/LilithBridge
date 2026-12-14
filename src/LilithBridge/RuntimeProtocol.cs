@@ -22,11 +22,15 @@ internal static class RuntimeProtocol
     {
         // The old static system instructions stayed active with the migration
         // switch off. Keep that behavior while centralizing their formats here.
-        return BuildContract(config, null, allowStoryRecall, allowMemoryCommands, nativeMemoryRecall, nativeStoryRecall);
+        return BuildContract(config, null, allowStoryRecall, allowMemoryCommands, nativeMemoryRecall, nativeStoryRecall, allowLegacyRecall: true);
     }
 
+    internal static string BuildSystemContractScoped(BridgeConfig config, bool allowStoryRecall, bool allowMemoryCommands,
+        bool nativeMemoryRecall, bool nativeStoryRecall, bool allowLegacyRecall) =>
+        BuildContract(config, null, allowStoryRecall, allowMemoryCommands, nativeMemoryRecall, nativeStoryRecall, allowLegacyRecall);
+
     private static string BuildContract(BridgeConfig config, SessionState? state, bool allowStoryRecall, bool allowMemoryCommands,
-        bool nativeMemoryRecall = false, bool nativeStoryRecall = false)
+        bool nativeMemoryRecall = false, bool nativeStoryRecall = false, bool allowLegacyRecall = true)
     {
         var builder = new StringBuilder();
         builder.AppendLine("[Runtime Protocol]");
@@ -54,7 +58,7 @@ internal static class RuntimeProtocol
 
         if (nativeMemoryRecall)
             builder.AppendLine("聊天经历需要补查时使用本轮 review_context 原生工具；先读记录再自然回答，不另发 <memory_recall> 标签启动第二条补查链。可以改写查询、继续读取或联想扩查，已有材料够用时直接回答。");
-        else if (allowMemoryCommands && config.MemoryHonestRecallEnabled)
+        else if (allowMemoryCommands && allowLegacyRecall && config.MemoryHonestRecallEnabled)
         {
             builder.AppendLine("Memory Recall：玩家明确询问过去而现有记录不足时，可输出 <memory_recall>关键词</memory_recall> 请求查找；记录足够时直接回答。");
         }
@@ -63,7 +67,7 @@ internal static class RuntimeProtocol
         {
             builder.AppendLine("作品剧情可使用本轮 recall_work_reference 原生工具查询选定的第一作资料，按对话线索改写或扩查。作品档案与本机聊天历史来自不同数据源。本轮使用原生工具，不另发 <story:recall> 标签启动第二条查询链。");
         }
-        else if (allowMemoryCommands && config.PreviousStoryEnabled && allowStoryRecall
+        else if (allowMemoryCommands && allowLegacyRecall && config.PreviousStoryEnabled && allowStoryRecall
             && PreviousStoryArchive.CanSupply(config) && PreviousStoryArchive.IsAvailable(config))
         {
             builder.AppendLine("Story Recall：需要第一作资料时可输出 <story:recall>关键词或章节</story:recall> 查询；可按线索改写或扩查。");

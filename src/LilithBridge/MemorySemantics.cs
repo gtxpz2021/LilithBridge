@@ -436,6 +436,10 @@ internal static partial class MemorySemantics
 
     internal static bool AreNearDuplicateUnits(LogicalDialogueUnit first, LogicalDialogueUnit second, double similarityThreshold = 0.72d)
     {
+        // A quote, echo or completion from a different speaker is a distinct
+        // contribution. Keep native lines separate from ordinary chat too.
+        if (first.Role != second.Role || first.Origin != second.Origin)
+            return false;
         string a = first.ComparableText;
         string b = second.ComparableText;
         if (a.Length == 0 || b.Length == 0)

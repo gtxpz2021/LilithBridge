@@ -106,15 +106,31 @@ internal static class ReflectionIntentTrace
         qualification = Qualification
     };
 
-    internal static object B1Dispatch(ReflectionPreparation preparation, B1Ref reference, string fingerprint, string material) => new {
-        stage = "dispatch_callback_invoked", operation_id = preparation.Id, capture = preparation.IntentTrace,
-        service_kind = "b1_only_reconsideration", supplied = new { reference, fingerprint },
-        supplied_body_sha256 = MemoryStore.SemanticTextHash(material),
-        gate_window_event_ids = preparation.Window.Select(t => t.EventId).ToArray(),
-        coverage = "one_prior_b1_only;gate_window_and_original_b1_sources_not_supplied",
-        reason_resolution = "not_evaluated;opportunity_may_be_borrowed",
-        qualification = Qualification
-    };
+    internal static object B1Dispatch(ReflectionPreparation preparation, B1Ref reference, string fingerprint, string material)
+    {
+        // Report what the serialized request contains, not the size of the scheduling
+        // window. This observation must not add source bodies to the telemetry.
+        using var doc = JsonDocument.Parse(material);
+        var root = doc.RootElement;
+        bool anchored = root.TryGetProperty("recent_utterances", out var window);
+        int ObjectCount(string key) => root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Object ? 1 : 0;
+        return new {
+            stage = "dispatch_callback_invoked", operation_id = preparation.Id, capture = preparation.IntentTrace,
+            service_kind = "b1_only_reconsideration", supplied = new { reference, fingerprint },
+            supplied_body_sha256 = MemoryStore.SemanticTextHash(material),
+            gate_window_event_ids = preparation.Window.Select(t => t.EventId).ToArray(),
+            coverage = root.GetProperty("work_kind").GetString(),
+            counts = new {
+                window_utterances = anchored ? window.GetArrayLength() : 0,
+                prior_judgments = anchored ? root.GetProperty("prior_b1_lineage").GetArrayLength() : 1,
+                prior_source_anchors = ObjectCount("prior_source_anchor"),
+                sparks = ObjectCount("latent_spark_candidate"),
+                unopened_papers = ObjectCount("unopened_paper")
+            },
+            reason_resolution = "not_evaluated;opportunity_may_be_borrowed",
+            qualification = Qualification
+        };
+    }
 
     internal static object B1Outcome(B1ReflectionWork work, B1Commit committed) => new {
         stage = "service_outcome_observed", operation_id = work.OperationId,
@@ -125,7 +141,7 @@ internal static class ReflectionIntentTrace
             : !work.Accepted.ParsedChoice ? "invalid_response_shape"
             : work.Accepted.Choice == null ? "valid_explicit_null" : "choice_proposed",
         committed.Saved, committed.Outcome, committed.Version,
-        coverage = "one_prior_b1_only;no_claim_to_cover_original_request_sources",
+        coverage = "see_original_dispatch_for_supplied_material",
         qualification = Qualification
     };
 

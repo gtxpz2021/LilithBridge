@@ -32,6 +32,8 @@ internal sealed record LogicalMessageReadPacket(string Status, string Reason,
     [property: JsonIgnore] IReadOnlyDictionary<string, string> SourceContexts,
     bool CrossSessionRead = true, bool WritableCurrentSession = false)
 {
+    internal bool PreviousSession { get; init; }
+    internal DaySourceDependency? ThoughtSource { get; init; }
     internal IReadOnlyList<MemoryTurn> ActualSourceRecords => Pages.Where(p => p.BodyIncluded)
         .SelectMany(page => {
             var members = page.Unit.Members.ToDictionary(ReviewContext.ShortId, StringComparer.Ordinal);
@@ -191,6 +193,15 @@ internal sealed partial class MemoryStore
             bool isProbe = unit.Members.Any(m => probeSet.Contains(m.EventId));
             string tag = isSpark ? "[联想碎片]" : isProbe ? "[跨时段对照 · 仅供参考]" : "";
             var notes = new List<string>();
+            // Selection can skip whole turns even when each selected message
+            // is intact. Do not imply a reply or describe any omitted content.
+            if (at > 0 && unit.SessionId.Length > 0 && units[at - 1].SessionId.Length > 0)
+            {
+                var previous = units[at - 1];
+                if (previous.SessionId != unit.SessionId) notes.Add("另一次会话");
+                else if (previous.LastSequence > 0 && unit.FirstSequence > 0
+                    && unit.FirstSequence - previous.LastSequence != 1) notes.Add("记录不连续");
+            }
             if (!unit.HeadKnown || !unit.TailKnown || unit.HasGaps) notes.Add("片段可能不完整");
             if (unit.Members.Any(m => revisions.Contains(m.EventId))) notes.Add("后有自然更正");
             var firstReport = unit.Members.Select(m => UtteranceAttribution.Reported(m.Role, m.Text)).FirstOrDefault(r => r != null);
@@ -250,6 +261,43 @@ internal sealed partial class MemoryStore
         }
     }
 
+    // Follow an explicit, read-only locator. Neither the model's question
+    // nor an old turn ID grants a current-session writable reference.
+    internal LogicalMessageReadPacket? ReadContinuityMessages(string query, BridgeConfig config,
+        DaySourceDependency? thought)
+    {
+        lock (_experienceLock)
+        {
+            if (!LogicalMessageReadAllowed(query, config, crossSession: true)) return null;
+            using var mention = BeginMentionRequest(query, true);
+            using var native = BeginNativeDialogueRequest(query, true, config);
+            if (thought == null ? !config.PreviousSessionOnDemandEnabled
+                : !config.CanExpandThoughtSources || CaptureExplicitRevisitTarget(thought.EventId) != thought) return null;
+            int cap = Math.Clamp(config.ReviewMaxRecords, 1, ReviewContext.MaxRecordsLimit);
+            var catalog = CurrentLogicalMessageCatalog();
+            LogicalDialogueUnit[] units;
+            if (thought == null)
+            {
+                var previous = GetPreviousSessionPermittedTurns(1).LastOrDefault();
+                if (previous == null) return null;
+                units = catalog.Units.Where(u => u.SessionId == previous.SessionId && u.Origin != LocalFallbackOrigin)
+                    .OrderBy(u => u.FirstSequence).TakeLast(cap).ToArray();
+            }
+            else
+            {
+                units = ExpandThoughtSourceRecordsForHandle(thought.EventId)
+                    .Select(t => catalog.FindByEvent(t.EventId)).OfType<LogicalDialogueUnit>()
+                    .Where(u => u.Origin != LocalFallbackOrigin).DistinctBy(u => u.Key)
+                    .OrderBy(u => u.Timestamp).ThenBy(u => u.FirstSequence).Take(cap).ToArray();
+            }
+            return units.Length == 0 ? null : LogicalMessagePacket(units, true, false) with
+            {
+                PreviousSession = thought == null, ThoughtSource = thought,
+                Reason = thought == null ? "previous_session_permitted_tail" : "qualified_note_dialogue_sources_within_read_limit"
+            };
+        }
+    }
+
     internal LogicalMessageReadPacket ReadLogicalMessage(string query, BridgeConfig config, LogicalMessageReadOptions options)
     {
         LogicalMessageReadPacket Failure(string reason) => new("unavailable", reason, Array.Empty<LogicalDialogueUnit>(),
@@ -290,6 +338,9 @@ internal sealed partial class MemoryStore
             if (!LogicalMessageReadAllowed(query, config, packet.CrossSessionRead)) return false;
             using var mention = BeginMentionRequest(query, true);
             using var native = BeginNativeDialogueRequest(query, true, config);
+            if (packet.PreviousSession && !config.PreviousSessionOnDemandEnabled) return false;
+            if (packet.ThoughtSource is {} note && (!config.CanExpandThoughtSources
+                || CaptureExplicitRevisitTarget(note.EventId) != note)) return false;
             catalog ??= CurrentLogicalMessageCatalog();
             foreach (var old in packet.Units)
             {

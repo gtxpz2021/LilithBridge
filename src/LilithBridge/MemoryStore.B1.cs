@@ -218,7 +218,7 @@ internal sealed partial class MemoryStore
             // native line was explicitly suppressed, mention-restricted, or tampered.
             return suppressed.Contains(turn.EventId)
                 || suppressed.Contains(turn.SourceEventId)
-                || SuppressedTextMatches(turn.Text)
+                || SuppressedTextMatches(turn.Text, turn.Timestamp)
                 || !IsMentionAllowed(turn)
                 || (r.Sha256.Length > 0 && r.Sha256 != B1Hash(turn.Text));
         });
@@ -252,7 +252,7 @@ internal sealed partial class MemoryStore
                 if (doc.DeletedVersions.Contains(reference.Version) || B1ManagementState(doc, reference.Version) is "deleting" or "deleted") return new(false, "deleted");
                 if (e == null) return new(false, "version_missing");
                 if (reference.Sha256.Length > 0 && reference.Sha256 != B1Hash(e.Text)) return new(false, "fragment_mismatch");
-                if (!IsMentionTextAllowed(e.Text + " " + e.Scope) || SuppressedTextMatches(e.Text)
+                if (!IsMentionTextAllowed(e.Text + " " + e.Scope) || SuppressedTextMatches(e.Text, e.At)
                     || SuppressedExperienceIds().Contains(e.Version)) return new(false, "permission_denied");
                 foreach (var r in e.Sources.Concat(e.ObjectAnchors).Concat(B1EntryPermissionFootprint(e)).Concat(B1DisplayFootprint(e.Packet)))
                     if (!ResolveB1(r with { Purpose = "permission" }, doc, visiting, needMaterial: false).Found)
@@ -276,7 +276,8 @@ internal sealed partial class MemoryStore
                 return new(true, current ? "current" : "historical", new(reference with { Sha256 = B1Hash(e.Text) }, e.Text, e.Scope,
                     e.At, e.GeneratedBy switch { "b1_reconsideration" => "reconsideration_retained_result_not_utterance",
                         _ => "main_model_retained_result_not_utterance" }, !objectQualified ? e.AnchorStatus + "_retained_not_object_assertion"
-                        : current ? "current_retained_not_endorsement" : "historical_retained",
+                        : current ? "current_retained_not_endorsement"
+                        : IsB1SettledState(mgmtState) ? "historical_retained_settled" : "historical_retained",
                     B1Hash(JsonSerializer.Serialize(e) + "|management=" + B1ManagementState(doc, e.Version)
                         + (reference.Purpose == "current" ? "|" + head : "")),
                     doc.Deliveries.Where(d => d.StepId == e.StepId && d.Text.Length > 0
@@ -288,7 +289,7 @@ internal sealed partial class MemoryStore
             if (t == null || t.SchemaVersion != 1) return new(false, "version_missing");
             if (reference.Sha256.Length > 0 && reference.Sha256 != B1Hash(t.Text)) return new(false, "fragment_mismatch");
             var suppressed = SuppressedExperienceIds();
-            if (suppressed.Contains(t.EventId) || suppressed.Contains(t.SourceEventId) || SuppressedTextMatches(t.Text)
+            if (suppressed.Contains(t.EventId) || suppressed.Contains(t.SourceEventId) || SuppressedTextMatches(t.Text, t.Timestamp)
                 || !IsMentionAllowed(t) || !IsNativeSupplyAllowed(t)) return new(false, "permission_denied");
             if (reference.Kind is "note" or "lesson" or "reading" or "day")
             {
@@ -364,6 +365,56 @@ internal sealed partial class MemoryStore
             return new MentionScope(() => { native.Dispose(); mention.Dispose(); Restore(); });
         }
         catch { native?.Dispose(); mention?.Dispose(); Restore(); throw; }
+    }
+
+    // Resolve only in the caller's active mention/native scopes. This optional
+    // projection must not create storage, re-enable B1 or promote a prior thought.
+    internal (B1Material Prior, B1Material Later)? SelectPositionB1Pair(
+        BridgeConfig config, string query, double reflectionScore)
+    {
+        if (!B1CapabilityOwner.Enabled(config)
+            || config.B1CapabilityOwner?.Permits(config.B1CapabilityGeneration) == false)
+            return null;
+
+        using var session = BeginOrReuseB1ReadSession();
+        var doc = ReadB1Storage(initializeMissing: false);
+        if (doc == null || doc.Entries.Count < 2) return null;
+        BeginB1Read();
+
+        (B1Material Prior, B1Material Later)? best = null;
+        double bestScore = reflectionScore;
+        foreach (var entry in doc.Entries)
+        {
+            if (entry.Relation is not ("revises" or "qualify" or "compare")
+                || string.IsNullOrWhiteSpace(entry.Target) || string.IsNullOrWhiteSpace(entry.Text)
+                || doc.Current.GetValueOrDefault(entry.LogicalId) != entry.Version
+                || IsB1ManagedInactiveState(B1ManagementState(doc, entry.Version))) continue;
+
+            string id = entry.Target.StartsWith("b1:", StringComparison.Ordinal) ? entry.Target[3..] : entry.Target;
+            var prior = FindB1(doc, id);
+            if (prior == null || prior.Version == entry.Version || string.IsNullOrWhiteSpace(prior.Text)) continue;
+            if (entry.Relation == "revises" && (entry.LogicalId != prior.LogicalId || entry.Revision <= prior.Revision))
+                continue;
+            if (entry.Text == prior.Text && entry.Conditions == prior.Conditions
+                && entry.Scope == prior.Scope && entry.Nature == prior.Nature) continue;
+
+            double score = string.IsNullOrWhiteSpace(query) ? 0.08
+                : Math.Max(MemorySemantics.Similarity(entry.Text, query), MemorySemantics.Similarity(prior.Text, query));
+            if (score <= reflectionScore || best != null && (score < bestScore - 0.01
+                || score <= bestScore + 0.01 && entry.At <= best.Value.Later.At)) continue;
+
+            // Both ends and their dependencies must still be readable. Resolve
+            // the precise target, never a newer version of the same family.
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            if (!SelectionTargetAvailable(doc, prior.Version, visited)
+                || !SelectionTargetAvailable(doc, entry.Version, visited)) continue;
+            var left = ResolveB1(new("b1", prior.Version, "", "history"), doc, new()).Material;
+            var right = ResolveB1(new("b1", entry.Version, "", "history"), doc, new()).Material;
+            if (left == null || right == null) continue;
+            best = (left, right);
+            bestScore = score;
+        }
+        return best;
     }
 
     private bool B1ReadOnlyMaterialAllowed(B1Material material)
