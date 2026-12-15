@@ -1,4 +1,4 @@
-# LilithBridge
+# LilithBridge【游戏本体12月16日更新后不兼容此插件，系Mono重构，正在尝试重新兼容】
 
 > To call up a demon, you must learn its name.
 
