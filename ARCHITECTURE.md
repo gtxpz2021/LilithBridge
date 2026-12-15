@@ -32,6 +32,8 @@ flowchart LR
 
 这个结构决定了几个很实际的特性：**日常聊天几乎总是一步直答**，不必每轮强制走完工具链或等后台做总结；你可以随时发新话或开麦**打断**她还没说完的气泡；可选的本地语义与离线语音均在受 Job Object 托管的独立子进程里运行，就算未安装或一时繁忙，主对话照样顺畅进行，退出游戏零残留。
 
+图里只画了对话主链。当前版本还在这条主链之外挂了几项能力：**看屏**（屏幕内容按需进入本轮）、**`LilithRoom/` 隔离小房间与微舞台/手作工坊**，以及经只读气闸的**联网查证**。它们各自有开关与权限边界，但不改变“呈现与记忆隔离、程序不替模型说话”的主干；源码入口见第五节。
+
 ---
 
 ## 二、支撑这套架构的四个核心思想
@@ -97,7 +99,7 @@ LilithBridge 严格把“找线索”和“做判断”拆给两层：
 1. **多粒度材料预算仍在持续打磨**：气泡按轮归并后，若一段早期长对话只有局部与眼前话题相关，整段带入仍可能较快消耗材料预算。未来会继续打磨“近轮完整对话 + 往事线索摘取 + 远距离轻量火花”的多粒度供给策略。
 2. **后台非绝对实时，也受限于模型本身能力**：后台反思、B1 回顾与语义索引均有冷却、状态与预算保护，检索与生成任何一环的波动都可能导致遗漏细节——我们的底线是**每条理解有源可溯、有错可改**，而非伪装全知全能。
 3. **实验性模块（Experimental）**：
-   - **外部桌面感官侧车（Sensory Sidecar）**：客户端在 [`SensorySidecarClient.cs`](src/LilithBridge/SensorySidecarClient.cs)、[`BridgeController.Sensory.cs`](src/LilithBridge/BridgeController.Sensory.cs)、[`MicroReactionDirector.cs`](src/LilithBridge/MicroReactionDirector.cs)。侧车本体在独立仓库，不打进主安装包，默认关闭。`v0.4.6` 会滤掉单次、低重复的疑似轻叹，重复杯响冷却 10 分钟。侧车没开或离线时，主对话照常进行；
+   - **外部桌面感官侧车（Sensory Sidecar）**：客户端在 [`SensorySidecarClient.cs`](src/LilithBridge/SensorySidecarClient.cs)、[`BridgeController.Sensory.cs`](src/LilithBridge/BridgeController.Sensory.cs)、[`MicroReactionDirector.cs`](src/LilithBridge/MicroReactionDirector.cs)。侧车本体在独立仓库，不打进主安装包，默认关闭。从 `v0.4.6` 起会滤掉单次、低重复的疑似轻叹，重复杯响冷却 10 分钟。侧车没开或离线时，主对话照常进行；
    - **“一起看”与原生互动扩展**：同样保持渐进式探索，以不破坏官方游戏剧情与存档安全为第一前提。
 4. **游戏更新兼容验证是静态签名 + 实机结合**：安装器里的 [`HostCapabilities.cs`](tools/installer-source/src/HostCapabilities.cs) 会逐项核对运行所需的游戏类型与成员签名。静态检查通过并不代替实际游玩。`v0.5.2-beta` 最终版在真实 Steam 安装和真实旧 IL2CPP 日用版上完成了迁移、启动与用户试用验收；旧 IL2CPP 游戏继续使用 `v0.5.1-beta`。未闭合的许可/来源边界（BCL 覆盖层再分发许可、第一作语料、旧 BepInEx 6 归档部分传递依赖、可选语音/模型条款）见 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
 
@@ -134,6 +136,8 @@ LilithBridge 严格把“找线索”和“做判断”拆给两层：
 | 词面检索、长文阻尼、权限范围与更正链 | [`MemoryStore.Experiences.cs`](src/LilithBridge/MemoryStore.Experiences.cs) → [`SourcePermissionScope.cs`](src/LilithBridge/SourcePermissionScope.cs) → [`MemoryStore.SupplyContract.cs`](src/LilithBridge/MemoryStore.SupplyContract.cs) → [`MemoryStore.SourceCorrections.cs`](src/LilithBridge/MemoryStore.SourceCorrections.cs) |
 | 本地 BGE 双子空间几何召回进程桥接 | [`BridgeController.SemanticRecall.cs`](src/LilithBridge/BridgeController.SemanticRecall.cs) → [`SemanticRecallWorker.cs`](src/LilithBridge/SemanticRecallWorker.cs) → [`semantic_worker.py`](optional/semantic-worker/semantic_worker.py) |
 | 本地离线语音（SenseVoice STT + 48kHz Qwen3-TTS）与进程树守护 | [`SpeechToTextWorker.cs`](src/LilithBridge/SpeechToTextWorker.cs) · [`TextToSpeechCoordinator.cs`](src/LilithBridge/TextToSpeechCoordinator.cs) → [`ChildProcessJobObject.cs`](src/LilithBridge/ChildProcessJobObject.cs) → [`tts_worker.py`](optional/tts-worker/tts_worker.py) |
+| 看屏、图像与联网查证 | [`BridgeController.Screens.cs`](src/LilithBridge/BridgeController.Screens.cs) → [`VisionCapture.cs`](src/LilithBridge/VisionCapture.cs) → [`DeepSeekWebForage.cs`](src/LilithBridge/DeepSeekWebForage.cs) → [`StageAirlockPolicy.cs`](src/LilithBridge/StageAirlockPolicy.cs) |
+| 桌角小房间、微舞台与手作工坊 | [`LilithRoomSandbox.cs`](src/LilithBridge/LilithRoomSandbox.cs) → [`LilithRoomTool.cs`](src/LilithBridge/LilithRoomTool.cs) → [`LilithCraftWorker.cs`](src/LilithBridge/LilithCraftWorker.cs) → [`LilithStageClient.cs`](src/LilithBridge/LilithStageClient.cs) → [`SpatialStageDirector.cs`](src/LilithBridge/SpatialStageDirector.cs) → [`LilithStageHost/Program.cs`](src/LilithStageHost/Program.cs) |
 | 模型请求拼装、多协议适配与工具封装 | [`DeepSeekClient.cs`](src/LilithBridge/DeepSeekClient.cs) → [`DeepSeekClient.Tools.cs`](src/LilithBridge/DeepSeekClient.Tools.cs) → [`OpenAIProtocol.cs`](src/LilithBridge/OpenAIProtocol.cs) → [`DialogueMaterialEnvelope.cs`](src/LilithBridge/DialogueMaterialEnvelope.cs) |
 | 屏幕按实交付与临时表达退役 | [`NativeBubblePresenter.cs`](src/LilithBridge/NativeBubblePresenter.cs) → [`BridgeController.Delivery.cs`](src/LilithBridge/BridgeController.Delivery.cs) → [`NativeWorkPlayback.cs`](src/LilithBridge/NativeWorkPlayback.cs) |
 | 普通后台反思、收尾、按日梳理与按需重访 | [`BridgeController.ReflectionPreparation.cs`](src/LilithBridge/BridgeController.ReflectionPreparation.cs) → [`MemoryStore.Reflections.cs`](src/LilithBridge/MemoryStore.Reflections.cs) → [`ReflectionWindow.cs`](src/LilithBridge/ReflectionWindow.cs) → [`MemoryStore.ReflectionRecovery.cs`](src/LilithBridge/MemoryStore.ReflectionRecovery.cs) → [`MemoryStore.Days.cs`](src/LilithBridge/MemoryStore.Days.cs) → [`MemoryStore.ExplicitRevisit.cs`](src/LilithBridge/MemoryStore.ExplicitRevisit.cs) |
