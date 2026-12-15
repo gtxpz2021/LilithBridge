@@ -491,7 +491,17 @@ internal static class ChatAttachmentLoader
                         try
                         {
                             tempRt = RenderTexture.GetTemporary(dstW, dstH, 0, RenderTextureFormat.ARGB32);
+#if MONO
+                            // Graphics.Blit is stripped from the Mono game's Unity modules;
+                            // CommandBuffer.Blit + ExecuteCommandBuffer is the supported path.
+                            {
+                                var blit = new UnityEngine.Rendering.CommandBuffer();
+                                try { blit.Blit(tex, tempRt, null); Graphics.ExecuteCommandBuffer(blit); }
+                                finally { blit.Dispose(); }
+                            }
+#else
                             Graphics.Blit(tex, tempRt);
+#endif
                             RenderTexture.active = tempRt;
                             scaled = new Texture2D(dstW, dstH, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave };
                             scaled.ReadPixels(new Rect(0f, 0f, dstW, dstH), 0, 0, false);
@@ -518,7 +528,7 @@ internal static class ChatAttachmentLoader
                             SourceHeight = srcH,
                             Width = dstW,
                             Height = dstH,
-                            Sha256 = Convert.ToHexString(SHA256.HashData(jpeg))
+                            Sha256 = PortCompat.ToHexString(PortCompat.Sha256(jpeg))
                         };
                     }
                 }
@@ -552,7 +562,7 @@ internal static class ChatAttachmentLoader
             Detail = config.VisionDetail,
             CaptureOutcome = "attached",
             CapturedAt = DateTimeOffset.UtcNow,
-            Sha256 = Convert.ToHexString(SHA256.HashData(rawBytes))
+            Sha256 = PortCompat.ToHexString(PortCompat.Sha256(rawBytes))
         };
     }
 
@@ -599,7 +609,7 @@ internal static class ChatAttachmentLoader
         }
         catch (DecoderFallbackException)
         {
-            if (OperatingSystem.IsWindows() && TryDecodeWindowsAnsi(raw, offset, out string ansiText))
+            if (PortCompat.IsWindows && TryDecodeWindowsAnsi(raw, offset, out string ansiText))
             {
                 text = ansiText;
                 return true;

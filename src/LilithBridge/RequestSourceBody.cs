@@ -14,7 +14,7 @@ internal sealed record RequestSourceBody(string Kind, string EventId, string Tex
 {
     internal int Chars => TextChars < 0 ? Text.Length : TextChars;
     internal string Sha256 => Hash(Text);
-    internal static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    internal static string Hash(string text) => PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(text)));
     internal bool Qualified => Kind == "utterance" && EventId.Length > 0 && Location.Length > 0
         && TextStart >= 0 && Chars == Text.Length
         && (Role == "user" && DeliveryState == "received" && Origin is "user" or "game"

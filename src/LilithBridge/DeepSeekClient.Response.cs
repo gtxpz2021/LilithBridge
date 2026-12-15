@@ -319,7 +319,12 @@ internal sealed partial class DeepSeekClient
             Exception inner=error.GetBaseException();
             diagnostic.InnerErrorType=DiagnosticToken(inner.GetType().Name);
             diagnostic.InnerHResult=inner.HResult;
+#if MONO
+            var transportStatus = PortCompat.GetHttpStatusCode(error);
+            if(diagnostic.HttpStatus==0 && transportStatus.HasValue)diagnostic.HttpStatus=(int)transportStatus.Value;
+#else
             if(diagnostic.HttpStatus==0 && error.StatusCode.HasValue)diagnostic.HttpStatus=(int)error.StatusCode.Value;
+#endif
             return RejectCompletion(envelope, "transport_error", "API transport failed");
         }
         catch (Exception)
@@ -376,7 +381,7 @@ internal sealed partial class DeepSeekClient
         if (text != null)
         {
             diagnostic.ContentChars = text.Length;
-            diagnostic.ContentSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+            diagnostic.ContentSha256 = PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(text)));
             MemoryTurn? previous = history?.LastOrDefault(t => t.Role == "assistant");
             // Observation only: a legitimate repetition must not be rewritten or dropped.
             diagnostic.SameAsLastAssistantRecord = previous != null && !string.IsNullOrWhiteSpace(text)

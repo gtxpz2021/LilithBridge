@@ -51,7 +51,7 @@ internal sealed partial class MemoryStore
             string left=old[..split],right=old[split..];
             for(int at=text.IndexOf(left,StringComparison.Ordinal);at>=0;at=text.IndexOf(left,at+1,StringComparison.Ordinal))
             {int end=at+left.Length;for(int gap=1;gap<=4&&end+gap+right.Length<=text.Length;gap++)
-                if(text.AsSpan(end+gap,right.Length).SequenceEqual(right.AsSpan()))return true;}
+                if(PortCompat.SubstringEquals(text,end+gap,right,0,right.Length))return true;}
         }
         return false;
     }

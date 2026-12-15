@@ -30,7 +30,7 @@ internal sealed partial class NativeReadReceipts
         var remaining = Copy(body["remaining_calls"]);
         var reconsider = Copy(body["remaining_reconsider"]);
         body.Remove("used_calls"); body.Remove("remaining_calls"); body.Remove("remaining_reconsider");
-        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+        string key = PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(
             JsonSerializer.Serialize(new { tool, parameters, dataVersion, body }, DialogueMaterialEnvelope.DataJson))));
         if (!_supplied.TryGetValue(key, out string? original))
         {

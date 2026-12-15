@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -1295,6 +1296,41 @@ internal sealed partial class DeepSeekClient
             content = captured ? (object)BuildImageContent(receipt, new[] { frame! }) : receipt };
     }
 
+    // Tool receipts must describe the material that is actually serialized for
+    // the next model request. Both the primary and the secondary read-only call
+    // go through this helper so an inspect image is attached in either position,
+    // and a receipt can never claim vision_attached when no image was attached.
+    private static (object Content, bool Attached) ToolContentWithVision(string receipt, VisionImage? image, BridgeConfig config)
+    {
+        bool attached = image is { DataUrl.Length: > 0 } && DeepSeekModels.AllowsImages(config);
+        string adjusted = SyncVisionAttachedReceipt(receipt, attached);
+        return attached
+            ? (BuildImageContent(adjusted, new[] { image! }), true)
+            : (adjusted, false);
+    }
+
+    private static string SyncVisionAttachedReceipt(string receipt, bool attached)
+    {
+        if (string.IsNullOrEmpty(receipt)) return receipt;
+        try
+        {
+            if (JsonNode.Parse(receipt) is not JsonObject obj
+                || !obj.TryGetPropertyValue("vision_attached", out JsonNode? flag)
+                || flag is null)
+                return receipt;
+            bool claimed;
+            try { claimed = flag.GetValue<bool>(); }
+            catch { return receipt; }
+            if (claimed == attached) return receipt;
+            obj["vision_attached"] = attached;
+            obj["meaning"] = attached
+                ? "已把你房间里的这张图片画面直接递到眼前；按实际看到的细节自然回应即可。"
+                : "当前模型不支持图像输入，仅确认文件存在，无法看到画面内容。";
+            return obj.ToJsonString(ReviewContext.Json);
+        }
+        catch (JsonException) { return receipt; }
+    }
+
     private async Task<string?> SendNativeToolCompletionAsync(
         BridgeConfig config, Dictionary<string, object> payload, List<object> messages,
         string purpose, ApiResult envelope, CancellationToken token,
@@ -1559,14 +1595,23 @@ internal sealed partial class DeepSeekClient
                     messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
                     if (call.SecondaryReadOnly is { } secEnc)
                     {
-                        string secReceipt = secEnc.Kind == NativeToolKind.EncounterText && secEnc.Encounter != null
-                            ? EncounterTextTool.Execute(request.EncounterWorkspace ??= new SealedEncounterWorkspace(DataPaths.Root()), secEnc.Encounter)
-                            : secEnc.Kind == NativeToolKind.LilithRoom && secEnc.Room != null && request.RoomCallsThisTurn < 4
-                                ? (await request.UnifiedRoomHandler!(secEnc.Room, token).ConfigureAwait(false)).Receipt
-                                : ReviewContext.Serialize(new { status = "limit_reached", reason = "max_room_calls_per_turn" });
-                        if (secEnc.Kind == NativeToolKind.LilithRoom && secEnc.Room != null && request.RoomCallsThisTurn < 4)
-                            request.RoomCallsThisTurn++;
-                        messages.Add(new { role = "tool", tool_call_id = secEnc.Id, content = secReceipt });
+                        string secReceipt; VisionImage? secImage = null;
+                        if (secEnc.Kind == NativeToolKind.EncounterText && secEnc.Encounter != null)
+                            secReceipt = EncounterTextTool.Execute(request.EncounterWorkspace ??= new SealedEncounterWorkspace(DataPaths.Root()), secEnc.Encounter);
+                        else if (secEnc.Kind == NativeToolKind.LilithRoom && secEnc.Room != null)
+                        {
+                            if (request.RoomCallsThisTurn >= 4)
+                                secReceipt = ReviewContext.Serialize(new { status = "limit_reached", reason = "max_room_calls_per_turn" });
+                            else
+                            {
+                                request.RoomCallsThisTurn++;
+                                (secReceipt, secImage) = await request.UnifiedRoomHandler!(secEnc.Room, token).ConfigureAwait(false);
+                            }
+                        }
+                        else secReceipt = ReviewContext.Serialize(new { status = "not_executed", reason = "invalid_secondary_call" });
+                        var secContent = ToolContentWithVision(secReceipt, secImage, config);
+                        if (secContent.Attached) imageAttached = true;
+                        messages.Add(new { role = "tool", tool_call_id = secEnc.Id, content = secContent.Content });
                     }
                     continue;
                 }
@@ -1599,17 +1644,12 @@ internal sealed partial class DeepSeekClient
                     if (call.RoomTool.Action is "inspect" or "preview" or "trial" && !string.IsNullOrWhiteSpace(call.RoomTool.Path))
                         PrivateLineSourceGuard.ObserveRoomRead(request, call.RoomTool.Path);
                     (string roomReceipt, VisionImage? roomImg) = await request.UnifiedRoomHandler!(call.RoomTool, token).ConfigureAwait(false);
-                    bool attachImg = roomImg is { DataUrl.Length: > 0 } && DeepSeekModels.AllowsImages(config);
-                    messages.Add(new
-                    {
-                        role = "tool",
-                        tool_call_id = call.Id,
-                        content = attachImg ? (object)BuildImageContent(roomReceipt, new[] { roomImg! }) : roomReceipt
-                    });
-                    if (attachImg) imageAttached = true;
+                    var roomContent = ToolContentWithVision(roomReceipt, roomImg, config);
+                    if (roomContent.Attached) imageAttached = true;
+                    messages.Add(new { role = "tool", tool_call_id = call.Id, content = roomContent.Content });
                     if (call.SecondaryReadOnly is { } secRoom)
                     {
-                        string secReceipt;
+                        string secReceipt; VisionImage? secImage = null;
                         if (secRoom.Kind == NativeToolKind.LilithRoom && secRoom.Room != null)
                         {
                             if (request.RoomCallsThisTurn >= 4)
@@ -1619,7 +1659,7 @@ internal sealed partial class DeepSeekClient
                                 request.RoomCallsThisTurn++;
                                 if (!string.IsNullOrWhiteSpace(secRoom.Room.Path))
                                     PrivateLineSourceGuard.ObserveRoomRead(request, secRoom.Room.Path);
-                                secReceipt = (await request.UnifiedRoomHandler!(secRoom.Room, token).ConfigureAwait(false)).Receipt;
+                                (secReceipt, secImage) = await request.UnifiedRoomHandler!(secRoom.Room, token).ConfigureAwait(false);
                             }
                         }
                         else if (secRoom.Kind == NativeToolKind.EncounterText && secRoom.Encounter != null)
@@ -1628,7 +1668,9 @@ internal sealed partial class DeepSeekClient
                             secReceipt = EncounterTextTool.Execute(request.EncounterWorkspace, secRoom.Encounter);
                         }
                         else secReceipt = ReviewContext.Serialize(new { status = "not_executed", reason = "invalid_secondary_call" });
-                        messages.Add(new { role = "tool", tool_call_id = secRoom.Id, content = secReceipt });
+                        var secContent = ToolContentWithVision(secReceipt, secImage, config);
+                        if (secContent.Attached) imageAttached = true;
+                        messages.Add(new { role = "tool", tool_call_id = secRoom.Id, content = secContent.Content });
                     }
                     continue;
                 }

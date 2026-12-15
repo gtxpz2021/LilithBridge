@@ -14,7 +14,7 @@ internal sealed record DayArtifactReadPacket(string Status,string Reason,string 
 
 internal sealed partial class MemoryStore
 {
-    private static string ArtifactDigest(string text)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    private static string ArtifactDigest(string text)=>PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(text)));
     private string ArtifactVersion(string kind,MemoryTurn t)=>SourceVersion(kind,t).Fingerprint;
     private static string ArtifactPacketDigest(DayArtifactReadPacket p)=>ArtifactDigest(JsonSerializer.Serialize(new {
         p.Status,p.Reason,p.RootVersion,p.Query,p.Options,p.NextCursor,p.ScopeComplete,

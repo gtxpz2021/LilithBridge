@@ -46,13 +46,15 @@
   "original_corpus_included": false,
   "redistribution_permission_evidence": "not_established",
   "embedded_original_excerpts": "PersonaDefaults.cs DefaultPrompt; original-work portions excluded from MIT",
-  "third_party": "Mono.Cecil 0.11.4; LICENSES/Mono.Cecil.txt",
+  "third_party": "Mono.Cecil 0.11.4; LICENSES/Mono.Cecil.txt; Mono loader: BepInEx 5.4.23.6, Doorstop 4.6.0, 4 BCL overlay DLLs (cross-version Unity BCL provenance/redistribution review pending), LilithBridge.MonoPublicizer.dll, 9 System.Text.Json/BCL companion DLLs",
   "corpus_delivery": "installer ZIP only; clean source contains notices/metadata",
   "runtime_preparation_resources": {
-    "normal_single_exe": "Python, exact BepInEx archive, 25 small wheels, 10 small model files",
-    "thin_update_zip": "Python only",
-    "clean_source_zip": "no runtime binaries/wheels/models; BepInEx upstream source and license only",
+    "normal_single_exe": "Python, legacy BepInEx 6 archive (reused offline-cache, Mono flow does not use), 36-file Mono loader payload (BepInEx 5.4.23.6 + Doorstop 4.6.0 + BCL overlay + publicizer + 9 companions), 25 small wheels, 10 small model files",
+    "thin_update_zip": "Python and the 36-file Mono loader payload",
+    "clean_source_zip": "no runtime binaries/wheels/models/Mono loader payload; loader-files-mono5.json catalog, BepInEx 6 upstream source/license, and the source tree only",
     "exact_rows": "INSTALL-NETWORK-INVENTORY.json",
+    "mono_loader_bcl_provenance_review_complete": false,
+    "bepinex5_source_and_license_closure_complete": false,
     "bepinex_transitive_notice_review_complete": false
   }
 }

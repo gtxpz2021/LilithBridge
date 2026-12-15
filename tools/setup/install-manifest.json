@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "product": "LilithBridge",
-  "id": "lilithbridge-0.5.1-beta-3cc476c9",
-  "plugin_sha256": "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a",
+  "id": "lilithbridge-0.5.2-beta-5703512a",
+  "plugin_sha256": "5703512a6a89261848e79d31253c39dc9e2b2ba81f2ccc7b1f829e1ad5056491",
   "previous_plugin_hashes": [
     "08cef63c6315d9564f59f8d97b510c4671e4eb5ed7e71ca3e21fde76f8755bd7",
     "4d257ce576f4fcb15de8668d84351b7c6ef4570fb2bd36d25a39934ba0d2295b",
@@ -38,7 +38,10 @@
     "dc6550135e02fa5cc14106333d2ffac96220c3b5505754ec63db53ff48d19cef",
     "ed5e9ec7ef97c0c2875f2ff7783431f6f173f720b8de5565b37641e869d38f04",
     "3b1c5222d769e972e6c143d784c1f50abb4c20a1a1d602b8245088a402e49b51",
-    "6281e9c50b6a7e17c64800b08a875a7ce206ea3af55d04e5f6fffd3af91fb13d"
+    "6281e9c50b6a7e17c64800b08a875a7ce206ea3af55d04e5f6fffd3af91fb13d",
+    "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a",
+    "2911b569c2fa84385ec4c02107f7d5f07107471a74a9b26d8c1a99e16d2bbd1c",
+    "3e71a93de2dcea688fca6fbd8e0ba61067f8106d724f636ad167679a9d0fe5fa"
   ],
   "target_hashes": {},
   "compatibility_mode": "actual static interfaces and loader freshness; no game hash whitelist",
@@ -77,7 +80,17 @@
     "BepInEx\\interop\\spine-unity.dll": "1a4dd245c72c3afc577f68d4460123c0e9c701fdc0f9d2ccfb11f519246b4ba7",
     "BepInEx\\interop\\BehaviorDesigner.Runtime.dll": "0d8526748bcea88b184e8f6154912145d9cec2fbb315728138d13cacf3acb01f"
   },
-  "min_installer_schema": 19,
+  "min_installer_schema": 20,
   "config_schema": 1,
-  "preparation_only": true
+  "preparation_only": true,
+  "runtime": "mono",
+  "mono": {
+    "profile": "mono-5-5.4.23.6",
+    "catalog": "loader-files-mono5.json",
+    "catalog_sha256": "5ccf5ae77f794cf490f40316090c8bc303ecc4c9e4f894fca7e564fbde8eb18d",
+    "payload_root": "payload/mono",
+    "file_count": 36,
+    "old_profile": "il2cpp-6-be769",
+    "plugin_payload": "payload/LilithBridge.dll"
+  }
 }

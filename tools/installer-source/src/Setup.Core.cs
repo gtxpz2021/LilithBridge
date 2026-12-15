@@ -216,8 +216,23 @@ namespace LilithSetup
         {
             using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
         }
+        // While the installer holds Lilith.exe exclusively (FileShare.None blocks CreateProcess so the
+        // game cannot start during a migration), the same process may still need to hash/inspect that
+        // file (host identity, preserved-file verification). Reads for held paths are served from the
+        // held read handle instead of reopening the file (which FileShare.None would deny).
+        static readonly Dictionary<string, FileStream> Held = new Dictionary<string, FileStream>(StringComparer.OrdinalIgnoreCase);
+        internal static void HoldExclusive(string path, FileStream stream) { lock (Held) Held[path] = stream; }
+        internal static void ReleaseExclusive(string path) { lock (Held) Held.Remove(path); }
+        internal static bool TryReadExclusive(string path, out byte[] bytes)
+        {
+            bytes = null; FileStream stream;
+            lock (Held) { if (!Held.TryGetValue(path, out stream)) return false; }
+            lock (stream) { long pos = stream.Position; try { stream.Position = 0; using (var m = new MemoryStream()) { stream.CopyTo(m); bytes = m.ToArray(); } return true; } finally { stream.Position = pos; } }
+        }
         public static string FileHash(string path)
         {
+            byte[] held;
+            if (TryReadExclusive(path, out held)) return Hash(held);
             using (var stream = File.OpenRead(path)) using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
         }
         public static string SafePath(string path, string basis)

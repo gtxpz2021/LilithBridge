@@ -42,7 +42,7 @@ internal sealed partial class MemoryStore
                 if (!changed) continue;
                 var purged = (packet["purged_source_ids"] as JsonArray)?.Select(n => n!.GetValue<string>()) ?? Enumerable.Empty<string>();
                 packet["purged_source_ids"] = new JsonArray(purged.Concat(ids).Distinct(StringComparer.Ordinal).Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
-                string temp = path + ".purge-tmp"; File.WriteAllText(temp, packet.ToJsonString()); File.Move(temp, path, true);
+                string temp = path + ".purge-tmp"; File.WriteAllText(temp, packet.ToJsonString()); PortCompat.MoveFile(temp, path, true);
             }
             catch { return false; }
         }

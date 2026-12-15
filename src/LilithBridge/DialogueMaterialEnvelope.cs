@@ -24,12 +24,22 @@ internal static class DialogueMaterialEnvelope
         "[视觉状态·请求开始时] 此时尚未附图；仅在玩家确实指向当前屏幕视觉画面时才调用 capture_current_screen"
         + "（顺承前文抽象话题、典故或隐喻感慨时无需取图）。历史描述不是当前图像，取得画面不等于理解正确。";
 
+#if MONO
+    // Avoid System.Memory vs game-mscorlib ReadOnlySpan ambiguity on the Mono build.
+    private static bool IsStaticPrefixHeader(string trimmed) =>
+        trimmed.StartsWith("[当前上下文（", StringComparison.Ordinal)
+        || trimmed.StartsWith("[身份]", StringComparison.Ordinal)
+        || trimmed.StartsWith("[当前可用动作]", StringComparison.Ordinal)
+        || trimmed.StartsWith("[莉莉丝长期人格]", StringComparison.Ordinal)
+        || trimmed.StartsWith("[你们之间真实留下过的事", StringComparison.Ordinal);
+#else
     private static bool IsStaticPrefixHeader(ReadOnlySpan<char> trimmed) =>
         trimmed.StartsWith("[当前上下文（".AsSpan(), StringComparison.Ordinal)
         || trimmed.StartsWith("[身份]".AsSpan(), StringComparison.Ordinal)
         || trimmed.StartsWith("[当前可用动作]".AsSpan(), StringComparison.Ordinal)
         || trimmed.StartsWith("[莉莉丝长期人格]".AsSpan(), StringComparison.Ordinal)
         || trimmed.StartsWith("[你们之间真实留下过的事".AsSpan(), StringComparison.Ordinal);
+#endif
 
     private static void SplitStablePrefix(string context, out string stablePrefix, out string dynamicRest)
     {
@@ -50,7 +60,11 @@ internal static class DialogueMaterialEnvelope
             int lineEnd = nl >= 0 ? nl : len;
             int contentEnd = lineEnd;
             if (contentEnd > pos && context[contentEnd - 1] == '\r') contentEnd--;
+#if MONO
+            string trimmed = context.Substring(pos, contentEnd - pos).Trim();
+#else
             ReadOnlySpan<char> trimmed = context.AsSpan(pos, contentEnd - pos).Trim();
+#endif
             int nextPos = nl >= 0 ? nl + 1 : len;
             if (trimmed.Length == 0)
             {

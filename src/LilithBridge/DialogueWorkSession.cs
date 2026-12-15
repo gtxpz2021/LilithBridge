@@ -165,7 +165,7 @@ internal sealed partial class DialogueWorkSession : IDisposable
             if (receipt == WorkDisplayOutcome.Shown)
             {
                 s.Shown.Add(bubble.Index);
-                if(s.Progressive)s.Appearances[bubble.Index]=new(s.Id,bubble.Index,bubble.Text,bubble.SubmissionPlanVersion,DateTimeOffset.UtcNow,Environment.TickCount64);
+                if(s.Progressive)s.Appearances[bubble.Index]=new(s.Id,bubble.Index,bubble.Text,bubble.SubmissionPlanVersion,DateTimeOffset.UtcNow,PortCompat.TickCount64);
                 // A re-entrant player cancellation may have occurred in display.
                 if (_outcome is "running" or "completed") _active = bubble;
             }
@@ -191,7 +191,7 @@ internal sealed partial class DialogueWorkSession : IDisposable
             var segment = _segments.First(s => s.Id == _active.SegmentId);
             if (!segment.Accepted.Remove(_active.Index)) return false;
             if (outcome == WorkDisplayOutcome.Shown)
-            {segment.Shown.Add(_active.Index);if(segment.Progressive)segment.Appearances[_active.Index]=new(segment.Id,_active.Index,_active.Text,_active.SubmissionPlanVersion,DateTimeOffset.UtcNow,Environment.TickCount64);}
+            {segment.Shown.Add(_active.Index);if(segment.Progressive)segment.Appearances[_active.Index]=new(segment.Id,_active.Index,_active.Text,_active.SubmissionPlanVersion,DateTimeOffset.UtcNow,PortCompat.TickCount64);}
             else
             { segment.Uncertain.Add(_active.Index); Stop("display_unknown"); }
             _stateRevision++;

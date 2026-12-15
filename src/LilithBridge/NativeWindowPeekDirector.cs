@@ -2,7 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
+#if MONO
+using Il2Action = System.Action;
+#else
 using Il2Action = Il2CppSystem.Action;
+#endif
 
 namespace LilithBridge;
 
@@ -133,7 +137,12 @@ internal static class NativeWindowPeekDirector
                     "native window feeder refreshed",
                     "foundSeat=" + foundSeat
                     + ";blockedByHeadroom=" + blockedByHeadroom
+#if MONO
+                    // Vector3.ToString(string) was stripped; only the 2-arg overload remains.
+                    + ";top=" + (foundSeat ? windowTop.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "none"));
+#else
                     + ";top=" + (foundSeat ? windowTop.ToString("F2") : "none"));
+#endif
             }
 
             _controller = controller;
@@ -399,6 +408,12 @@ internal static class NativeWindowPeekDirector
 
     private static Il2Action ToIl2Action(Action callback)
     {
+#if MONO
+        // Mono game callbacks are ordinary System.Action instances; keep a
+        // strong reference for parity with the IL2CPP delegate pinning.
+        KeptDelegates.Add(callback);
+        return callback;
+#else
         Type? il2ActionType = Type.GetType("Il2CppSystem.Action, Il2Cppmscorlib");
         Type? supportType = Type.GetType(
             "Il2CppInterop.Runtime.DelegateSupport, Il2CppInterop.Runtime");
@@ -413,5 +428,6 @@ internal static class NativeWindowPeekDirector
             ?? throw new InvalidOperationException("Il2Cpp delegate conversion failed"));
         KeptDelegates.Add(converted);
         return converted;
+#endif
     }
 }

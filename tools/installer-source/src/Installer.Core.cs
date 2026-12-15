@@ -14,6 +14,12 @@ namespace LilithSetup
     public sealed class InstallManifest
     {
         public string Id, PluginSha256, PackageRoot, ManifestDigest;
+        // task-13: v0.5.2-beta is a Mono-only release. "runtime"=="mono" requires the pinned
+        // loader-files-mono5.json catalog + payload/mono assets; legacy manifests (no runtime field)
+        // keep the old IL2CPP behavior for the preserved old code path.
+        public string Runtime = "il2cpp", MonoCatalog = "", MonoCatalogSha256 = "", MonoPayloadRoot = "";
+        public int MonoFileCount;
+        public MonoLoaderProfile MonoProfile;
         public readonly Dictionary<string, string> TargetHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public readonly List<string> PreviousPluginHashes = new List<string>();
         public const string Plugin = @"BepInEx\plugins\LilithBridge.dll";
@@ -42,6 +48,24 @@ namespace LilithSetup
             SetupCore.Require(targets != null && targets.Keys.All(k => Required.Contains(k, StringComparer.OrdinalIgnoreCase)), "LBINSTALL_MANIFEST_TARGET_INVALID");
             foreach (var p in targets) m.TargetHashes[p.Key] = Digest((string)p.Value);
             foreach (object p in (object[])doc["previous_plugin_hashes"]) m.PreviousPluginHashes.Add(Digest((string)p));
+            if (doc.ContainsKey("runtime"))
+            {
+                m.Runtime = (string)doc["runtime"];
+                SetupCore.Require(m.Runtime == "mono" || m.Runtime == "il2cpp", "LBINSTALL_MANIFEST_RUNTIME_INVALID");
+            }
+            if (m.Runtime == "mono")
+            {
+                var mono = doc.ContainsKey("mono") ? doc["mono"] as Dictionary<string, object> : null;
+                SetupCore.Require(mono != null, "LBINSTALL_MANIFEST_MONO_PROFILE_MISSING");
+                m.MonoCatalog = mono.ContainsKey("catalog") ? (string)mono["catalog"] : "";
+                m.MonoCatalogSha256 = Digest(mono.ContainsKey("catalog_sha256") ? (string)mono["catalog_sha256"] : null);
+                m.MonoPayloadRoot = mono.ContainsKey("payload_root") ? (string)mono["payload_root"] : "";
+                SetupCore.Require(m.MonoCatalog == "loader-files-mono5.json" && m.MonoPayloadRoot == "payload/mono", "LBINSTALL_MANIFEST_MONO_PROFILE_INVALID");
+                SetupCore.Require(InstallerCore.FileState(Path.Combine(root, "payload/LilithBridge.dll")) == m.PluginSha256, "LBINSTALL_PAYLOAD_HASH_MISMATCH");
+                m.MonoProfile = MonoLoaderProfile.Load(m);
+                m.MonoFileCount = m.MonoProfile.TargetSha.Count;
+                SetupCore.Require(m.MonoFileCount == 36, "LBINSTALL_MANIFEST_MONO_PROFILE_INVALID");
+            }
             return m;
         }
         internal static string Digest(string value) { SetupCore.Require(value != null && Regex.IsMatch(value, "^[0-9a-f]{64}$"), "LBINSTALL_INVALID_DIGEST"); return value; }
@@ -49,22 +73,23 @@ namespace LilithSetup
     public sealed class InstallPlan
     {
         public string GameRoot, DataRoot, OldPlugin, OldMarker, PayloadHash, ManifestDigest, RetainedDataStamp, RootStamp;
-        public bool CreateMarker, NoChange;
+        public string Runtime = "il2cpp", LoaderState = "", LoaderFingerprint = "";
+        public bool CreateMarker, NoChange, LoaderHasWork;
         public string LegacyEntryStamp;
         public readonly List<string> Changes = new List<string>();
     }
     public sealed class InstallResult
     {
-        public bool Committed, NoChange, Recovered;
-        public string Transaction;
+        public bool Committed, NoChange, Recovered, LoaderMigrated;
+        public string Transaction, LoaderMigration;
     }
     public sealed class RecoveryPlan
     {
         public readonly string GameRoot, Fingerprint;
         public readonly bool PendingOnly;
-        public readonly string[] Journals, Changes;
-        internal RecoveryPlan(string game, bool pending, string fingerprint, string[] journals, string[] changes)
-        { GameRoot = game; PendingOnly = pending; Fingerprint = fingerprint; Journals = journals; Changes = changes; }
+        public readonly string[] Journals, LoaderMigrations, Changes;
+        internal RecoveryPlan(string game, bool pending, string fingerprint, string[] journals, string[] loaderMigrations, string[] changes)
+        { GameRoot = game; PendingOnly = pending; Fingerprint = fingerprint; Journals = journals; LoaderMigrations = loaderMigrations ?? new string[0]; Changes = changes; }
     }
     public static class InstallerCore
     {
@@ -82,20 +107,33 @@ namespace LilithSetup
         // this image (and denies renaming/replacing it). An already mapped
         // image can still be opened, so check processes again after acquisition.
         // Hold through the last replacement, including automatic rollback.
-        static FileStream HoldStopped(string game)
+        sealed class StopHold : IDisposable
+        {
+            readonly string path; FileStream stream;
+            public StopHold(string p, FileStream s) { path = p; stream = s; SetupCore.HoldExclusive(p, s); }
+            public void Dispose() { SetupCore.ReleaseExclusive(path); if (stream != null) { stream.Dispose(); stream = null; } }
+        }
+        static StopHold HoldStopped(string game)
         {
             RequireStopped(); FileStream held = null;
             try
             {
-                held = new FileStream(Join(game, "Lilith.exe"), FileMode.Open, FileAccess.Read, FileShare.None);
-                RequireStopped(); return held;
+                string exe = Join(game, "Lilith.exe");
+                held = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.None);
+                RequireStopped(); return new StopHold(exe, held);
             }
             catch { if (held != null) held.Dispose(); throw new SetupException("LBINSTALL_HOST_STOP_GUARD_UNAVAILABLE"); }
         }
         internal static void PrepareOwnedDataWhileStopped(string game, Action action) { using(Lock(game)) using(HoldStopped(game)) action(); }
         static void CheckPe64(string path)
         {
-            using (var f = File.OpenRead(path)) using (var r = new BinaryReader(f))
+            byte[] held;
+            if (SetupCore.TryReadExclusive(path, out held)) { using (var m = new MemoryStream(held)) CheckPe64Stream(m); return; }
+            using (var f = File.OpenRead(path)) CheckPe64Stream(f);
+        }
+        static void CheckPe64Stream(Stream f)
+        {
+            using (var r = new BinaryReader(f))
             {
                 SetupCore.Require(f.Length >= 128 && r.ReadUInt16() == 0x5a4d, "LBINSTALL_TARGET_NOT_WINDOWS_X64");
                 f.Position = 60; int offset = r.ReadInt32(); SetupCore.Require(offset >= 64 && offset <= f.Length - 24, "LBINSTALL_TARGET_NOT_WINDOWS_X64");
@@ -121,12 +159,25 @@ namespace LilithSetup
             SetupCore.Require(Directory.Exists(game) && File.Exists(Join(game, "Lilith.exe")), "LBINSTALL_SELECT_GAME_FOLDER_WITH_LILITH_EXE");
             SetupCore.Require(Pending(game).Count == 0, "LBINSTALL_INTERRUPTED_TRANSACTION_RECOVER_FIRST");
             SetupCore.Require(FileState(Join(m.PackageRoot, "install-manifest.json")) == m.ManifestDigest, "LBINSTALL_MANIFEST_CHANGED_RELOAD");
-            SetupCore.Require(FileState(Join(m.PackageRoot, @"payload\LilithBridge.dll")) == m.PluginSha256, "LBINSTALL_PAYLOAD_HASH_MISMATCH"); var capabilities = HostCapabilities.Inspect(game, Join(m.PackageRoot, @"payload\LilithBridge.dll")); SetupCore.Require(capabilities.CanInstall, "LBINSTALL_HOST_" + capabilities.State);
-            CheckPe64(Join(game, "Lilith.exe")); CheckPe64(Join(game, "GameAssembly.dll"));
             string payload = Join(m.PackageRoot, @"payload\LilithBridge.dll");
             SetupCore.Require(FileState(payload) == m.PluginSha256, "LBINSTALL_PAYLOAD_HASH_MISMATCH");
+            bool mono = m.Runtime == "mono";
+            string detected = HostCapabilities.DetectRuntime(game);
+            if (mono && detected == "Il2Cpp") throw new SetupException("LBWIZ_IL2CPP_GAME_REQUIRES_V051");
+            var capabilities = HostCapabilities.Inspect(game, payload, m);
+            if (mono && capabilities.LoaderState == "Conflict") throw new SetupException("LBWIZ_LOADER_CONFLICT:" + String.Join("; ", capabilities.LoaderConflicts.ToArray()));
+            SetupCore.Require(capabilities.CanInstall, "LBINSTALL_HOST_" + capabilities.State);
+            CheckPe64(Join(game, "Lilith.exe"));
+            if (!mono) CheckPe64(Join(game, "GameAssembly.dll"));
+            MonoLoaderPlan loaderPlan = null;
+            if (mono)
+            {
+                SetupCore.Require(MonoLoader.Pending(game).Count == 0, "LBINSTALL_INTERRUPTED_LOADER_MIGRATION_RECOVER_FIRST");
+                loaderPlan = MonoLoader.Preview(m, game);
+                if (loaderPlan.State == "Conflict") throw new SetupException("LBWIZ_LOADER_CONFLICT:" + String.Join("; ", loaderPlan.Conflicts.ToArray()));
+            }
             string plugin = Join(game, InstallManifest.Plugin), marker = Join(game, InstallManifest.Marker);
-            SetupCore.Require(Directory.Exists(Path.GetDirectoryName(plugin)), "LBINSTALL_DEPENDENCY_MISSING:BepInEx\\plugins");
+            if (!mono) SetupCore.Require(Directory.Exists(Path.GetDirectoryName(plugin)), "LBINSTALL_DEPENDENCY_MISSING:BepInEx\\plugins");
             string old = FileState(plugin), oldMarker = FileState(marker);
             SetupCore.Require(old == "MISSING" || old == m.PluginSha256 || m.PreviousPluginHashes.Contains(old) || HostCapabilities.IsNamedBridge(plugin), "LBINSTALL_UNKNOWN_EXISTING_PLUGIN_BACK_UP_MANUALLY");
             // Avoid silently switching an existing APPDATA-based installation.
@@ -138,15 +189,28 @@ namespace LilithSetup
             { retained = RetainedData(game); SetupCore.Require(old == "MISSING" && retained != null && SetupCore.Same(retained.Root, data), "LBINSTALL_EXISTING_DATA_FOLDER_REQUIRES_REVIEW"); }
             string env = Environment.GetEnvironmentVariable("LILITH_BRIDGE_DATA_DIR");
             if (env != null) SetupCore.Require(SetupCore.Same(SetupCore.SafePath(env, game), data), "LBINSTALL_ENVIRONMENT_ROOT_CONFLICT");
-            CheckDuplicates(Path.GetDirectoryName(plugin), plugin);
+            if (Directory.Exists(Path.GetDirectoryName(plugin))) CheckDuplicates(Path.GetDirectoryName(plugin), plugin);
             if (old != m.PluginSha256) PersistentStateCompatibility.Check(data, m.PluginSha256);
-            var plan = new InstallPlan { GameRoot = game, DataRoot = data, OldPlugin = old, OldMarker = oldMarker, PayloadHash = m.PluginSha256, ManifestDigest = m.ManifestDigest, RetainedDataStamp = retained == null ? "" : retained.Stamp, RootStamp = rootReview.Stamp, CreateMarker = old == "MISSING" && oldMarker == "MISSING", NoChange = old == m.PluginSha256 };
+            bool loaderWork = mono && loaderPlan != null && loaderPlan.NeedsWork;
+            bool noChange = old == m.PluginSha256 && !loaderWork;
+            var plan = new InstallPlan { GameRoot = game, DataRoot = data, OldPlugin = old, OldMarker = oldMarker, PayloadHash = m.PluginSha256, ManifestDigest = m.ManifestDigest, RetainedDataStamp = retained == null ? "" : retained.Stamp, RootStamp = rootReview.Stamp, CreateMarker = old == "MISSING" && oldMarker == "MISSING", NoChange = noChange, Runtime = m.Runtime, LoaderHasWork = loaderWork };
+            if (mono)
+            {
+                plan.LoaderState = loaderPlan.State; plan.LoaderFingerprint = loaderPlan.Fingerprint;
+                plan.Changes.AddRange(loaderPlan.Changes);
+            }
             plan.Changes.Add(rootReview.Summary);
             if (retained != null) plan.Changes.Add("继续使用已回退事务保留的配置和记忆目录：" + data);
             plan.LegacyEntryStamp = LegacyEntryRetirement.Inspect(game);
             if (plan.LegacyEntryStamp.Length != 0) plan.Changes.Add("Retire recognized legacy launch scripts to local engineering backup; unknown same-name files block before writes.");
             if (plan.NoChange) plan.Changes.Add("版本相同：无需覆盖文件。可直接打开配置器。");
-            else { plan.Changes.Add((old == "MISSING" ? "新增 " : "备份并替换 ") + InstallManifest.Plugin); if (plan.CreateMarker) plan.Changes.Add("新增 " + InstallManifest.Marker + " → LilithBridgeData"); plan.Changes.Add("在 .LilithBridge-installer 保留事务记录与旧插件备份"); }
+            else
+            {
+                plan.Changes.Add((old == "MISSING" ? "新增 " : "备份并替换 ") + InstallManifest.Plugin);
+                if (plan.CreateMarker) plan.Changes.Add("新增 " + InstallManifest.Marker + " → LilithBridgeData");
+                plan.Changes.Add("在 .LilithBridge-installer 保留事务记录与旧插件备份");
+                if (mono) plan.Changes.Add("Mono 加载器/旧插件备份在 .LilithBridge-installer\\loader-migrations\\<id>；回退旧运行时请用“回退上次安装”或 MonoLoader.RollbackLast（单独回退插件事务不会恢复已归档的旧插件）。");
+            }
             plan.Changes.Add("替换前会在阻止游戏重启期间复查回执、未结反思 Work、B1 与表达状态；DLL 备份不包含整套记忆快照。");
             if (old == "c73a3973c4df32fff90a47d5e980637c2607c435e6fee348e21e54941428643b")
                 plan.Changes.Add("现役 .89 的配置和记忆会保留；其旧 DLL 回退尚未覆盖 B1 与生成表达资料，请先保存完整一致备份。");
@@ -252,7 +316,11 @@ namespace LilithSetup
             var f = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             if (f.Length != 0) { f.Dispose(); throw new SetupException("LBINSTALL_UNKNOWN_LOCK_FILE"); } return f;
         }
-        static bool SamePlan(InstallPlan a, InstallPlan b) { return a.RootStamp == b.RootStamp && a.LegacyEntryStamp == b.LegacyEntryStamp && SetupCore.Same(a.GameRoot, b.GameRoot) && a.OldPlugin == b.OldPlugin && a.OldMarker == b.OldMarker && a.PayloadHash == b.PayloadHash && a.ManifestDigest == b.ManifestDigest && a.RetainedDataStamp == b.RetainedDataStamp && SetupCore.Same(a.DataRoot, b.DataRoot); }
+        internal static T WithGameStopped<T>(string game, Func<T> action)
+        {
+            using (Lock(game)) using (HoldStopped(game)) { return action(); }
+        }
+        static bool SamePlan(InstallPlan a, InstallPlan b) { return a.RootStamp == b.RootStamp && a.LegacyEntryStamp == b.LegacyEntryStamp && SetupCore.Same(a.GameRoot, b.GameRoot) && a.OldPlugin == b.OldPlugin && a.OldMarker == b.OldMarker && a.PayloadHash == b.PayloadHash && a.ManifestDigest == b.ManifestDigest && a.RetainedDataStamp == b.RetainedDataStamp && SetupCore.Same(a.DataRoot, b.DataRoot) && a.Runtime == b.Runtime && a.LoaderState == b.LoaderState && a.LoaderFingerprint == b.LoaderFingerprint && a.LoaderHasWork == b.LoaderHasWork && a.NoChange == b.NoChange; }
         public static InstallResult Install(InstallManifest manifest, InstallPlan approved, bool confirm)
         { return InstallInternal(manifest, approved, confirm, null, false); }
         // Test hook stays internal: injected faults cannot be requested by user CLI.
@@ -260,19 +328,59 @@ namespace LilithSetup
         {
             SetupCore.Require(confirm && approved != null, "LBINSTALL_REVIEW_AND_CONFIRM_FIRST");
             SetupCore.Require(SamePlan(approved, Inspect(manifest, approved.GameRoot)), "LBINSTALL_TARGET_CHANGED_RECHECK");
-            if (approved.NoChange) {
+            bool mono = manifest.Runtime == "mono";
+            if (approved.NoChange && !(mono && approved.LoaderHasWork)) {
                 using (Lock(approved.GameRoot)) {
                     SetupCore.Require(SamePlan(approved, Inspect(manifest, approved.GameRoot)), "LBINSTALL_TARGET_CHANGED_RECHECK");
                     using (HoldStopped(approved.GameRoot)) LegacyEntryRetirement.Retire(approved.GameRoot, approved.LegacyEntryStamp, null);
                     return new InstallResult { NoChange = true };
                 }
             }
-            string journal = null; bool promoted = false;
             using (Lock(approved.GameRoot))
             {
                 SetupCore.Require(SamePlan(approved, Inspect(manifest, approved.GameRoot)), "LBINSTALL_TARGET_CHANGED_RECHECK");
                 using (HoldStopped(approved.GameRoot))
                 {
+                if (!mono) return InstallPluginTransaction(manifest, approved, checkpoint, leaveInterrupted);
+                // Mono runtime: migrate the old IL2CPP loader (+ archive the old plugin) first, then run
+                // the existing plugin/marker transaction. A plugin failure rolls the loader migration back
+                // as well (unless a test requested an interrupted state).
+                var loaderPlan = MonoLoader.Preview(manifest, approved.GameRoot);
+                SetupCore.Require(loaderPlan.Fingerprint == approved.LoaderFingerprint && SetupCore.Same(loaderPlan.GameRoot, approved.GameRoot), "LBWIZ_LOADER_PREVIEW_CHANGED_RECHECK");
+                if (loaderPlan.State == "Conflict") throw new SetupException("LBWIZ_LOADER_CONFLICT:" + String.Join("; ", loaderPlan.Conflicts.ToArray()));
+                MonoLoaderResult loader = MonoLoader.Execute(manifest, loaderPlan);
+                string loaderId = loader.NoChange ? null : loader.Id;
+                var pluginPlan = Inspect(manifest, approved.GameRoot);
+                SetupCore.Require(pluginPlan.Runtime == "mono" && SetupCore.Same(pluginPlan.GameRoot, approved.GameRoot), "LBINSTALL_TARGET_CHANGED_RECHECK");
+                if (pluginPlan.NoChange)
+                {
+                    // Loader migrated (or already current) and the plugin is already the target version.
+                    LegacyEntryRetirement.Retire(pluginPlan.GameRoot, pluginPlan.LegacyEntryStamp, null);
+                    return new InstallResult { NoChange = true, LoaderMigrated = loaderId != null, LoaderMigration = loaderId };
+                }
+                try
+                {
+                    var installed = InstallPluginTransaction(manifest, pluginPlan, checkpoint, leaveInterrupted);
+                    installed.LoaderMigrated = loaderId != null; installed.LoaderMigration = loaderId;
+                    return installed;
+                }
+                catch
+                {
+                    if (loaderId != null && !leaveInterrupted)
+                    {
+                        try { MonoLoader.RollbackUnderLock(approved.GameRoot, loaderId); }
+                        catch { throw new SetupException("LBWIZ_LOADER_RECOVERY_BLOCKED"); }
+                    }
+                    throw;
+                }
+                }
+            }
+        }
+        // Existing plugin+marker transaction (unchanged semantics). Caller holds Lock + HoldStopped and
+        // has already migrated any Mono loader; legacy entry retirement happens here.
+        static InstallResult InstallPluginTransaction(InstallManifest manifest, InstallPlan approved, Action<string> checkpoint, bool leaveInterrupted)
+        {
+            string journal = null; bool promoted = false;
                 // Entry retirement is durable and deliberately excluded from DLL rollback.
                 // A failed install/retry must never republish a retired launcher.
                 LegacyEntryRetirement.Retire(approved.GameRoot, approved.LegacyEntryStamp, null);
@@ -338,8 +446,6 @@ namespace LilithSetup
                     }
                     throw;
                 }
-                }
-            }
         }
         static string CheckRecoveryWork(string game, Dictionary<string, object> j)
         {
@@ -407,14 +513,24 @@ namespace LilithSetup
         public static RecoveryPlan PreviewRecovery(string gameRoot, bool pendingOnly)
         {
             string game = SetupCore.SafePath(gameRoot, null); SetupCore.NoReparse(game);
-            string[] selected;
+            string[] selected; string latestCommitted = LatestCommitted(game);
             if (pendingOnly) selected = Pending(game).OrderBy(p => p, StringComparer.Ordinal).ToArray();
             else
             {
                 SetupCore.Require(Pending(game).Count == 0, "LBINSTALL_INTERRUPTED_TRANSACTION_RECOVER_FIRST");
-                string latest = LatestCommitted(game); SetupCore.Require(latest != null, "LBINSTALL_NO_COMMITTED_BACKUP"); selected = new[] { latest };
+                SetupCore.Require(latestCommitted != null || MonoLoader.LatestApplied(game) != null, "LBINSTALL_NO_COMMITTED_BACKUP");
+                selected = latestCommitted == null ? new string[0] : new[] { latestCommitted };
             }
-            SetupCore.Require(selected.Length > 0, "LBINSTALL_NO_PENDING_TRANSACTION");
+            string latestCommitUtc = latestCommitted == null ? null : (string)ReadJournal(game, latestCommitted)["utc"];
+            bool pluginBeforeMissing = false;
+            foreach (string path in selected)
+            {
+                var jj = ReadJournal(game, path);
+                foreach (Dictionary<string, object> f in (object[])jj["files"])
+                    if ((string)f["path"] == InstallManifest.Plugin && (string)f["before"] == "MISSING") pluginBeforeMissing = true;
+            }
+            var loaderIds = MonoLoader.RecoveryIds(game, pendingOnly, latestCommitUtc, pluginBeforeMissing);
+            SetupCore.Require(selected.Length > 0 || loaderIds.Count > 0, "LBINSTALL_NO_PENDING_TRANSACTION");
             var stamp = new StringBuilder(game + "|" + pendingOnly + "\n"); var changes = new List<string>();
             foreach (string path in selected)
             {
@@ -435,12 +551,18 @@ namespace LilithSetup
                     changes.Add((now == before ? "保持（已是安装前状态） " : before == "MISSING" ? "删除本次新增文件 " : "恢复安装前备份 ") + target + "；目标摘要：" + (before == "MISSING" ? "不存在" : before));
                 }
             }
-            changes.Add("仅回退插件与标记，并复查目标 DLL 的资料读取能力；DLL 备份不是整套记忆快照。首次安装回退只移除插件并保留数据。");
-            return new RecoveryPlan(game, pendingOnly, SetupCore.Hash(Utf8.GetBytes(stamp.ToString())), selected, changes.ToArray());
+            foreach (string id in loaderIds)
+            {
+                stamp.Append("loader|").Append(id).Append('|').Append(MonoLoader.RecoveryFingerprint(game, id)).Append('\n');
+                changes.Add("加载器迁移回退 " + id + "：恢复旧 BepInEx 6 IL2CPP 加载器 / 旧插件 / 旧 BepInEx.cfg 与 stale 目录（before 备份逐文件 SHA-256 校验）；新加载器、overlay、patcher、companions 移入 discard。");
+            }
+            if (loaderIds.Count > 0) changes.Add("旧插件保存在加载器迁移备份中：先恢复插件事务（删除新插件），再回退加载器迁移；单独回退插件事务不会恢复旧插件。");
+            changes.Add("仅回退插件/加载器与标记，并复查目标 DLL 的资料读取能力；备份不是整套记忆快照。首次安装回退只移除插件并保留数据。");
+            return new RecoveryPlan(game, pendingOnly, SetupCore.Hash(Utf8.GetBytes(stamp.ToString())), selected, loaderIds.ToArray(), changes.ToArray());
         }
         internal static void RequireSameRecoveryPlan(RecoveryPlan approved, RecoveryPlan fresh)
         {
-            SetupCore.Require(approved != null && fresh != null && SetupCore.Same(approved.GameRoot, fresh.GameRoot) && approved.PendingOnly == fresh.PendingOnly && approved.Fingerprint == fresh.Fingerprint && approved.Journals.SequenceEqual(fresh.Journals, StringComparer.OrdinalIgnoreCase), "LBINSTALL_RECOVERY_PREVIEW_CHANGED_RECHECK");
+            SetupCore.Require(approved != null && fresh != null && SetupCore.Same(approved.GameRoot, fresh.GameRoot) && approved.PendingOnly == fresh.PendingOnly && approved.Fingerprint == fresh.Fingerprint && approved.Journals.SequenceEqual(fresh.Journals, StringComparer.OrdinalIgnoreCase) && approved.LoaderMigrations.SequenceEqual(fresh.LoaderMigrations, StringComparer.OrdinalIgnoreCase), "LBINSTALL_RECOVERY_PREVIEW_CHANGED_RECHECK");
         }
         public static int ExecuteRecovery(RecoveryPlan approved, bool confirm)
         {
@@ -450,7 +572,8 @@ namespace LilithSetup
             {
                 var fresh = PreviewRecovery(approved.GameRoot, approved.PendingOnly); RequireSameRecoveryPlan(approved, fresh);
                 foreach (string path in fresh.Journals) RestoreJournal(fresh.GameRoot, path);
-                return fresh.Journals.Length;
+                foreach (string id in fresh.LoaderMigrations) MonoLoader.RollbackUnderLock(fresh.GameRoot, id);
+                return fresh.Journals.Length + fresh.LoaderMigrations.Length;
             }
         }
         // Steam discovery reads library metadata only; no drive walk or game launch.
@@ -500,6 +623,14 @@ namespace LilithSetup
             if (code.Contains("MANIFEST_MISSING")) return "安装清单缺失或过大。请重新取得完整候选目录，不要单独移动 EXE。";
             if (code.Contains("PAYLOAD_HASH_MISMATCH")) return "插件文件缺失或校验失败。请重新取得经核对的完整插件包；当前原型未附带插件载荷。";
             if (code.Contains("FILE_OPERATION_FAILED_OR_LOCKED")) return "文件操作失败或文件被占用。请关闭占用程序并检查目录写入权限；若有中断事务，先恢复。";
+            if (code.Contains("IL2CPP_GAME_REQUIRES_V051") || code.Contains("Il2CppRequiresLegacyInstaller")) return "当前游戏仍是 IL2CPP 版本。v0.5.2-beta 只支持更新后的 Mono 版本；请继续使用 v0.5.1 安装器（或等待 Steam 把游戏更新为 Mono 后再运行本安装器）。本安装器不会把 Mono 插件/加载器装到 IL2CPP 游戏。";
+            if (code.Contains("LOADER_CONFLICT")) return "加载器目录中存在未知或冲突文件，本次未写入、未删除任何文件。请先备份并人工移开冲突文件（未知 core/root 文件不会自动处理），再重新检查。";
+            if (code.Contains("LOADER_MIGRATION_FAILED_ROLLED_BACK")) return "加载器迁移失败，已自动回滚到迁移前状态（旧加载器/旧插件/旧配置已逐文件校验恢复）；插件未替换。请保留日志后重试或反馈。";
+            if (code.Contains("LOADER_RECOVERY_BLOCKED")) return "加载器迁移失败且自动回滚未完成（RecoveryBlocked）。请保留现场，使用“恢复中断安装/回退上次安装”或联系反馈；不要手动删改备份文件。";
+            if (code.Contains("LOADER_PREVIEW_CHANGED_RECHECK")) return "预览后游戏或加载器文件发生变化，本次未写入。请重新检查并核对后重试。";
+            if (code.Contains("LOADER_ROLLBACK_STATE_CHANGED")) return "回退被拒绝：加载器迁移后安装的文件被改动或缺失，已保留现状。请对照 loader-migrations 备份人工核对；不要强制覆盖。";
+            if (code.Contains("INTEGRATED_LOADER") || code.Contains("INTERRUPTED_LOADER_MIGRATION")) return "检测到未完成的加载器迁移。请先使用恢复入口/回退上次安装恢复旧运行时，再重新检查。";
+            if (code.Contains("MONO_LOADER_REQUIRES_PLUGIN")) return "在 Mono 游戏上切换加载器必须同时安装新版插件（否则会留下新加载器+旧插件的坏组合）。请勾选插件，不要单独切换加载器。";
             return code;
         }
     }

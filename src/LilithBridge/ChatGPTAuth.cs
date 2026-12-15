@@ -39,7 +39,7 @@ internal sealed class ChatGPTAuth : IDisposable
     }
     public void Dispose() => _http.Dispose();
     internal static void OpenUsageFromUserAction() => Process.Start(new ProcessStartInfo(UsageUrl) { UseShellExecute = true });
-    private static string Random() => B64(RandomNumberGenerator.GetBytes(32));
+    private static string Random() => B64(PortCompat.RandomBytes(32));
     private static string B64(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     private static byte[] Decode(string value)
     {
@@ -127,7 +127,7 @@ internal sealed class ChatGPTAuth : IDisposable
     {
         for (int attempt = 0; attempt < 10; attempt++)
         {
-            int port = RandomNumberGenerator.GetInt32(15000, 60000); var listener = new HttpListener();
+            int port = PortCompat.GetRandomInt32(15000, 60000); var listener = new HttpListener();
             listener.Prefixes.Add($"http://127.0.0.1:{port}/");
             try { listener.Start(); redirect = $"http://127.0.0.1:{port}/auth/callback"; return listener; }
             catch (HttpListenerException) { listener.Close(); }
@@ -161,7 +161,7 @@ internal sealed class ChatGPTAuth : IDisposable
             string state = Random(), nonce = Random(), verifier = Random();
             var parameters = new Dictionary<string, string> { ["client_id"] = client, ["ext_agent_host_id"] = accounts.HostId,
                 ["response_type"] = "code", ["redirect_uri"] = redirect, ["scope"] = Scope, ["resource"] = Resource,
-                ["state"] = state, ["nonce"] = nonce, ["code_challenge_method"] = "S256", ["code_challenge"] = B64(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))) };
+                ["state"] = state, ["nonce"] = nonce, ["code_challenge_method"] = "S256", ["code_challenge"] = B64(PortCompat.Sha256(Encoding.ASCII.GetBytes(verifier))) };
             if (client == DynamicClient) parameters["agent_name_hint"] = "LilithBridge";
             if (selected?.IdToken.Length > 0) parameters["id_token_hint"] = selected.IdToken;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token); timeout.CancelAfter(TimeSpan.FromMinutes(5));

@@ -149,7 +149,12 @@ internal static class OpenAIProtocol
                     var json=new StringBuilder(pending).Append('\n');var buffer=new char[4096];
                     while(true)
                     {
+#if MONO
+                        int count=await reader.ReadAsync(buffer,0,buffer.Length).ConfigureAwait(false);
+                        token.ThrowIfCancellationRequested();
+#else
                         int count=await reader.ReadAsync(buffer.AsMemory(),token).ConfigureAwait(false);
+#endif
                         if(count==0)break;
                         string chunk=new(buffer,0,count);CountBody(chunk,envelope,ref bytes);json.Append(chunk);
                     }
@@ -398,4 +403,3 @@ internal static class OpenAIProtocol
         return root.ToJsonString();
     }
 }
-

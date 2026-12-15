@@ -43,7 +43,7 @@ namespace LilithSetup
             var components = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, BackColor = Color.White, Padding = new Padding(12, 8, 12, 8), Margin = new Padding(0, 3, 10, 3) };
             foreach (int h in new[] { 24, 27, 27, 36, 32, 27, 38 }) components.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
             components.Controls.Add(new Label { Text = "安装与更新组件（推荐项已默认标选）", Font = new Font(Font, FontStyle.Bold), Dock = DockStyle.Fill }, 0, 0);
-            plugin.Text = "LilithBridge 插件（自动备份旧版）"; loader.Text = "缺少时自动准备游戏加载器";
+            plugin.Text = "LilithBridge 插件（自动备份旧版）"; loader.Text = "缺少时自动准备/迁移游戏加载器（Mono 与插件一起）";
             recall.Text = "本地向量召回：Python、环境与 BGE 模型（推荐）\r\n自动复用懒人包或国内镜像缓存";
             voice.Text = "莉莉丝语音包（TTS 语音播报 + F8 语音输入）";
             voiceBrowse.Text = "选语音包…"; voiceBrowse.AutoSize = true; voiceBrowse.Height = 25;
@@ -87,7 +87,7 @@ namespace LilithSetup
             status.Name = "Status"; status.Multiline = true; status.ReadOnly = true; status.ScrollBars = ScrollBars.Vertical; status.Dock = DockStyle.Fill; status.BackColor = Color.White; status.Text = "正在自动检测游戏与同目录组件包…\r\n把语音包分卷（.zip.001/.002）或 ZIP 放在安装器同一文件夹，即可零操作自动识别并一键装好。"; layout.Controls.Add(status, 0, 8);
             confirm.Name = "ConfirmSelection"; confirm.Checked = true; confirm.Text = "安全保护已就绪：自动备份旧版插件与配置，游戏运行中绝不强行覆盖文件。"; confirm.Dock = DockStyle.Fill; layout.Controls.Add(confirm, 0, 9);
             start.Text = "一键安装"; start.Name = "StartInstallation"; start.Width = 140; start.Height = 34; start.BackColor = Color.FromArgb(35, 97, 177); start.ForeColor = Color.White; start.FlatStyle = FlatStyle.Flat; start.Font = new Font(Font, FontStyle.Bold);
-            stop.Text = "停止"; stop.Width = 70; stop.Height = 34; stop.Enabled = false; update.Text = "检查项目更新"; recover.Text = "中断恢复"; rollback.Text = "回退上次插件";
+            stop.Text = "停止"; stop.Width = 70; stop.Height = 34; stop.Enabled = false; update.Text = "检查项目更新"; recover.Text = "中断恢复"; rollback.Text = "回退上次安装";
             serviceOnly.Text = "仅修改服务"; serviceOnly.Name = "ServiceConfigurationOnly";
             foreach (var button in new[] { update, recover, rollback, serviceOnly }) { button.AutoSize = true; button.Height = 34; }
             var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false }; footer.Controls.Add(start); footer.Controls.Add(stop); footer.Controls.Add(update); footer.Controls.Add(rollback); footer.Controls.Add(recover); footer.Controls.Add(serviceOnly);
@@ -347,7 +347,7 @@ namespace LilithSetup
             try
             {
                 if (recovery == null || recovery.PendingOnly != pending) { recovery = InstallerCore.PreviewRecovery(root.Text, pending); confirm.Checked = false; confirm.Text = "我已核对下方恢复清单，允许执行这次恢复。"; status.Text = String.Join("\r\n", recovery.Changes); start.Text = "应用已预览恢复"; prepared = true; }
-                else { SetupCore.Require(confirm.Checked, "LBWIZ_CONFIRM_SELECTION_FIRST"); int count = InstallerCore.ExecuteRecovery(recovery, true); recovery = null; confirm.Checked = true; confirm.Text = "安全保护已就绪：自动备份旧版插件与配置，游戏运行中绝不强行覆盖文件。"; start.Text = "一键安装"; status.Text = "已处理 " + count + " 个插件事务，配置和记忆保留。请点重新读取后继续。"; prepared = false; }
+                else { SetupCore.Require(confirm.Checked, "LBWIZ_CONFIRM_SELECTION_FIRST"); int count = InstallerCore.ExecuteRecovery(recovery, true); recovery = null; confirm.Checked = true; confirm.Text = "安全保护已就绪：自动备份旧版插件与配置，游戏运行中绝不强行覆盖文件。"; start.Text = "一键安装"; status.Text = "已按预览恢复 " + count + " 项（插件/Mono 加载器迁移；旧运行时逐文件校验恢复）。配置和记忆保留。请点重新读取后继续。"; prepared = false; }
             }
             catch (Exception error) { recovery = null; status.Text = WizardCore.Explain(error); }
             SetButtons();

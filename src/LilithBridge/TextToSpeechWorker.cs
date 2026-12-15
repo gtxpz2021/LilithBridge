@@ -162,76 +162,76 @@ internal sealed class TextToSpeechWorker : IDisposable
                 StandardErrorEncoding = Encoding.UTF8,
                 WorkingDirectory = Path.GetDirectoryName(_script) ?? Path.GetDirectoryName(_python) ?? "."
             };
-            info.ArgumentList.Add("-u");
-            info.ArgumentList.Add(_script);
+            info.AddArgument("-u");
+            info.AddArgument(_script);
             if (!_fakeTts)
             {
-                info.ArgumentList.Add("--server-exe");
-                info.ArgumentList.Add(_serverExe);
-                info.ArgumentList.Add("--model");
-                info.ArgumentList.Add(_model);
+                info.AddArgument("--server-exe");
+                info.AddArgument(_serverExe);
+                info.AddArgument("--model");
+                info.AddArgument(_model);
                 if (!string.IsNullOrEmpty(_loraDir) && Directory.Exists(_loraDir))
                 {
-                    info.ArgumentList.Add("--lora");
-                    info.ArgumentList.Add(_loraDir);
-                    info.ArgumentList.Add("--lora-scale");
-                    info.ArgumentList.Add(_loraScale.ToString("0.###", CultureInfo.InvariantCulture));
+                    info.AddArgument("--lora");
+                    info.AddArgument(_loraDir);
+                    info.AddArgument("--lora-scale");
+                    info.AddArgument(_loraScale.ToString("0.###", CultureInfo.InvariantCulture));
                 }
-                info.ArgumentList.Add("--refs-manifest");
-                info.ArgumentList.Add(_refsManifest);
+                info.AddArgument("--refs-manifest");
+                info.AddArgument(_refsManifest);
             }
             if (!_bweEnabled)
             {
-                info.ArgumentList.Add("--no-bwe");
+                info.AddArgument("--no-bwe");
             }
             else if (!string.IsNullOrEmpty(_bweModel) && File.Exists(_bweModel))
             {
-                info.ArgumentList.Add("--bwe-model");
-                info.ArgumentList.Add(_bweModel);
-                info.ArgumentList.Add("--bwe-threads");
-                info.ArgumentList.Add(_bweThreads.ToString(CultureInfo.InvariantCulture));
-                info.ArgumentList.Add("--bwe-device");
-                info.ArgumentList.Add(_bweDevice);
+                info.AddArgument("--bwe-model");
+                info.AddArgument(_bweModel);
+                info.AddArgument("--bwe-threads");
+                info.AddArgument(_bweThreads.ToString(CultureInfo.InvariantCulture));
+                info.AddArgument("--bwe-device");
+                info.AddArgument(_bweDevice);
             }
-            info.ArgumentList.Add("--backend");
-            info.ArgumentList.Add(_backend);
-            info.ArgumentList.Add("--device");
-            info.ArgumentList.Add(_device.ToString(CultureInfo.InvariantCulture));
-            info.ArgumentList.Add("--threads");
-            info.ArgumentList.Add(_threads.ToString(CultureInfo.InvariantCulture));
-            info.ArgumentList.Add("--voice-prompt-cache-slots");
-            info.ArgumentList.Add(_cacheSlots.ToString(CultureInfo.InvariantCulture));
-            info.ArgumentList.Add("--language");
-            info.ArgumentList.Add(_language);
-            info.ArgumentList.Add("--temperature");
-            info.ArgumentList.Add(_temperature.ToString("0.###", CultureInfo.InvariantCulture));
-            info.ArgumentList.Add("--top-p");
-            info.ArgumentList.Add(_topP.ToString("0.###", CultureInfo.InvariantCulture));
-            info.ArgumentList.Add("--top-k");
-            info.ArgumentList.Add(_topK.ToString(CultureInfo.InvariantCulture));
-            info.ArgumentList.Add("--repetition-penalty");
-            info.ArgumentList.Add(_repetitionPenalty.ToString("0.###", CultureInfo.InvariantCulture));
-            info.ArgumentList.Add(_subtalkerDoSample ? "--subtalker-do-sample" : "--no-subtalker-sample");
-            info.ArgumentList.Add("--subtalker-temperature");
-            info.ArgumentList.Add(_subtalkerTemperature.ToString("0.###", CultureInfo.InvariantCulture));
-            info.ArgumentList.Add("--subtalker-top-p");
-            info.ArgumentList.Add(_subtalkerTopP.ToString("0.###", CultureInfo.InvariantCulture));
-            info.ArgumentList.Add("--subtalker-top-k");
-            info.ArgumentList.Add(_subtalkerTopK.ToString(CultureInfo.InvariantCulture));
-            info.ArgumentList.Add(_singleVoiceAnchor ? "--single-voice-anchor" : "--multi-voice-refs");
-            info.ArgumentList.Add("--max-clause-chars");
-            info.ArgumentList.Add(_maxClauseChars.ToString(CultureInfo.InvariantCulture));
+            info.AddArgument("--backend");
+            info.AddArgument(_backend);
+            info.AddArgument("--device");
+            info.AddArgument(_device.ToString(CultureInfo.InvariantCulture));
+            info.AddArgument("--threads");
+            info.AddArgument(_threads.ToString(CultureInfo.InvariantCulture));
+            info.AddArgument("--voice-prompt-cache-slots");
+            info.AddArgument(_cacheSlots.ToString(CultureInfo.InvariantCulture));
+            info.AddArgument("--language");
+            info.AddArgument(_language);
+            info.AddArgument("--temperature");
+            info.AddArgument(_temperature.ToString("0.###", CultureInfo.InvariantCulture));
+            info.AddArgument("--top-p");
+            info.AddArgument(_topP.ToString("0.###", CultureInfo.InvariantCulture));
+            info.AddArgument("--top-k");
+            info.AddArgument(_topK.ToString(CultureInfo.InvariantCulture));
+            info.AddArgument("--repetition-penalty");
+            info.AddArgument(_repetitionPenalty.ToString("0.###", CultureInfo.InvariantCulture));
+            info.AddArgument(_subtalkerDoSample ? "--subtalker-do-sample" : "--no-subtalker-sample");
+            info.AddArgument("--subtalker-temperature");
+            info.AddArgument(_subtalkerTemperature.ToString("0.###", CultureInfo.InvariantCulture));
+            info.AddArgument("--subtalker-top-p");
+            info.AddArgument(_subtalkerTopP.ToString("0.###", CultureInfo.InvariantCulture));
+            info.AddArgument("--subtalker-top-k");
+            info.AddArgument(_subtalkerTopK.ToString(CultureInfo.InvariantCulture));
+            info.AddArgument(_singleVoiceAnchor ? "--single-voice-anchor" : "--multi-voice-refs");
+            info.AddArgument("--max-clause-chars");
+            info.AddArgument(_maxClauseChars.ToString(CultureInfo.InvariantCulture));
             if (_pronunciationOverridesB64.Length > 0)
             {
-                info.ArgumentList.Add("--pronunciation-overrides-b64");
-                info.ArgumentList.Add(_pronunciationOverridesB64);
+                info.AddArgument("--pronunciation-overrides-b64");
+                info.AddArgument(_pronunciationOverridesB64);
             }
             if (!_warmupEnabled)
-                info.ArgumentList.Add("--no-warmup");
+                info.AddArgument("--no-warmup");
             if (_testMode)
-                info.ArgumentList.Add("--test-mode");
+                info.AddArgument("--test-mode");
             if (_fakeTts)
-                info.ArgumentList.Add("--fake-tts");
+                info.AddArgument("--fake-tts");
 
             info.Environment["PYTHONUTF8"] = "1";
             info.Environment["HF_HUB_OFFLINE"] = "1";
@@ -508,7 +508,7 @@ internal sealed class TextToSpeechWorker : IDisposable
                 {
                 }
                 if (!p.HasExited)
-                    p.Kill(entireProcessTree: true);
+                    PortCompat.KillProcessTree(p);
             }
         }
         catch

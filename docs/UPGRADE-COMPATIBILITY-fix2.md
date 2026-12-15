@@ -1,5 +1,7 @@
 # fix2 升级与未结反思兼容范围
 
+> 本文是旧 IL2CPP 时期 fix2（目标 `08cef63c…`）的历史兼容记录，保留供查证；其中"interop 必须与当前 GameAssembly/生成器关联匹配"仅适用于旧 IL2CPP 加载链。`v0.5.2-beta` 的 Mono 游戏改用 BepInEx 5 加载链，不再生成/校验 interop；当前迁移、回退与许可边界以 [UPGRADE-COMPATIBILITY.zh-CN.md](../UPGRADE-COMPATIBILITY.zh-CN.md) 为准。
+
 目标产品 SHA256：`08cef63c6315d9564f59f8d97b510c4671e4eb5ed7e71ca3e21fde76f8755bd7`。
 
 安装器的 Work 能力表按准确字节登记，不由版本号、产品名称或 previous_plugin_hashes 自行扩展。相对公开 RC3 c68962d55524e21c26e2fa2a28144aa4ac1a8e13，MemoryStore.Reflection*、Reflection*、NativeState 中持久化/恢复源码未修改；BridgeController 的既有改动为 UI viewport 生命周期调用，另加控制台生命周期与版本信息。

@@ -64,9 +64,16 @@ internal static class NativeWidgetBridge
         try
         {
             MusicPlayerController? music = UnityEngine.Object.FindObjectOfType<MusicPlayerController>(false);
+#if MONO
+            // _shown / _trackNameText stay private at runtime; read via reflection.
+            if (music != null && music.gameObject.activeInHierarchy && MonoPrivateFields.Get<bool>(music, MonoPrivateFields.Shown))
+            {
+                string track = MonoPrivateFields.Get<TMPro.TMP_Text?>(music, MonoPrivateFields.TrackNameText)?.text?.Trim() ?? "";
+#else
             if (music != null && music.gameObject.activeInHierarchy && music._shown)
             {
                 string track = music._trackNameText?.text?.Trim() ?? "";
+#endif
                 if (track.Length > 0)
                     parts.Add($"原版音乐播放器已打开（当前显示：{track}）");
             }

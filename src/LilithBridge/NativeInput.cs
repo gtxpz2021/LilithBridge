@@ -28,7 +28,7 @@ internal static class NativeInput
         var window = GetForegroundWindowHandle();
         if (window == IntPtr.Zero) return false;
         GetWindowThreadProcessId(window, out uint owner);
-        return owner == (uint)Environment.ProcessId || window == Volatile.Read(ref _noActivateOwner);
+        return owner == (uint)PortCompat.ProcessId || window == Volatile.Read(ref _noActivateOwner);
     }
     private static long _claimHeartbeatTicks;
     private static int _swallowedEnterHeld;
@@ -101,7 +101,7 @@ internal static class NativeInput
 
     public static bool IsKeyDown(KeyCode key)
     {
-        if (OperatingSystem.IsWindows())
+        if (PortCompat.IsWindows)
         {
             if ((key is KeyCode.Return or KeyCode.KeypadEnter) && !OwnsEnterNow()) return false;
             if (key is KeyCode.Return or KeyCode.KeypadEnter && IsSwallowedEnterDown())
@@ -144,7 +144,7 @@ internal static class NativeInput
     {
         Volatile.Write(ref _noActivateOwner, shouldConsumeEnter ? noActivateOwner : IntPtr.Zero);
         if (!shouldConsumeEnter) Interlocked.Exchange(ref _swallowedEnterHeld, 0);
-        if (!OperatingSystem.IsWindows())
+        if (!PortCompat.IsWindows)
             return;
         if (shouldConsumeEnter && !_hookAttempted)
             EnsureKeyboardHookInstalled();
@@ -156,7 +156,7 @@ internal static class NativeInput
     {
         Volatile.Write(ref _claimEnterActive, 0);
         Interlocked.Exchange(ref _swallowedEnterHeld, 0);
-        if (!OperatingSystem.IsWindows())
+        if (!PortCompat.IsWindows)
             return;
         lock (HookGate)
         {
@@ -248,7 +248,7 @@ internal static class NativeInput
 
     public static IntPtr GetForegroundWindowHandle()
     {
-        if (!OperatingSystem.IsWindows())
+        if (!PortCompat.IsWindows)
             return IntPtr.Zero;
         try { return GetForegroundWindow(); }
         catch { return IntPtr.Zero; }
@@ -263,7 +263,7 @@ internal static class NativeInput
     {
         if (!unityFocused)
             return false;
-        if (!OperatingSystem.IsWindows())
+        if (!PortCompat.IsWindows)
             return true;
         try
         {
@@ -271,7 +271,7 @@ internal static class NativeInput
             if (foreground == IntPtr.Zero)
                 return unityFocused;
             GetWindowThreadProcessId(foreground, out uint processId);
-            return processId == (uint)Environment.ProcessId;
+            return processId == (uint)PortCompat.ProcessId;
         }
         catch
         {
@@ -287,7 +287,7 @@ internal static class NativeInput
             if (foreground == IntPtr.Zero)
                 return false;
             GetWindowThreadProcessId(foreground, out uint processId);
-            return processId == (uint)Environment.ProcessId;
+            return processId == (uint)PortCompat.ProcessId;
         }
         catch
         {
@@ -302,7 +302,7 @@ internal static class NativeInput
     /// </summary>
     public static bool BringGameToForeground()
     {
-        if (!OperatingSystem.IsWindows())
+        if (!PortCompat.IsWindows)
             return false;
         try
         {

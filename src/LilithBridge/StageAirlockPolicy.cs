@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
-#if NETFRAMEWORK
+#if NETFRAMEWORK && !MONO
 using System.Web.Script.Serialization;
 #else
 using System.Text.Json;
@@ -74,7 +74,7 @@ internal static class StageAirlockPolicy
             return false;
         try
         {
-#if NETFRAMEWORK
+#if NETFRAMEWORK && !MONO
             var ser = new JavaScriptSerializer { MaxJsonLength = MaxWebMessageBytes * 2 };
             var root = ser.DeserializeObject(rawJson) as Dictionary<string, object>;
             if (root == null) return false;
@@ -112,7 +112,7 @@ internal static class StageAirlockPolicy
             return false;
         try
         {
-#if NETFRAMEWORK
+#if NETFRAMEWORK && !MONO
             var ser = new JavaScriptSerializer { MaxJsonLength = MaxWebMessageBytes * 2 };
             var root = ser.DeserializeObject(rawJson) as Dictionary<string, object>;
             if (root == null) return false;

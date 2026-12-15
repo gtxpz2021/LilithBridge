@@ -368,6 +368,16 @@ internal sealed partial class DeepSeekClient : IDisposable
     {
         _chatgptAuthFactory = chatgptAuthFactory;
         _injectedTransport=transport!=null;
+#if MONO
+        // Mono's System.Net.Http has SocketsHttpHandler but without the .NET 5+
+        // KeepAlivePing* knobs; use the managed HttpClientHandler instead.
+        _http = transport == null
+            ? new HttpClient(new HttpClientHandler())
+            : new HttpClient(transport);
+        _planHttp = transport == null
+            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            : _http;
+#else
         _http = transport == null
             ? new HttpClient(new SocketsHttpHandler
             {
@@ -387,6 +397,7 @@ internal sealed partial class DeepSeekClient : IDisposable
                 KeepAlivePingPolicy = HttpKeepAlivePingPolicy.Always
             })
             : _http;
+#endif
         _http.Timeout = Timeout.InfiniteTimeSpan;
         _planHttp.Timeout = Timeout.InfiniteTimeSpan;
     }

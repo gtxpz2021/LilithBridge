@@ -623,7 +623,7 @@ internal static partial class ConfigStore
         Add(config.ChatGPTBinding);
         Add(config.ChatGPTSharing ? "1" : "0");
         Add(config.DataDirectory);
-        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(memory.ToArray()));
+        return PortCompat.ToHexString(PortCompat.Sha256(memory.ToArray()));
     }
 
     // Update the existing owner, preserving provider settings and unknown keys.

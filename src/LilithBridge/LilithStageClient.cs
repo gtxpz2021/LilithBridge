@@ -170,7 +170,7 @@ internal sealed class LilithStageClient : IDisposable
 
             StopHostLocked();
             _port = AllocateEphemeralLoopbackPort();
-            _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+            _token = PortCompat.ToHexString(PortCompat.RandomBytes(32)).ToLowerInvariant();
             _hostProtocolVersion = 1;
             _hostSupportsTrialV1 = false;
             string udfDir = Path.Combine(_dataRoot, "state", "webview-udf");
@@ -182,20 +182,20 @@ internal sealed class LilithStageClient : IDisposable
                 CreateNoWindow = true,
                 WorkingDirectory = Path.GetDirectoryName(exePath) ?? _dataRoot
             };
-            psi.ArgumentList.Add("--room");
-            psi.ArgumentList.Add(_roomRoot);
-            psi.ArgumentList.Add("--udf");
-            psi.ArgumentList.Add(udfDir);
-            psi.ArgumentList.Add("--port");
-            psi.ArgumentList.Add(_port.ToString());
-            psi.ArgumentList.Add("--token");
-            psi.ArgumentList.Add(_token);
-            psi.ArgumentList.Add("--idle-timeout-sec");
-            psi.ArgumentList.Add("300");
+            psi.AddArgument("--room");
+            psi.AddArgument(_roomRoot);
+            psi.AddArgument("--udf");
+            psi.AddArgument(udfDir);
+            psi.AddArgument("--port");
+            psi.AddArgument(_port.ToString());
+            psi.AddArgument("--token");
+            psi.AddArgument(_token);
+            psi.AddArgument("--idle-timeout-sec");
+            psi.AddArgument("300");
             if (TrialIdleSecondsOverrideForTests > 0)
             {
-                psi.ArgumentList.Add("--trial-idle-sec");
-                psi.ArgumentList.Add(TrialIdleSecondsOverrideForTests.ToString());
+                psi.AddArgument("--trial-idle-sec");
+                psi.AddArgument(TrialIdleSecondsOverrideForTests.ToString());
             }
 
             _hostProcess = Process.Start(psi);
@@ -599,7 +599,7 @@ internal sealed class LilithStageClient : IDisposable
     {
         if (_hostProcess != null)
         {
-            try { if (!_hostProcess.HasExited) _hostProcess.Kill(true); } catch { }
+            try { if (!_hostProcess.HasExited) PortCompat.KillProcessTree(_hostProcess); } catch { }
             try { _hostProcess.Dispose(); } catch { }
             _hostProcess = null;
         }

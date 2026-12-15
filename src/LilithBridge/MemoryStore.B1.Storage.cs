@@ -68,7 +68,7 @@ internal sealed partial class MemoryStore
         if (!header) return value;
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         byte[] bytes = new byte[100]; int n = stream.Read(bytes, 0, bytes.Length);
-        return value + ":" + Convert.ToHexString(SHA256.HashData(bytes.AsSpan(0, n)));
+        return value + ":" + PortCompat.ToHexString(PortCompat.Sha256(bytes, 0, n));
     }
     private static void ValidateB1Document(B1Document doc)
     {
@@ -137,7 +137,7 @@ internal sealed partial class MemoryStore
                     if (node is JsonObject entry && entry["Packet"] is JsonObject packet && !packet.ContainsKey("ProtocolVersion"))
                         packet["ProtocolVersion"] = 1;
             doc = adapted.Deserialize<B1Document>() ?? throw new InvalidDataException("null_document");
-            _b1LegacyHash = Convert.ToHexString(SHA256.HashData(bytes));
+            _b1LegacyHash = PortCompat.ToHexString(PortCompat.Sha256(bytes));
             B1StorageLegacyLoads++;
         }
         ValidateB1Document(doc);
@@ -157,10 +157,19 @@ internal sealed partial class MemoryStore
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         byte[] header = new byte[100]; int count = stream.Read(header, 0, header.Length);
+#if MONO
+        if (count != 100 || !PortCompat.BytesEqual(header, 0, Encoding.ASCII.GetBytes("SQLite format 3\0"), 0, 16))
+#else
         if (count != 100 || !header.AsSpan(0, 16).SequenceEqual(Encoding.ASCII.GetBytes("SQLite format 3\0")))
+#endif
             throw new InvalidDataException("corrupt_database_header");
+#if MONO
+        if (PortCompat.ReadInt32BigEndian(header, 60) is not (2 or 3 or 4)
+            || PortCompat.ReadInt32BigEndian(header, 68).ToString() != B1DatabaseApplication)
+#else
         if (BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(60, 4)) is not (2 or 3 or 4)
             || BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(68, 4)).ToString() != B1DatabaseApplication)
+#endif
             throw new InvalidDataException("unknown_database_schema");
         if (header[18] != 1 || header[19] != 1) throw new InvalidDataException("unsupported_database_journal");
     }
@@ -468,7 +477,7 @@ internal sealed partial class MemoryStore
             };
             CopyB1State(legacy, next);
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next);
-            string targetHash = Convert.ToHexString(SHA256.HashData(bytes));
+            string targetHash = PortCompat.ToHexString(PortCompat.Sha256(bytes));
             var intent = new LegacyPurge(_b1LegacyHash, targetHash, removed.ToList());
             if (pending != null && pending.To != targetHash) throw new InvalidDataException("legacy_purge_version_conflict");
             db.Execute("BEGIN IMMEDIATE");
@@ -481,7 +490,7 @@ internal sealed partial class MemoryStore
             temp = B1Path + ".delete-" + Guid.NewGuid().ToString("N");
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             { stream.Write(bytes); stream.Flush(true); }
-            File.Move(temp, B1Path, true); temp = null;
+            PortCompat.MoveFile(temp, B1Path, true); temp = null;
             db.Execute("BEGIN IMMEDIATE");
             try
             {

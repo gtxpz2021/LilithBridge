@@ -20,18 +20,36 @@ internal static class NativeBubbleAppearance
         {
             var ui = UnityEngine.Object.FindObjectOfType<DialogueBubbleUI>(true);
             if (ui == null) return new(NativeAppearanceState.Pending);
+#if MONO
+            // _dialogueText / _isShowing / _typewriter stay private at runtime.
+            TMPro.TMP_Text? label = MonoPrivateFields.Get<TMPro.TMP_Text?>(ui, MonoPrivateFields.DialogueText);
+#else
             var label = ui._dialogueText;
+#endif
             if (label == null || label.canvasRenderer == null) return new(NativeAppearanceState.Unobservable);
+#if MONO
+            if (!MonoPrivateFields.Get<bool>(ui, MonoPrivateFields.IsShowing) || !ui.gameObject.activeInHierarchy || !label.isActiveAndEnabled
+#else
             if (!ui._isShowing || !ui.gameObject.activeInHierarchy || !label.isActiveAndEnabled
+#endif
                 || !string.Equals(label.text, text, StringComparison.Ordinal)
+#if MONO
+                || label.color.a <= 0 || label.canvasRenderer.GetColor().a <= 0 || label.canvasRenderer.cull)
+#else
                 || label.color.a <= 0 || label.canvasRenderer.GetAlpha() <= 0 || label.canvasRenderer.cull)
+#endif
                 return new(NativeAppearanceState.Pending);
             foreach (var group in ui.GetComponentsInParent<CanvasGroup>(true))
                 if (group.alpha <= 0) return new(NativeAppearanceState.Pending);
             var info = label.textInfo;
             if (info == null || info.characterCount <= 0) return new(NativeAppearanceState.Pending);
             int visible = Math.Clamp(label.maxVisibleCharacters, 0, info.characterCount);
+#if MONO
+            global::TypewriterEffect? typewriter = MonoPrivateFields.Get<global::TypewriterEffect?>(ui, MonoPrivateFields.Typewriter);
+            if (typewriter?.IsTyping == true || visible < info.characterCount
+#else
             if (ui._typewriter?.IsTyping == true || visible < info.characterCount
+#endif
                 || label.firstVisibleCharacter > 0 || label.maxVisibleLines < info.lineCount
                 || label.maxVisibleWords < info.wordCount)
                 return new(NativeAppearanceState.Pending, visible);

@@ -195,8 +195,12 @@ internal static class SelfPositionViewAssembler
     // Bracketed lines can be the thought itself. Only strip section headings
     // from program-built identity blocks, never from an owner's words.
     private static string Excerpt(string text, int max = 120) =>
+#if MONO
+        Truncate(string.Join(" ", PortCompat.SplitRemoveEmptyTrimmed(text, '\r', '\n')), max);
+#else
         Truncate(string.Join(" ", text.Split(new[] { '\r', '\n' },
             StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)), max);
+#endif
 
     private static string FormatShortDate(DateTimeOffset at) =>
         at == default ? "" : "（" + at.ToLocalTime().ToString("yyyy-MM-dd") + "）";

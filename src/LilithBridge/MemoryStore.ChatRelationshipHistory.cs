@@ -448,7 +448,7 @@ internal sealed partial class MemoryStore
 
     private static HashSet<string> ChatHistoryPublicReachable(string family,
         IReadOnlyDictionary<string, MemoryTurn[]> lookup, Func<string, bool> permitted,
-        IReadOnlySet<string> targets, out bool searchBound)
+        ISet<string> targets, out bool searchBound)
     {
         searchBound = false;
         var reachable = new HashSet<string>(StringComparer.Ordinal);

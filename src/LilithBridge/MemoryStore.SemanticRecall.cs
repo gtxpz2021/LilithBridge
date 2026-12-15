@@ -306,8 +306,8 @@ internal sealed partial class MemoryStore
         return false;
     }
 
-    internal static string SemanticTextHash(string text) => Convert.ToHexString(
-        SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+    internal static string SemanticTextHash(string text) => PortCompat.ToHexString(
+        PortCompat.Sha256(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
     // This is a typed isolated harness entry, not a production scheduler.
     // The ordinary Build/Send path remains unchanged when no result is passed.

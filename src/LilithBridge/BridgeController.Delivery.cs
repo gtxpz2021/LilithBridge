@@ -32,7 +32,7 @@ internal sealed class ReplyDeliveryRecord
     public DateTimeOffset? QueuedAtUtc { get; private set; }
     public DateTimeOffset? FirstShownAtUtc { get; private set; }
     public DateTimeOffset? CompletedAtUtc { get; private set; }
-    // Environment.TickCount64 wrappers; kept beside the UTC values so the
+    // PortCompat.TickCount64 wrappers; kept beside the UTC values so the
     // telemetry can report intervals without parsing timestamps.
     public long GeneratedReceivedAtTicks { get; private set; }
     public long QueuedAtTicks { get; private set; }
@@ -107,7 +107,7 @@ internal sealed class ReplyDeliveryRecord
         if (GeneratedReceivedAtUtc != null)
             return;
         SyncFinalText(text);
-        GeneratedReceivedAtTicks = Environment.TickCount64;
+        GeneratedReceivedAtTicks = PortCompat.TickCount64;
         GeneratedReceivedAtUtc = DateTimeOffset.UtcNow;
     }
 
@@ -166,7 +166,7 @@ internal sealed class ReplyDeliveryRecord
     {
         if (QueuedAtUtc != null)
             return;
-        QueuedAtTicks = Environment.TickCount64;
+        QueuedAtTicks = PortCompat.TickCount64;
         QueuedAtUtc = DateTimeOffset.UtcNow;
         // A local fallback has no separate client generation receipt; its
         // full text becomes available exactly when it is queued.
@@ -203,7 +203,7 @@ internal sealed class ReplyDeliveryRecord
         DeliveredText += text;
         if (FirstShownAtUtc == null)
         {
-            FirstShownAtTicks = Environment.TickCount64;
+            FirstShownAtTicks = PortCompat.TickCount64;
             FirstShownAtUtc = DateTimeOffset.UtcNow;
         }
         return true;
@@ -230,7 +230,7 @@ internal sealed class ReplyDeliveryRecord
         Reason = reason;
         AbandonedChunks = Math.Max(0, abandonedChunks - UnknownChunks);
         AbandonedChars = Math.Max(0, abandonedChars - UnknownChars);
-        CompletedAtTicks = Environment.TickCount64;
+        CompletedAtTicks = PortCompat.TickCount64;
         CompletedAtUtc = DateTimeOffset.UtcNow;
     }
 

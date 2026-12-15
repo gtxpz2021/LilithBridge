@@ -49,7 +49,15 @@ internal static class VisionCapture
                 try
                 {
                     temporary = RenderTexture.GetTemporary(targetWidth, targetHeight, 0, RenderTextureFormat.ARGB32);
+#if MONO
+                    {
+                        var blit = new UnityEngine.Rendering.CommandBuffer();
+                        try { blit.Blit(texture, temporary, null); Graphics.ExecuteCommandBuffer(blit); }
+                        finally { blit.Dispose(); }
+                    }
+#else
                     Graphics.Blit(texture, temporary);
+#endif
                     RenderTexture.active = temporary;
                     scaled = new Texture2D(targetWidth, targetHeight, TextureFormat.RGBA32, false)
                     { hideFlags = HideFlags.DontSave };
@@ -81,7 +89,7 @@ internal static class VisionCapture
                 CaptureOutcome = "captured", CapturedAt = capturedAt,
                 X = x, Y = y, SourceWidth = width, SourceHeight = height,
                 Width = targetWidth, Height = targetHeight,
-                Sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(jpeg))
+                Sha256 = PortCompat.ToHexString(PortCompat.Sha256(jpeg))
             };
         }
         catch { return Failed("capture_failed"); }

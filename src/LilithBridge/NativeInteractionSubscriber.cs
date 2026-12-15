@@ -20,6 +20,16 @@ internal static class NativeInteractionSubscriber
             if (interaction == null)
                 return;
 
+#if MONO
+            MethodInfo? add = typeof(CharacterInteractionHandler).GetMethod(
+                "add_OnSingleClickHitArea",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (add == null)
+                return;
+            Action<CharacterHitAreaType> managed = OnSingleClickHitArea;
+            add.Invoke(interaction, new object[] { managed });
+            KeptDelegates.Add(managed);
+#else
             Type? actionType = Type.GetType("Il2CppSystem.Action`1, Il2Cppmscorlib")
                 ?.MakeGenericType(typeof(CharacterHitAreaType));
             Type? supportType = Type.GetType(
@@ -45,6 +55,7 @@ internal static class NativeInteractionSubscriber
                 return;
             add.Invoke(interaction, new[] { il2Delegate });
             KeptDelegates.Add(il2Delegate);
+#endif
 
             SubscribeNoArg(interaction, "add_OnDoubleClick", OnDoubleClick);
             SubscribeNoArg(interaction, "add_OnDragStart", OnDragStart);
@@ -67,6 +78,15 @@ internal static class NativeInteractionSubscriber
         string addMethodName,
         System.Action callback)
     {
+#if MONO
+        MethodInfo? add = typeof(CharacterInteractionHandler).GetMethod(
+            addMethodName,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (add == null)
+            return;
+        add.Invoke(interaction, new object[] { callback });
+        KeptDelegates.Add(callback);
+#else
         Type? actionType = Type.GetType("Il2CppSystem.Action, Il2Cppmscorlib");
         Type? supportType = Type.GetType(
             "Il2CppInterop.Runtime.DelegateSupport, Il2CppInterop.Runtime");
@@ -88,6 +108,7 @@ internal static class NativeInteractionSubscriber
             return;
         add.Invoke(interaction, new[] { il2Delegate });
         KeptDelegates.Add(il2Delegate);
+#endif
     }
 
     private static void OnSingleClickHitArea(CharacterHitAreaType hitArea)

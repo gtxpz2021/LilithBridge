@@ -4,7 +4,9 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+#if !MONO
 using Il2CppInterop.Runtime;
+#endif
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -621,6 +623,48 @@ internal sealed class LilithChoiceDirector
             if (plc.IsAwaitingDialogueResponse)
                 return false;
 
+#if MONO
+            // Mono game: ShowOptions/DeferUntilLilithLineDone take managed
+            // IReadOnlyList<string> / Action<int> / Func<bool> / Action.
+            var options = new List<string>(session.Plan.Choices.Count);
+            foreach (LilithChoiceItem item in session.Plan.Choices)
+                options.Add(LilithChoicePlan.EscapeTmpText(item.Label));
+            IReadOnlyList<string> readOnlyOptions = options;
+            Action<int> onSelected = idx => HandleButtonClicked(gen, idx);
+            Func<bool> validWhile = () => _sessionGeneration == gen && _session is { IsActive: true };
+
+            // Pin references for the duration of the native choice UI.
+            _pinnedDelegates.Clear();
+            _pinnedDelegates.Add(options);
+            _pinnedDelegates.Add(readOnlyOptions);
+            _pinnedDelegates.Add(onSelected);
+            _pinnedDelegates.Add(validWhile);
+
+            _boundNativeController = plc;
+
+            if (waitForLineDone)
+            {
+                _deferredWaitingForLineDone = true;
+                Action show = () =>
+                {
+                    if (_sessionGeneration != gen || _session is not { IsActive: true } || _boundNativeController == null)
+                        return;
+                    _deferredWaitingForLineDone = false;
+                    _shownAt = Time.unscaledTime;
+                    ClearPendingCancelSpeak(_boundNativeController);
+                    _boundNativeController.ShowOptions(readOnlyOptions, onSelected, validWhile);
+                };
+                _pinnedDelegates.Add(show);
+                plc.DeferUntilLilithLineDone(show, validWhile);
+            }
+            else
+            {
+                _deferredWaitingForLineDone = false;
+                ClearPendingCancelSpeak(plc);
+                plc.ShowOptions(readOnlyOptions, onSelected, validWhile);
+            }
+            return true;
+#else
             var il2Options = new Il2CppSystem.Collections.Generic.List<string>(session.Plan.Choices.Count);
             foreach (LilithChoiceItem item in session.Plan.Choices)
                 il2Options.Add(LilithChoicePlan.EscapeTmpText(item.Label));
@@ -667,6 +711,7 @@ internal sealed class LilithChoiceDirector
                 plc.ShowOptions(il2ReadOnly, il2OnSelected, il2ValidWhile);
             }
             return true;
+#endif
         }
         catch (Exception error)
         {
@@ -813,7 +858,11 @@ internal sealed class LilithChoiceDirector
             return;
         try
         {
+#if MONO
+            var buttons = MonoPrivateFields.Get<List<Button>?>(_boundNativeController, MonoPrivateFields.Buttons);
+#else
             var buttons = _boundNativeController._buttons;
+#endif
             if (buttons == null) return;
             for (int i = 0; i < buttons.Count && i < _session.Plan.Choices.Count; i++)
             {
@@ -842,7 +891,11 @@ internal sealed class LilithChoiceDirector
 
         try
         {
+#if MONO
+            var texts = MonoPrivateFields.Get<List<TextMeshProUGUI>?>(_boundNativeController, MonoPrivateFields.Texts);
+#else
             var texts = _boundNativeController._texts;
+#endif
             if (texts != null && index < texts.Count && texts[index] != null)
             {
                 TextMeshProUGUI tmp = texts[index];
@@ -852,7 +905,11 @@ internal sealed class LilithChoiceDirector
             }
             if (hover.DisableButton)
             {
+#if MONO
+                var buttons = MonoPrivateFields.Get<List<Button>?>(_boundNativeController, MonoPrivateFields.Buttons);
+#else
                 var buttons = _boundNativeController._buttons;
+#endif
                 if (buttons != null && index < buttons.Count && buttons[index] != null)
                     buttons[index].interactable = false;
             }
@@ -905,7 +962,11 @@ internal sealed class LilithChoiceDirector
             // Detect outside-click / native hide cancellation.
             try
             {
+#if MONO
+                if (!MonoPrivateFields.Get<bool>(_boundNativeController, MonoPrivateFields.IsShowing) && !PlayerLineController.IsAnyOptionsShowing
+#else
                 if (!_boundNativeController._isShowing && !PlayerLineController.IsAnyOptionsShowing
+#endif
                     && now - _shownAt > 0.35f)
                 {
                     ClearPendingCancelSpeak(_boundNativeController);
@@ -931,7 +992,11 @@ internal sealed class LilithChoiceDirector
             return;
         try
         {
+#if MONO
+            var buttons = MonoPrivateFields.Get<List<Button>?>(_boundNativeController, MonoPrivateFields.Buttons);
+#else
             var buttons = _boundNativeController._buttons;
+#endif
             if (buttons == null) return;
             for (int i = 0; i < buttons.Count && i < _session.Plan.Choices.Count; i++)
             {

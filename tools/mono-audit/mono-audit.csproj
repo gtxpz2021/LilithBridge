@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Mono.Cecil audit for the Mono plugin build. No lab path is baked in: point
+    MonoCecilPath at any Mono.Cecil.dll (BepInEx 5's core folder works), or set
+    LILITH_MONO_CECIL. tools\Build-Mono.ps1 passes the value from its inputs.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>mono-audit</AssemblyName>
+    <MonoCecilPath Condition="'$(MonoCecilPath)' == ''">$(LILITH_MONO_CECIL)</MonoCecilPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Mono.Cecil">
+      <HintPath>$(MonoCecilPath)</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="RequireMonoCecil" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(MonoCecilPath)' == '' or !Exists('$(MonoCecilPath)')"
+           Text="mono-audit: MonoCecilPath is not set or does not exist: '$(MonoCecilPath)'. Pass -p:MonoCecilPath=&lt;path-to-Mono.Cecil.dll&gt; or set LILITH_MONO_CECIL." />
+  </Target>
+</Project>

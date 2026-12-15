@@ -1,6 +1,7 @@
 # Build output and editor state
 **/bin/
 **/obj/
+/artifacts/
 .vs/
 .idea/
 *.user

@@ -12,8 +12,13 @@ namespace LilithSetup
         {
             SetupCore.Require(options.Plugin || options.Loader || options.Runtime || options.VoicePack || options.Configure, "LBWIZ_SELECT_COMPONENT_FIRST");
             string root = SetupCore.SafePath(options.GameRoot, null); SetupCore.NoReparse(root);
-            var manifest = InstallManifest.Load(options.PackageRoot); var host = HostCapabilities.Inspect(root, Path.Combine(options.PackageRoot, "payload/LilithBridge.dll"));
+            var manifest = InstallManifest.Load(options.PackageRoot); var host = HostCapabilities.Inspect(root, Path.Combine(options.PackageRoot, "payload/LilithBridge.dll"), manifest);
             SetupCore.Require(host.BasicHost, "LBINSTALL_SELECT_CORRECT_LILITH_HOST_FIRST");
+            if (manifest.Runtime == "mono")
+            {
+                SetupCore.Require(host.Runtime != "Il2Cpp", "LBWIZ_IL2CPP_GAME_REQUIRES_V051");
+                SetupCore.Require(!(options.Loader && !options.Plugin), "LBWIZ_MONO_LOADER_REQUIRES_PLUGIN");
+            }
             Snapshot storySnapshot = new Snapshot{Exists=false,Digest="MISSING",Document=new Dictionary<string,object>()};
             var downloads = new List<Tuple<DownloadSpec, string, string>>();
             string offline = options.OfflineRoot ?? ""; bool runtimeReady = false, modelReady = false; string data = Path.Combine(root, "LilithBridgeData");
@@ -62,7 +67,16 @@ namespace LilithSetup
             long free = new DriveInfo(Path.GetPathRoot(ancestor)).AvailableFreeSpace;
             long budget = (options.Runtime && !runtimeReady ? 8L * 1024 * 1024 * 1024 : 350L * 1024 * 1024) + (options.Model && !modelReady ? 100L * 1024 * 1024 : 0) + (options.VoicePack && !existingVoice.Ready ? 4L * 1024 * 1024 * 1024 : 0);
             SetupCore.Require(free >= budget, "LBWIZ_NOT_ENOUGH_FREE_SPACE");
-            string state = host.CanInstall ? "游戏接口检查通过" : host.State == "PendingFirstRun" || host.State == "PendingRegeneration" ? "需主动启动所选游戏完成接口生成，正常退出后重新检查再安装" : host.State == "InteropGenerationDisabled" ? "接口缓存缺失或过期，且自动生成已关闭；请启用生成后完成初始化再检查" : host.State == "NeedsInteropConfiguration" ? "接口生成路径或设置需核对，当前不能安装" : host.State == "NeedsLoader" ? "将按勾选准备缺少的游戏加载器" : "游戏运行条件需核对：" + host.State;
+            string state;
+            if (manifest.Runtime == "mono" && host.Runtime == "Mono")
+            {
+                if (host.CanInstall && host.LoaderState == "NeedsSwitch") state = "Mono 运行时检查通过；将备份旧 BepInEx 6 IL2CPP 加载器与旧插件，并安装 BepInEx 5 Mono 加载器（其他模组/配置/数据保留）";
+                else if (host.CanInstall && (host.LoaderState == "NeedsInstall" || host.LoaderState == "NeedsRepair")) state = "Mono 运行时检查通过；将安装/补全 BepInEx 5 Mono 加载器（其他模组/配置/数据保留）";
+                else if (host.CanInstall && host.LoaderState == "NeedsPlugin") state = "Mono 运行时检查通过；加载器已就绪，将更新插件";
+                else if (host.CanInstall) state = "Mono 运行时与加载器检查通过";
+                else state = "Mono 游戏运行条件需核对：" + host.State;
+            }
+            else state = host.CanInstall ? "游戏接口检查通过" : host.State == "PendingFirstRun" || host.State == "PendingRegeneration" ? "需主动启动所选游戏完成接口生成，正常退出后重新检查再安装" : host.State == "InteropGenerationDisabled" ? "接口缓存缺失或过期，且自动生成已关闭；请启用生成后完成初始化再检查" : host.State == "NeedsInteropConfiguration" ? "接口生成路径或设置需核对，当前不能安装" : host.State == "NeedsLoader" ? "将按勾选准备缺少的游戏加载器" : "游戏运行条件需核对：" + host.State;
             string origin = options.DownloadPlugin ? (options.Update == null ? "官方已核验发行" : options.Update.Tag + " / " + options.Update.Asset.Name) : "安装包内已核验版本";
             string voiceLine = options.VoicePack
                 ? (voiceSource != null ? "语音包：已识别 " + voiceSource.DisplayName + "，将一键部署 TTS 语音与 F8 语音输入。" : "语音包：已有本地 TTS/STT 环境就绪，将同步最新脚本并启用。")

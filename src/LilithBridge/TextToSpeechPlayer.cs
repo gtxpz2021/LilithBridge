@@ -1,5 +1,7 @@
 using System;
+#if !MONO
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
+#endif
 using UnityEngine;
 
 namespace LilithBridge;
@@ -53,7 +55,9 @@ internal sealed class TextToSpeechPlayer : IDisposable
             var src = go.AddComponent<AudioSource>();
             src.playOnAwake = false;
             src.loop = false;
+#if !MONO
             src.spatialBlend = 0f;
+#endif
             src.volume = 0.9f;
             _audioGo = go;
             _source = src;
@@ -74,8 +78,12 @@ internal sealed class TextToSpeechPlayer : IDisposable
         {
             try
             {
+#if !MONO
+                // The Mono game's AudioModule was stripped of outputAudioMixerGroup;
+                // a freshly added AudioSource already has no mixer group.
                 if (_source.outputAudioMixerGroup != null)
                     _source.outputAudioMixerGroup = null;
+#endif
                 _source.mute = muted;
                 _source.volume = effectiveVol;
             }
@@ -168,11 +176,16 @@ internal sealed class TextToSpeechPlayer : IDisposable
             if (clip == null)
                 return;
 
+#if MONO
+            float[] samples = chunk.Samples;
+#else
             var il2cppSamples = new Il2CppStructArray<float>(chunk.Samples.Length);
             for (int i = 0; i < chunk.Samples.Length; i++)
                 il2cppSamples[i] = chunk.Samples[i];
+            var samples = il2cppSamples;
+#endif
 
-            if (!clip.SetData(il2cppSamples, 0))
+            if (!clip.SetData(samples, 0))
             {
                 UnityEngine.Object.Destroy(clip);
                 return;
@@ -181,8 +194,10 @@ internal sealed class TextToSpeechPlayer : IDisposable
             _activeClip = clip;
             _playingUtteranceId = chunk.UtteranceId;
             _playingBubbleIndex = chunk.BubbleIndex;
+#if !MONO
             if (_source.outputAudioMixerGroup != null)
                 _source.outputAudioMixerGroup = null;
+#endif
             _source.mute = muted;
             _source.volume = volume;
             _source.clip = clip;

@@ -626,9 +626,9 @@ internal static partial class NativeBubblePresenter
                 completed_at_utc = delivery.CompletedAtUtc,
                 event_at_utc = DateTimeOffset.UtcNow,
                 received_to_event_ms = delivery.GeneratedReceivedAtUtc == null ? (long?)null
-                    : Math.Max(0, Environment.TickCount64 - delivery.GeneratedReceivedAtTicks),
+                    : Math.Max(0, PortCompat.TickCount64 - delivery.GeneratedReceivedAtTicks),
                 queued_to_event_ms = delivery.QueuedAtUtc == null ? (long?)null
-                    : Math.Max(0, Environment.TickCount64 - delivery.QueuedAtTicks),
+                    : Math.Max(0, PortCompat.TickCount64 - delivery.QueuedAtTicks),
                 client_wait_started_at_utc = wait?.StartedAtUtc,
                 client_wait_completed_at_utc = wait?.CompletedAtUtc,
                 client_generation_received_at_utc = wait?.GenerationReceivedAtUtc,

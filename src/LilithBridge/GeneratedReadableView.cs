@@ -96,7 +96,7 @@ internal sealed class GeneratedReadableView
         {
             var source=sources[record];var metadata=metadataSnapshots[record];string body=source.BodyText;
             if(metadata.BodyChars!=body.Length || metadata.BodyUtf8Bytes!=Encoding.UTF8.GetByteCount(body)
-                || !Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body))).Equals(source.BodyHash,StringComparison.OrdinalIgnoreCase))
+                || !PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(body))).Equals(source.BodyHash,StringComparison.OrdinalIgnoreCase))
             {reason="generated_body_identity_mismatch";return false;}
             string localTime = metadata.CapturedAtUtc == default ? "" : metadata.CapturedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
             Line($"〔草稿{record + 1}{(localTime.Length > 0 ? " | " + localTime : "")}〕{(pageChars >= 0 ? "（分页原文）" : "")}");

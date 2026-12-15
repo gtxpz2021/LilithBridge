@@ -102,11 +102,19 @@ internal sealed partial class MemoryStore
             int covered = 0;
             foreach (var seg in confirmed.OrderBy(r => r.Start))
             {
+#if MONO
+                if (seg.Start > covered && !PortCompat.IsWhiteSpace(body, covered, seg.Start - covered))
+#else
                 if (seg.Start > covered && !body.AsSpan(covered, seg.Start - covered).IsWhiteSpace())
+#endif
                     return false;
                 covered = Math.Max(covered, seg.Start + seg.Chars);
             }
+#if MONO
+            return covered >= body.Length || PortCompat.IsWhiteSpace(body, covered);
+#else
             return covered >= body.Length || body.AsSpan(covered).IsWhiteSpace();
+#endif
         }
         static string StripWs(string v) => string.IsNullOrWhiteSpace(v) ? "" : string.Concat(v.Where(c => !char.IsWhiteSpace(c)));
         var recentOwnerKeys = historyUnits.Where(u => u.Role == "assistant"

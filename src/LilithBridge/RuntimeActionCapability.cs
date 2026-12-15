@@ -66,7 +66,7 @@ internal static class RuntimeActionCapabilityResolver
         string pose,
         string clothing)
     {
-        var actions = Enum.GetValues<LilithActionType>();
+        var actions = PortCompat.GetEnumValues<LilithActionType>();
         int direct = 0;
         int transition = 0;
         int unavailable = 0;
@@ -100,7 +100,7 @@ internal static class RuntimeActionCapabilityResolver
         string clothing)
     {
         var names = new List<string>();
-        foreach (LilithActionType action in Enum.GetValues<LilithActionType>())
+        foreach (LilithActionType action in PortCompat.GetEnumValues<LilithActionType>())
         {
             if (!ActionCapability.IsExposed(action))
                 continue;
@@ -117,7 +117,7 @@ internal static class RuntimeActionCapabilityResolver
         string clothing)
     {
         var names = new List<string>();
-        foreach (LilithActionType action in Enum.GetValues<LilithActionType>())
+        foreach (LilithActionType action in PortCompat.GetEnumValues<LilithActionType>())
         {
             if (!ActionCapability.IsExposed(action))
                 continue;

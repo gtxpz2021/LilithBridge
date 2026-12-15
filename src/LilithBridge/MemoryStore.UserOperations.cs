@@ -71,9 +71,9 @@ internal sealed partial class MemoryStore
             if (turn.RecallId.Length == 0)
             {
                 // Deterministic fallback also remains stable if the migration save fails.
-                byte[] key = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(
+                byte[] key = PortCompat.Sha256(Encoding.UTF8.GetBytes(
                     i + "|" + turn.Timestamp.ToString("O") + "|" + turn.Text));
-                turn.RecallId = "legacy-" + Convert.ToHexString(key)[..24];
+                turn.RecallId = "legacy-" + PortCompat.ToHexString(key)[..24];
                 changed = true;
             }
             if (turn.EventId.Length == 0) { turn.EventId = turn.RecallId + ":" + turn.Revision; changed = true; }
@@ -698,7 +698,7 @@ internal sealed partial class MemoryStore
                         {
                             string temp=path+".tmp";
                             File.WriteAllText(temp,replaced,new UTF8Encoding(false));
-                            File.Move(temp,path,true);
+                            PortCompat.MoveFile(temp, path, true);
                         }
                     }
                 }
@@ -721,7 +721,7 @@ internal sealed partial class MemoryStore
                     }
                     if (scrubbed == content) continue;
                     File.WriteAllText(path + ".tmp",scrubbed,new UTF8Encoding(false));
-                    File.Move(path + ".tmp",path,true);
+                    PortCompat.MoveFile(path + ".tmp", path, true);
                 }
                 _lastSceneSummary = null;
                 LoadLastSceneSummary();
@@ -751,7 +751,7 @@ internal sealed partial class MemoryStore
     {
         string temp=path+".tmp";
         File.WriteAllLines(temp,lines,new UTF8Encoding(false));
-        File.Move(temp,path,true);
+        PortCompat.MoveFile(temp, path, true);
     }
     private static string ScrubDiagnosticText(string content,HashSet<string> quotes,bool allOccurrences=false)
     {

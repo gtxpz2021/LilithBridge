@@ -440,7 +440,7 @@ internal sealed class PaperTraceStore
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             string tmp = _path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(_doc, Json), new UTF8Encoding(false));
-            File.Move(tmp, _path, overwrite: true);
+            PortCompat.MoveFile(tmp, _path, true);
         }
         catch
         {

@@ -1860,6 +1860,6 @@ internal sealed partial class BridgeController
     private static float SafeUnscaledTime()
     {
         try { return Time.unscaledTime; }
-        catch { return (float)(Environment.TickCount64 / 1000.0); }
+        catch { return (float)(PortCompat.TickCount64 / 1000.0); }
     }
 }

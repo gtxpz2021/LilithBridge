@@ -12,11 +12,11 @@ internal enum ReflectionLocalOutcomeKind { Unobserved, NotStarted, HandoffUnreso
 internal sealed class ReflectionSendObservation
 {
     private int _facts;
-    internal void HandedOff() => Interlocked.Or(ref _facts, 1);
-    internal void Entered() => Interlocked.Or(ref _facts, 2);
+    internal void HandedOff() => PortCompat.InterlockedOr(ref _facts, 1);
+    internal void Entered() => PortCompat.InterlockedOr(ref _facts, 2);
     // Only the existing dispatch contract's completed null return records this.
     // Cancellation/exception may win while its queued callback is still pending.
-    internal void ReturnedWithoutSend() => Interlocked.Or(ref _facts, 4);
+    internal void ReturnedWithoutSend() => PortCompat.InterlockedOr(ref _facts, 4);
     internal ReflectionLocalSendState Snapshot()
     {
         int facts = Volatile.Read(ref _facts);

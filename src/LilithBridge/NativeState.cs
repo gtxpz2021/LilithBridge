@@ -136,7 +136,7 @@ internal static class NativeEventLog
         {
             var info = new FileInfo(path);
             if (info.Exists && info.Length > maxBytes)
-                File.Move(path, path + ".old", true);
+                PortCompat.MoveFile(path, path + ".old", true);
         }
         catch
         {
@@ -584,7 +584,7 @@ internal sealed partial class MemoryStore
             File.WriteAllText(
                 temp,
                 JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(temp, path, true);
+            PortCompat.MoveFile(temp, path, true);
             _lastSceneSummary = summary;
             SetSaveFailure(path, "");
             NativeEventLog.Trace(
@@ -1891,7 +1891,7 @@ internal sealed partial class MemoryStore
                 payload["emotional_state"] = _legacyEmotionalState.Value;
             File.WriteAllText(temp, JsonSerializer.Serialize(payload,
                 new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(temp, path, true);
+            PortCompat.MoveFile(temp, path, true);
             SetSaveFailure(path, "");
         }
         catch
@@ -2072,7 +2072,7 @@ internal sealed partial class MemoryStore
             File.WriteAllText(
                 temp,
                 JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(temp, path, true);
+            PortCompat.MoveFile(temp, path, true);
             return true;
         }
         catch (Exception error)

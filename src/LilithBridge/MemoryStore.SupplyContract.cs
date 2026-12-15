@@ -280,7 +280,7 @@ internal sealed partial class MemoryStore
     // Reuse day provenance identities, adding current state for an in-flight
     // commit. Historical day citations keep their separate archive semantics.
     private DaySourceDependency SourceVersion(string kind, MemoryTurn turn) => new(kind, turn.EventId,
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+        PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(
             DayDependency(kind, turn).Fingerprint + "|" + turn.LifecycleState + "|" + turn.Validity))));
 
     private IReadOnlyList<DaySourceDependency> CaptureReflectionVersions(

@@ -37,7 +37,7 @@ internal sealed partial class MemoryStore
             if (state.Work is not {} work) return true;
             string marker = Path.Combine(root, "v4-b1-reflection-invalidated.json");
             File.WriteAllText(marker + ".tmp", JsonSerializer.Serialize(new { operation = work.OperationId, reason }));
-            File.Move(marker + ".tmp", marker, true);
+            PortCompat.MoveFile(marker + ".tmp", marker, true);
             return true;
         }
         catch { return false; }
@@ -91,7 +91,7 @@ internal sealed partial class MemoryStore
             string serialized = JsonSerializer.Serialize(state);
             if (Encoding.UTF8.GetByteCount(serialized) > 131072) return false;
             File.WriteAllText(B1ReflectionPath + ".tmp", serialized);
-            File.Move(B1ReflectionPath + ".tmp", B1ReflectionPath, true);
+            PortCompat.MoveFile(B1ReflectionPath + ".tmp", B1ReflectionPath, true);
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }

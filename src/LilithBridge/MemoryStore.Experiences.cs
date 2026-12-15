@@ -57,7 +57,7 @@ internal sealed partial class MemoryStore
                 });
                 string temp = legacyPath + ".tmp";
                 File.WriteAllLines(temp, legacy, new UTF8Encoding(false));
-                File.Move(temp, legacyPath, false);
+                PortCompat.MoveFile(temp, legacyPath, false);
             }
         }
         catch (Exception error)

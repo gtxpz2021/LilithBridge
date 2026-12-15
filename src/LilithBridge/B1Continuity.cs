@@ -159,7 +159,7 @@ internal static class B1Continuity
     {
         // The nonce belongs to this exact request. M1 from another request is
         // neither a reusable source identity nor an authority token.
-        string nonce = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(packet.Id)))[..8].ToLowerInvariant();
+        string nonce = PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(packet.Id)))[..8].ToLowerInvariant();
         packet.ShortRefs.Clear();
         int number = 0;
         foreach (var material in packet.Materials.GroupBy(m => m.Ref.Key).Select(g => g.First()))
@@ -230,8 +230,13 @@ internal static class B1Continuity
         // utterance, transcript rewrite, or grant of citation to unseen text.
         var runs = packet.Materials.Where(m => m.ReplyRunFirst != null)
             .GroupBy(m => m.ReplyRunFirst!.Key).Select(group => {
+#if MONO
+                var members = group.OrderBy(m => int.Parse(m.Ref.Version.Substring(m.Ref.Version.LastIndexOf(':') + 1),
+                    System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+#else
                 var members = group.OrderBy(m => int.Parse(m.Ref.Version.AsSpan(m.Ref.Version.LastIndexOf(':') + 1),
                     System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+#endif
                 var rows = members.Select(m => MaterialView(m, byKey, hostBodies)).ToList();
                 var shared = rows[0].Where(kv => kv.Key is not ("source_ref" or "text" or "text_ref")
                     && rows.All(r => r.TryGetValue(kv.Key, out var value) && Equals(value, kv.Value)))
@@ -314,7 +319,11 @@ internal static class B1Continuity
                 {
                     int close = removeEnd;
                     while (close < raw.Length && char.IsWhiteSpace(raw[close])) close++;
+#if MONO
+                    if (close + 6 <= raw.Length && string.Compare(raw, close, "</div>", 0, 6, StringComparison.OrdinalIgnoreCase) == 0)
+#else
                     if (raw.AsSpan(close).StartsWith("</div>".AsSpan(), StringComparison.OrdinalIgnoreCase))
+#endif
                     { removeStart = open; removeEnd = close + 6; }
                 }
             }

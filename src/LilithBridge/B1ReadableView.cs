@@ -29,7 +29,7 @@ internal sealed class B1ReadableView
         return new { renderer="b1-readable-v1", bindings=_refs.Select(p=> {
             var material=materials[_packet.ShortRefs[p.Value]];
             return new {label=p.Key,source_ref=p.Value,source_key=material.Ref.Key,version=material.VersionFingerprint,
-                body_sha256=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material.Text))),
+                body_sha256=PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(material.Text))),
                 source_ranges=material.SuppliedRanges,host=hosts.GetValueOrDefault(material.Ref)??"inline"};
         }).ToArray() };
     }
@@ -47,7 +47,7 @@ internal sealed class B1ReadableView
     internal Func<bool> SourcePermission(MemoryStore owner,string query,BridgeConfig config)
         =>()=>owner.ReadableB1SourcesPermitted(_suppliedSources,query,config);
 
-    private static byte[] Seal(B1Packet packet) => SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new {
+    private static byte[] Seal(B1Packet packet) => PortCompat.Sha256(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new {
         packet.ProtocolVersion,packet.Id,packet.UserEventId,packet.Materials,packet.Footprint,
         packet.SemanticAnchors,packet.FocusStatus,packet.ShortRefs,read_query_purpose=packet.ReadQueryPurpose,
         correction_roots=packet.Materials.Select(m=>m.ReadOnlyCorrectionRoot).ToArray()
@@ -81,7 +81,11 @@ internal sealed class B1ReadableView
         foreach(var m in nonRuns) labels.Add(m.Ref.Key,"材料"+(nextLabel++).ToString(CultureInfo.InvariantCulture));
         foreach(var run in runs)
         {
+#if MONO
+            var members=run.OrderBy(m=>int.Parse(m.Ref.Version.Substring(m.Ref.Version.LastIndexOf(':')+1),NumberStyles.None,CultureInfo.InvariantCulture)).ToArray();
+#else
             var members=run.OrderBy(m=>int.Parse(m.Ref.Version.AsSpan(m.Ref.Version.LastIndexOf(':')+1),NumberStyles.None,CultureInfo.InvariantCulture)).ToArray();
+#endif
             int runNo=nextLabel++;
             for(int k=0;k<members.Length;k++)
                 labels.Add(members[k].Ref.Key,k==0
@@ -178,7 +182,11 @@ internal sealed class B1ReadableView
         foreach (var m in packet.Materials.Where(m => m.ReplyRunFirst == null)) Item(m);
         foreach (var run in runs)
         {
+#if MONO
+            var members = run.OrderBy(m => int.Parse(m.Ref.Version.Substring(m.Ref.Version.LastIndexOf(':') + 1), NumberStyles.None, CultureInfo.InvariantCulture)).ToArray();
+#else
             var members = run.OrderBy(m => int.Parse(m.Ref.Version.AsSpan(m.Ref.Version.LastIndexOf(':') + 1), NumberStyles.None, CultureInfo.InvariantCulture)).ToArray();
+#endif
             var memberHosts = members.Select(ResolveHost).ToArray();
             string rootLabel = Target(members[0].ReplyRoot!.Key);
             string firstLabel = labels[members[0].Ref.Key];

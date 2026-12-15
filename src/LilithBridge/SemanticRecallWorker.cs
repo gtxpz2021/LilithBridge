@@ -159,8 +159,8 @@ internal sealed class SemanticRecallWorker : IDisposable
             var info=new ProcessStartInfo(_python){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
                 RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8,
                 WorkingDirectory=Path.GetDirectoryName(_script)!};
-            foreach(string arg in new[]{"-u",_script,"--model",_model,"--manifest",_manifest,"--index",_index})info.ArgumentList.Add(arg);
-            if(_testMode)info.ArgumentList.Add("--test-mode");
+            foreach(string arg in new[]{"-u",_script,"--model",_model,"--manifest",_manifest,"--index",_index})info.AddArgument(arg);
+            if(_testMode)info.AddArgument("--test-mode");
             info.Environment["PYTHONUTF8"]="1";info.Environment["HF_HUB_OFFLINE"]="1";info.Environment["HF_HUB_DISABLE_TELEMETRY"]="1";info.Environment["HF_HUB_DISABLE_IMPLICIT_TOKEN"]="1";
             _lifetime.Token.ThrowIfCancellationRequested();
             _process=Process.Start(info)??throw new IOException("semantic child could not start");
@@ -515,7 +515,7 @@ internal sealed class SemanticRecallWorker : IDisposable
     private void StopOwnedProcess()
     {
         foreach(var pair in _pending)if(_pending.TryRemove(pair.Key,out var c))c.TrySetException(new EndOfStreamException("owned semantic process stopped"));
-        try{if(_process is { HasExited:false } p)p.Kill(true);}catch{ }
+        try{if(_process is { HasExited:false } p)PortCompat.KillProcessTree(p);}catch{ }
     }
     public void Dispose()
     {

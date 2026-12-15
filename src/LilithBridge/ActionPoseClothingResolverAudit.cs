@@ -61,7 +61,7 @@ internal static class ActionPoseClothingResolverAudit
                 ? new object?[] { null }
                 : Enum.GetValues(clothingType).Cast<object?>().ToArray();
 
-            foreach (LilithActionType action in Enum.GetValues<LilithActionType>())
+            foreach (LilithActionType action in PortCompat.GetEnumValues<LilithActionType>())
             {
                 foreach (object? pose in poses)
                 {

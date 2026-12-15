@@ -290,7 +290,11 @@ internal static class B1ProjectionBudget
     private static int ParseBubbleChunkOrder(string version)
     {
         int colon = version.LastIndexOf(':');
+#if MONO
+        return colon >= 0 && int.TryParse(version.Substring(colon + 1),
+#else
         return colon >= 0 && int.TryParse(version.AsSpan(colon + 1),
+#endif
             System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int idx)
             ? idx : 0;
     }

@@ -18,7 +18,12 @@ internal sealed partial class BridgeController
     private long _lastSensoryBeatTicks;
     private readonly Dictionary<string, long> _lastSensoryReasonTicks = new(StringComparer.OrdinalIgnoreCase);
     private int _sensoryBeatStep;
+#if MONO
+    // Reference identity replaces the IL2CPP native TrackEntry pointer.
+    private object? _activeBeatTrackPtr;
+#else
     private IntPtr _activeBeatTrackPtr;
+#endif
     private string _pendingSilentNoticeAction = "";
     private string _pendingSilentNoticeReason = "";
     private readonly Queue<SensoryHostEvent> _pendingHostEvents = new();
@@ -96,7 +101,7 @@ internal sealed partial class BridgeController
         }
 
         var report = new SensoryHostReport(
-            Environment.ProcessId,
+            PortCompat.ProcessId,
             _cachedLilithRect,
             NativeStateInspector.IsSleeping,
             NativeStateInspector.IsNativeQuietForMod(),
@@ -131,13 +136,17 @@ internal sealed partial class BridgeController
 
     private void SyncBeatTimeScale(SensorySnapshot snap)
     {
-        if (_activeBeatTrackPtr == IntPtr.Zero)
+        if (_activeBeatTrackPtr == default)
             return;
         try
         {
             LilithStateManager? state = UnityEngine.Object.FindObjectOfType<LilithStateManager>(true);
             Spine.TrackEntry? current = state?.SkeletonAnimation?.AnimationState?.GetCurrent(0);
+#if MONO
+            if (current == null || !ReferenceEquals(current, _activeBeatTrackPtr))
+#else
             if (current == null || current.Pointer != _activeBeatTrackPtr)
+#endif
             {
                 _activeBeatTrackPtr = IntPtr.Zero;
                 return;
@@ -261,7 +270,11 @@ internal sealed partial class BridgeController
                         ?.SkeletonAnimation?.AnimationState?.GetCurrent(0);
                     if (entry != null && snap.BeatBpm >= 60.0)
                     {
+#if MONO
+                        _activeBeatTrackPtr = entry;
+#else
                         _activeBeatTrackPtr = entry.Pointer;
+#endif
                         entry.TimeScale = SensoryActionPacing.ComputeBeatTimeScale(snap.BeatBpm);
                     }
                 }
@@ -353,7 +366,7 @@ internal sealed partial class BridgeController
 
         try
         {
-            if (!OperatingSystem.IsWindows())
+            if (!PortCompat.IsWindows)
                 return true;
             int[]? rect = _cachedLilithRect;
             if (rect is not { Length: 4 })

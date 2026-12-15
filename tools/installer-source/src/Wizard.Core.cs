@@ -36,7 +36,7 @@ namespace LilithSetup
     public static class WizardCore
     {
         public const bool PreviewChannel = true;
-        public const int InstallerSchema = 19, SupportedConfigSchema = 1;
+        public const int InstallerSchema = 20, SupportedConfigSchema = 1;
         public static ReleaseUpdate CheckUpdate(CancellationToken cancel)
         {
             TrustedDownloads.UsePlatformTls();
@@ -81,11 +81,31 @@ namespace LilithSetup
             string stage = WizardProvisioning.PathIn(cache, "plugin-" + spec.Hash.Substring(0, 16));
             using (var zip = ZipFile.OpenRead(archive))
             {
-                foreach (string relative in new[] { "install-manifest.json", "payload/LilithBridge.dll" })
+                foreach (string relative in new[] { "install-manifest.json", "payload/LilithBridge.dll", "loader-files-mono5.json" })
                 {
                     string name = "setup/" + relative; var entries = zip.Entries.Where(e => e.FullName == name).ToArray();
                     SetupCore.Require(entries.Length == 1 && entries[0].Length > 0 && entries[0].Length < 8388608, "LBWIZ_RELEASE_PACKAGE_FORMAT_UNSUPPORTED");
                     byte[] bytes; using (var input = entries[0].Open()) using (var output = new MemoryStream()) { input.CopyTo(output); bytes = output.ToArray(); }
+                    string dest = WizardProvisioning.PathIn(stage, relative); Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    if (File.Exists(dest)) SetupCore.Require(SetupCore.FileHash(dest) == SetupCore.Hash(bytes), "LBWIZ_STAGED_RELEASE_CHANGED");
+                    else File.WriteAllBytes(dest, bytes);
+                }
+                foreach (string optional in new[] { "loader-files.json" })
+                {
+                    var entries = zip.Entries.Where(e => e.FullName == "setup/" + optional).ToArray();
+                    if (entries.Length != 1 || entries[0].Length <= 0 || entries[0].Length >= 8388608) continue;
+                    byte[] bytes; using (var input = entries[0].Open()) using (var output = new MemoryStream()) { input.CopyTo(output); bytes = output.ToArray(); }
+                    string dest = WizardProvisioning.PathIn(stage, optional); Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    if (File.Exists(dest)) SetupCore.Require(SetupCore.FileHash(dest) == SetupCore.Hash(bytes), "LBWIZ_STAGED_RELEASE_CHANGED");
+                    else File.WriteAllBytes(dest, bytes);
+                }
+                // Mono loader payload tree (36 files, target-relative). Staged together with the manifest
+                // so "check for updates" downloads contain everything the migration needs offline.
+                foreach (var entry in zip.Entries.Where(e => e.FullName.StartsWith("setup/payload/mono/", StringComparison.Ordinal) && !e.FullName.EndsWith("/", StringComparison.Ordinal)))
+                {
+                    string relative = entry.FullName.Substring("setup/".Length);
+                    SetupCore.Require(entry.Length > 0 && entry.Length < 33554432, "LBWIZ_RELEASE_PACKAGE_FORMAT_UNSUPPORTED");
+                    byte[] bytes; using (var input = entry.Open()) using (var output = new MemoryStream()) { input.CopyTo(output); bytes = output.ToArray(); }
                     string dest = WizardProvisioning.PathIn(stage, relative); Directory.CreateDirectory(Path.GetDirectoryName(dest));
                     if (File.Exists(dest)) SetupCore.Require(SetupCore.FileHash(dest) == SetupCore.Hash(bytes), "LBWIZ_STAGED_RELEASE_CHANGED");
                     else File.WriteAllBytes(dest, bytes);
@@ -147,33 +167,47 @@ namespace LilithSetup
             var running = System.Diagnostics.Process.GetProcessesByName("Lilith"); bool gameRunning = running.Length > 0; foreach (var process in running) process.Dispose();
             if (gameRunning) { result.State = "WaitingForExit"; result.Message = "所需插件包已准备。请正常退出游戏，再点“继续安装”；运行中的游戏文件不会替换。关闭此窗口后，下次会复用已核验下载。"; return result; }
             InstallerCore.RequireStopped();
-            var host = HostCapabilities.Inspect(game, Path.Combine(manifestRoot, "payload/LilithBridge.dll")); SetupCore.Require(host.BasicHost, "LBINSTALL_SELECT_CORRECT_LILITH_HOST_FIRST");
-            if (host.State == "NeedsLoader" && options.Loader)
+            bool mono = manifest.Runtime == "mono";
+            var host = HostCapabilities.Inspect(game, Path.Combine(manifestRoot, "payload/LilithBridge.dll"), manifest);
+            SetupCore.Require(host.BasicHost, "LBINSTALL_SELECT_CORRECT_LILITH_HOST_FIRST");
+            if (mono && host.Runtime == "Il2Cpp") throw new SetupException("LBWIZ_IL2CPP_GAME_REQUIRES_V051");
+            if (mono)
+            {
+                // The Mono loader is migrated together with the plugin install (old loader/plugin are
+                // archived in the same operation). Switching the loader alone would leave a broken
+                // new-loader + old-plugin combination, so a loader-only selection is refused.
+                SetupCore.Require(!(options.Loader && !options.Plugin), "LBWIZ_MONO_LOADER_REQUIRES_PLUGIN");
+            }
+            if (!mono && host.State == "NeedsLoader" && options.Loader)
             {
                 Say(report, "loader", "working", "准备游戏加载器（已有不同文件会保留并停止）", 10);
                 string archive = TrustedDownloads.Acquire(TrustedDownloads.Loader, cache, options.OfflineRoot, options.Network, transfer, cancel, package, "loader");
                 var preview = LoaderPreparation.PreviewZip(archive, game, Path.Combine(package, "loader-files.json")); SetupCore.Require(preview.Conflicts.Count == 0, "LBWIZ_LOADER_CONFLICT_EXISTING_FILES_PRESERVED");
                 cancel.ThrowIfCancellationRequested(); var installed = LoaderPreparation.ExecuteZip(preview.Plan);
-                SetupCore.Require(installed.State == "PendingFirstRun", "LBWIZ_LOADER_NOT_PREPARED"); host = HostCapabilities.Inspect(game, Path.Combine(manifestRoot, "payload/LilithBridge.dll"));
+                SetupCore.Require(installed.State == "PendingFirstRun", "LBWIZ_LOADER_NOT_PREPARED"); host = HostCapabilities.Inspect(game, Path.Combine(manifestRoot, "payload/LilithBridge.dll"), manifest);
             }
-            if (options.Plugin || options.Loader)
+            if ((options.Plugin || options.Loader) && !mono)
             {
                 bool changedConsole = ConsoleStartupSettings.Apply(game);
                 Say(report, "console", "done", changedConsole ? "已关闭启动日志控制台；其他加载器设置保持原样" : "启动日志控制台已关闭；文件日志设置保持原样", 19);
             }
-            Say(report, "loader", host.CanInstall ? "done" : "working", host.CanInstall ? "游戏运行文件检查通过" : "正在检查游戏接口", 20);
-            string wait = WaitForInterop(host,game,cache);
+            else if (mono && (options.Plugin || options.Loader))
+            {
+                Say(report, "console", "done", "Mono 加载器使用固定的 BepInEx 5 配置（控制台关闭）；其他设置保持原样", 19);
+            }
+            Say(report, "loader", host.CanInstall ? "done" : "working", host.CanInstall ? (mono ? "Mono 运行时与加载器检查通过" : "游戏运行文件检查通过") : "正在检查游戏接口", 20);
+            string wait = mono ? "" : WaitForInterop(host,game,cache);
             if (wait.Length != 0)
             {
                 Say(report,"loader","waiting",wait,20);
                 result.State="WaitingForGame"; result.Message=wait; return result;
             }
             SetupCore.Require(host.CanInstall, "LBINSTALL_HOST_" + host.State);
-            Say(report, "check", "done", host.InteropFresh ? "游戏接口检查通过" : "所需接口仍满足；加载器将在启动时按需刷新运行文件", 22);
+            Say(report, "check", "done", mono ? "Mono 运行时接口检查通过（无需 interop 生成）" : (host.InteropFresh ? "游戏接口检查通过" : "所需接口仍满足；加载器将在启动时按需刷新运行文件"), 22);
             cancel.ThrowIfCancellationRequested();
             if (options.Plugin)
             {
-                Say(report, "plugin", "working", "检查并安装插件，保留可回退备份", 25);
+                Say(report, "plugin", "working", mono ? "迁移加载器并安装插件，保留旧运行时与插件备份" : "检查并安装插件，保留可回退备份", 25);
                 var plan = InstallerCore.Inspect(manifest, game); var install = InstallerCore.Install(manifest, plan, true); result.PluginInstalled = install.Committed || install.NoChange;
             }
             CopyContext context = SetupCore.Inspect(game); result.DataRoot = context.DataRoot; Snapshot snapshot = SetupCore.ReadSnapshot(context.ConfigPath);
@@ -374,6 +408,9 @@ namespace LilithSetup
             if (code == "LBWIZ_HANDOFF_PROTOCOL_UNSUPPORTED") return "该发行需要新版安装器，但未提供受支持的安全交接信息。已保留核验后的包，当前插件与配置未替换；本次不能自动切换。";
             if (code.StartsWith("LBWIZ_HANDOFF_")) return "安装器切换尚未完成，原安装包仍可打开，插件和配置没有因切换而被替换。请保留检查代码：" + code;
             if (code.StartsWith("LBWIZ_OFFLINE_FILE_MISSING:")) return "离线包缺少文件：" + code.Substring(code.IndexOf(':') + 1) + "。可补齐离线包，或勾选联网下载后重试。";
+            if (code == "LBWIZ_IL2CPP_GAME_REQUIRES_V051") return "当前游戏仍是 IL2CPP 版本。v0.5.2-beta 只支持更新后的 Mono 版本：请继续使用 v0.5.1 安装器，或等 Steam 把游戏更新为 Mono 后再运行本安装器。本次没有安装/替换任何文件。";
+            if (code == "LBWIZ_MONO_LOADER_REQUIRES_PLUGIN") return "在 Mono 游戏上加载器迁移与插件安装是一起的：旧插件会被归档到加载器迁移备份，必须同时安装新版插件。请勾选插件（或不要单独切换加载器）。";
+            if (code.StartsWith("LBWIZ_MONO_") || code.StartsWith("LBWIZ_LOADER_")) return InstallerCore.Explain(error);
             return InstallerCore.Explain(error) + "\r\n已完成的组件会保留。重新开始会先检查；配置只在最后核验后提交。";
         }
     }

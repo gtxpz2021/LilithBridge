@@ -152,7 +152,7 @@ internal static partial class MemorySemantics
         internal bool Relevant => Similarity >= MinRecallSimilarity
             && (Overlap >= MinRecallOverlap || Similarity >= 0.5);
     }
-    internal static MatchingResult CompareMatchingTokens(IReadOnlySet<string> a, IReadOnlySet<string> b)
+    internal static MatchingResult CompareMatchingTokens(ISet<string> a, ISet<string> b)
     {
         int overlap = 0;
         var (small, large) = a.Count <= b.Count ? (a, b) : (b, a);

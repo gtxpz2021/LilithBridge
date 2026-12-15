@@ -18,7 +18,7 @@ internal sealed class RequestWaitStatus
     private int _active, _retrying, _begun, _preparing;
     private string _streamPhase="";
     private int _streamChars;
-    public RequestWaitStatus(Func<long>? clock = null) => _clock = clock ?? (() => Environment.TickCount64);
+    public RequestWaitStatus(Func<long>? clock = null) => _clock = clock ?? (() => PortCompat.TickCount64);
     public bool IsActive => Volatile.Read(ref _active) != 0;
     public void Begin()
     {

@@ -35,7 +35,7 @@ internal static class FinalOutboundObservation
 
     internal static string NormalizeMode(string? mode) => mode?.Trim().ToLowerInvariant() is "manifest" or "body"
         ? mode.Trim().ToLowerInvariant() : "off";
-    internal static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(value))).ToLowerInvariant();
+    internal static string Hash(string value) => PortCompat.ToHexString(PortCompat.Sha256(Utf8.GetBytes(value))).ToLowerInvariant();
     // Identity fields are program-owned. Unexpected values are represented by
     // hash rather than being allowed to smuggle arbitrary text into a manifest.
     internal static string Identity(string? value) => string.IsNullOrEmpty(value) ? "" : value.Length <= 160

@@ -1,0 +1,19 @@
+<Project>
+  <!--
+    LilithBridge has two build projects that share this folder's source tree:
+
+      LilithBridge.csproj        IL2CPP / BepInEx 6 / net6.0   (original project, unchanged)
+      LilithBridge.Mono.csproj   Mono  / BepInEx 5 / net472    (MONO symbol)
+
+    MSBuild defaults both projects to the same obj\ folder, which makes their NuGet
+    restore assets and generated AssemblyInfo files overwrite each other. Give the
+    Mono project its own intermediate directory. Output directories already differ
+    by target framework (bin\Release\net6.0 vs bin\Release\net472).
+
+    This file is imported by Microsoft.Common.props before BaseIntermediateOutputPath
+    gets its default, so the value below is honoured by restore and build.
+  -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'LilithBridge.Mono'">
+    <BaseIntermediateOutputPath>obj\Mono\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

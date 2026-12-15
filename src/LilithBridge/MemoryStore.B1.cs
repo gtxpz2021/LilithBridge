@@ -180,7 +180,7 @@ internal sealed partial class MemoryStore
     // Fault seam used by isolated tests, never configured by product inputs.
     internal Action<string>? B1SaveFault { get; set; }
     private string B1Path => Path.Combine(_root, B1File);
-    internal static string B1Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    internal static string B1Hash(string text) => PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(text)));
 
     private B1Document? LoadB1(bool force = false) => ReadB1Storage(force);
 

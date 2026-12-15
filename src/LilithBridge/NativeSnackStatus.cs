@@ -41,10 +41,14 @@ internal static class NativeSnackStatus
         {
             MethodInfo? method = controller.GetType().GetMethod(
                 methodName,
+#if MONO
+                BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+#else
                 BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+#endif
             if (method == null)
                 return false;
-            object? result = method.Invoke(controller, arguments);
+            object? result = method.Invoke(method.IsStatic ? null : controller, arguments);
             return result is bool value && value;
         }
         catch

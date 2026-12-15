@@ -39,13 +39,22 @@ internal sealed partial class MemoryStore
     private static bool ValidGeneratedKey(string key)
     {
         if (key == null || key.Length != 74 || !key.StartsWith("generated/", StringComparison.Ordinal)) return false;
+#if MONO
+        for (int i = 10; i < key.Length; i++)
+        {
+            char c = key[i];
+            if (c is not ((>= '0' and <= '9') or (>= 'a' and <= 'f')))
+                return false;
+        }
+#else
         foreach (char c in key.AsSpan(10))
             if (c is not ((>= '0' and <= '9') or (>= 'a' and <= 'f')))
                 return false;
+#endif
         return true;
     }
     private string GeneratedPath(string key, string extension) => Path.Combine(GeneratedRepliesDirectory, key[10..] + extension);
-    private static string GeneratedHash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    private static string GeneratedHash(byte[] bytes) => PortCompat.ToHexString(PortCompat.Sha256(bytes)).ToLowerInvariant();
 
     // Call before Clean/rewrite. Only ApiResult.Text is accepted; provider raw
     // responses, transport buffers and ReasoningContent are never inspected.
@@ -202,7 +211,7 @@ internal sealed partial class MemoryStore
         {
             using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             { file.Write(bytes,0,bytes.Length); file.Flush(true); }
-            File.Move(temporary,path,overwrite);
+            PortCompat.MoveFile(temporary, path, overwrite);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
@@ -226,8 +235,13 @@ internal sealed partial class MemoryStore
         byte[] metadataBytes = File.ReadAllBytes(GeneratedPath(key,".json"));
         byte[] bytes = File.ReadAllBytes(GeneratedPath(key,".body.txt"));
         if (_generatedReadCache.TryGetValue(key, out var cached)
+#if MONO
+            && PortCompat.BytesEqual(metadataBytes, cached.MetadataBytes)
+            && PortCompat.BytesEqual(bytes, cached.BodyBytes))
+#else
             && metadataBytes.AsSpan().SequenceEqual(cached.MetadataBytes)
             && bytes.AsSpan().SequenceEqual(cached.BodyBytes))
+#endif
         {
             // Canonical links depend on another live file version. Revalidate
             // that link even when this record's own bytes are unchanged.

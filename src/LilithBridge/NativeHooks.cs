@@ -6,6 +6,18 @@ using HarmonyLib;
 
 namespace LilithBridge;
 
+#if MONO
+// Mono game signatures use managed collections/delegates; IL2CPP interop used
+// the generated Il2CppSystem equivalents.
+using StringOptions = System.Collections.Generic.IReadOnlyList<string>;
+using EntryOptions = System.Collections.Generic.IReadOnlyList<PlayerLineEntry>;
+using ButtonTextFunc = System.Func<int, string>;
+#else
+using StringOptions = Il2CppSystem.Collections.Generic.IReadOnlyList<string>;
+using EntryOptions = Il2CppSystem.Collections.Generic.IReadOnlyList<PlayerLineEntry>;
+using ButtonTextFunc = Il2CppSystem.Func<int, string>;
+#endif
+
 /// <summary>
 /// Observes the original player-line UI and shields native mouse polling only
 /// while our input hit area or modal UI owns it. Normal native interactions,
@@ -83,8 +95,8 @@ internal static class NativeHooks
     }
 
     private static readonly object OptionLock = new();
-    private static Il2CppSystem.Collections.Generic.IReadOnlyList<string>? _textOptions;
-    private static Il2CppSystem.Collections.Generic.IReadOnlyList<PlayerLineEntry>? _entryOptions;
+    private static StringOptions? _textOptions;
+    private static EntryOptions? _entryOptions;
     private static readonly List<string> ButtonTexts = new();
     private static float _snackMenuPoseHoldUntil = -1f;
 
@@ -116,7 +128,16 @@ internal static class NativeHooks
         private static bool Prefix(CharacterInteractionHandler __instance)
         {
             if (BridgeController.Instance?.BlocksNativePointerInput != true) return true;
+#if MONO
+            // Private game fields stay private at runtime (publicizing fields on
+            // MonoBehaviours corrupts Unity serialization); read them via cached
+            // FieldInfo so the compiled assembly has no field member refs.
+            bool pressed = MonoPrivateFields.Get<bool>(__instance, MonoPrivateFields.IsPressed);
+            bool dragging = MonoPrivateFields.Get<bool>(__instance, MonoPrivateFields.IsDragging);
+            if (pressed || dragging) __instance.CancelCurrentInteraction();
+#else
             if (__instance._isPressed || __instance._isDragging) __instance.CancelCurrentInteraction();
+#endif
             return false;
         }
     }
@@ -128,7 +149,13 @@ internal static class NativeHooks
         {
             try
             {
+#if MONO
+                bool pressed = MonoPrivateFields.Get<bool>(__instance, MonoPrivateFields.IsPressed);
+                bool pressHit = MonoPrivateFields.Get<UnityEngine.RaycastHit2D>(__instance, MonoPrivateFields.PressHit);
+                if (__instance != null && (pressed || pressHit))
+#else
                 if (__instance != null && (__instance._isPressed || __instance._pressHit))
+#endif
                     BridgeController.Instance?.NotifyDirectCharacterInteraction();
             }
             catch
@@ -146,7 +173,12 @@ internal static class NativeHooks
             try
             {
                 var bridge = BridgeController.Instance;
+#if MONO
+                // FileDropReceiver.DropEvent is a struct in the Mono game build.
+                if (bridge == null)
+#else
                 if (bridge == null || __0 == null)
+#endif
                     return true;
                 if (!bridge.IsInputListening && StashWindow.IsOpen)
                     return true;
@@ -367,7 +399,7 @@ internal static class NativeHooks
     [HarmonyPatch(typeof(PlayerLineController), nameof(PlayerLineController.ShowOptions))]
     private static class StringOptionsPatch
     {
-        private static void Prefix(Il2CppSystem.Collections.Generic.IReadOnlyList<string> options)
+        private static void Prefix(StringOptions options)
         {
             SetTextOptions(options);
         }
@@ -376,7 +408,7 @@ internal static class NativeHooks
     [HarmonyPatch(typeof(PlayerLineController), nameof(PlayerLineController.ShowEntryOptions))]
     private static class EntryOptionsPatch
     {
-        private static void Prefix(Il2CppSystem.Collections.Generic.IReadOnlyList<PlayerLineEntry> entries)
+        private static void Prefix(EntryOptions entries)
         {
             SetEntryOptions(entries);
         }
@@ -385,7 +417,7 @@ internal static class NativeHooks
     [HarmonyPatch(typeof(PlayerLineController), "SetEntryContents")]
     private static class EntryContentsPatch
     {
-        private static void Prefix(Il2CppSystem.Collections.Generic.IReadOnlyList<PlayerLineEntry> entries)
+        private static void Prefix(EntryOptions entries)
         {
             SetEntryOptions(entries);
         }
@@ -394,7 +426,7 @@ internal static class NativeHooks
     [HarmonyPatch(typeof(PlayerLineController), "SetButtonContents")]
     private static class ButtonContentsPatch
     {
-        private static void Prefix(int showCount, Il2CppSystem.Func<int, string> getText)
+        private static void Prefix(int showCount, ButtonTextFunc getText)
         {
             SetButtonTexts(showCount, getText);
         }
@@ -562,7 +594,7 @@ internal static class NativeHooks
         }
     }
 
-    private static void SetTextOptions(Il2CppSystem.Collections.Generic.IReadOnlyList<string> options)
+    private static void SetTextOptions(StringOptions options)
     {
         lock (OptionLock)
         {
@@ -573,7 +605,7 @@ internal static class NativeHooks
         LogShownOptions("text", options);
     }
 
-    private static void SetEntryOptions(Il2CppSystem.Collections.Generic.IReadOnlyList<PlayerLineEntry> entries)
+    private static void SetEntryOptions(EntryOptions entries)
     {
         lock (OptionLock)
         {
@@ -593,7 +625,7 @@ internal static class NativeHooks
             for (int i = 0; i < count; i++)
             {
                 string? label = kind == "text"
-                    ? TryGetString(options as Il2CppSystem.Collections.Generic.IReadOnlyList<string> ?? null, i)
+                    ? TryGetString(options as StringOptions ?? null, i)
                     : TryGetEntryText(options, i);
                 if (!string.IsNullOrWhiteSpace(label))
                     labels.Add(label);
@@ -611,7 +643,7 @@ internal static class NativeHooks
         }
     }
 
-    private static void SetButtonTexts(int showCount, Il2CppSystem.Func<int, string> getText)
+    private static void SetButtonTexts(int showCount, ButtonTextFunc getText)
     {
         var labels = new List<string>();
         try
@@ -738,18 +770,27 @@ internal static class NativeHooks
     {
         if (list == null)
             return null;
+#if MONO
+        if (list is StringOptions textListMono
+            && index >= 0 && index < textListMono.Count)
+            return textListMono[index];
+        if (list is EntryOptions entryListMono
+            && index >= 0 && index < entryListMono.Count)
+            return entryListMono[index];
+#else
         if (list is Il2CppSystem.Collections.Generic.List<string> textList
             && index >= 0 && index < textList.Count)
             return textList[index];
-        if (list is Il2CppSystem.Collections.Generic.IReadOnlyList<string> textList2
+        if (list is StringOptions textList2
             && index >= 0 && index < TryGetCount(textList2))
             return textList2[index];
         if (list is Il2CppSystem.Collections.Generic.List<PlayerLineEntry> entryList
             && index >= 0 && index < entryList.Count)
             return entryList[index];
-        if (list is Il2CppSystem.Collections.Generic.IReadOnlyList<PlayerLineEntry> entryList2
+        if (list is EntryOptions entryList2
             && index >= 0 && index < TryGetCount(entryList2))
             return entryList2[index];
+#endif
         try
         {
             var method = list.GetType().GetMethod("get_Item")
@@ -763,7 +804,7 @@ internal static class NativeHooks
     }
 
     private static string? TryGetString(
-        Il2CppSystem.Collections.Generic.IReadOnlyList<string>? options,
+        StringOptions? options,
         int index)
     {
         int count = TryGetCount(options);
@@ -783,10 +824,17 @@ internal static class NativeHooks
     {
         if (list == null)
             return -1;
+#if MONO
+        if (list is StringOptions textListMono)
+            return textListMono.Count;
+        if (list is EntryOptions entryListMono)
+            return entryListMono.Count;
+#else
         if (list is Il2CppSystem.Collections.Generic.List<string> textList)
             return textList.Count;
         if (list is Il2CppSystem.Collections.Generic.List<PlayerLineEntry> entryList)
             return entryList.Count;
+#endif
         try
         {
             int count = Convert.ToInt32(list.GetType().GetProperty("Count")?.GetValue(list));
@@ -805,7 +853,7 @@ internal static class NativeHooks
         }
     }
 
-    private static string? InvokeFunc(Il2CppSystem.Func<int, string> callback, int index)
+    private static string? InvokeFunc(ButtonTextFunc callback, int index)
     {
         try
         {

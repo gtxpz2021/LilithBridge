@@ -59,7 +59,7 @@ internal static class InitiativeSource
         string? sensoryProactiveKind,
         string? sensoryProactiveReason,
         string? sensoryInterruptCost,
-        IReadOnlySet<string>? suppressedKinds,
+        ISet<string>? suppressedKinds,
         double secondsSinceLastInteraction = -1)
     {
         var candidates = new List<InitiativeCandidate>();

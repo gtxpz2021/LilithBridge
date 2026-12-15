@@ -133,7 +133,7 @@ internal sealed partial class DeepSeekClient
                     request_id = request.Id, tool_call_id = call.Id, source_user_event_id = request.UserEventId,
                     tool = WorkReferenceToolName, status, reason, can_rephrase = canRephrase,
                     archive_sha256 = archiveDigest,
-                    query_sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(call.WorkQuery))),
+                    query_sha256 = PortCompat.ToHexString(PortCompat.Sha256(System.Text.Encoding.UTF8.GetBytes(call.WorkQuery))),
                     query_chars = call.WorkQuery.Length, material_chars = materialChars,
                     result_chars = result.Length, duplicate_body = duplicateBody,
                     selected_sources = WorkReferenceSourceLocators(material),

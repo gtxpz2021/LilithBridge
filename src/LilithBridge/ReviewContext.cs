@@ -306,15 +306,15 @@ internal static class ReviewContext
     /// <summary>Short label for one supplied past-thought entry; not a record id.</summary>
     public static string PriorShortId(string requestId, string userEventId)
     {
-        byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes((userEventId ?? "") + "|" + (requestId ?? "")));
-        return "t:" + Convert.ToHexString(bytes).ToLowerInvariant()[..6];
+        byte[] bytes = PortCompat.Sha256(Encoding.UTF8.GetBytes((userEventId ?? "") + "|" + (requestId ?? "")));
+        return "t:" + PortCompat.ToHexString(bytes).ToLowerInvariant()[..6];
     }
 
     public static string ShortId(MemoryTurn turn)
     {
         string prefix = turn.Role == "user" ? "u" : "a";
-        byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(turn.EventId ?? ""));
-        return prefix + ":" + Convert.ToHexString(bytes).ToLowerInvariant()[..6];
+        byte[] bytes = PortCompat.Sha256(Encoding.UTF8.GetBytes(turn.EventId ?? ""));
+        return prefix + ":" + PortCompat.ToHexString(bytes).ToLowerInvariant()[..6];
     }
 
     public static string Clean(string? text) => (text ?? "").Replace("\r", " ").Replace("\n", " ").Trim();

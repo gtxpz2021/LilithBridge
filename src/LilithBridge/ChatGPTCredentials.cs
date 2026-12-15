@@ -38,7 +38,7 @@ internal static class ChatGPTCredentials
     {
         string directory=DirectoryFor(root);DataPaths.EnsureNoReparseAncestors(Path.GetFullPath(directory));
         Directory.CreateDirectory(directory);
-        if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("ChatGPT credentials require current-user Windows protection");
+        if(!PortCompat.IsWindows)throw new PlatformNotSupportedException("ChatGPT credentials require current-user Windows protection");
         var owner=WindowsIdentity.GetCurrent().User??throw new InvalidOperationException("Missing Windows user");
         var access=new DirectorySecurity();access.SetAccessRuleProtection(true,false);
         access.AddAccessRule(new FileSystemAccessRule(owner,FileSystemRights.FullControl,

@@ -135,44 +135,44 @@ internal sealed class SpeechToTextWorker : IDisposable
                 StandardErrorEncoding = Encoding.UTF8,
                 WorkingDirectory = Path.GetDirectoryName(_script) ?? Path.GetDirectoryName(_python) ?? "."
             };
-            info.ArgumentList.Add("-u");
-            info.ArgumentList.Add(_script);
+            info.AddArgument("-u");
+            info.AddArgument(_script);
             if (!_fakeAsr)
             {
-                info.ArgumentList.Add("--model");
-                info.ArgumentList.Add(_model);
+                info.AddArgument("--model");
+                info.AddArgument(_model);
                 if (!string.IsNullOrEmpty(_manifest) && File.Exists(_manifest))
                 {
-                    info.ArgumentList.Add("--manifest");
-                    info.ArgumentList.Add(_manifest);
+                    info.AddArgument("--manifest");
+                    info.AddArgument(_manifest);
                 }
             }
             if (!string.IsNullOrEmpty(_vadModel) && File.Exists(_vadModel))
             {
-                info.ArgumentList.Add("--vad-model");
-                info.ArgumentList.Add(_vadModel);
+                info.AddArgument("--vad-model");
+                info.AddArgument(_vadModel);
             }
-            info.ArgumentList.Add("--language");
-            info.ArgumentList.Add(_language);
+            info.AddArgument("--language");
+            info.AddArgument(_language);
             if (!_useItn)
-                info.ArgumentList.Add("--no-itn");
-            info.ArgumentList.Add("--num-threads");
-            info.ArgumentList.Add(_numThreads.ToString());
-            info.ArgumentList.Add("--partial-interval-ms");
-            info.ArgumentList.Add(_partialIntervalMs.ToString());
-            info.ArgumentList.Add("--max-duration-seconds");
-            info.ArgumentList.Add(_maxDurationSeconds.ToString());
+                info.AddArgument("--no-itn");
+            info.AddArgument("--num-threads");
+            info.AddArgument(_numThreads.ToString());
+            info.AddArgument("--partial-interval-ms");
+            info.AddArgument(_partialIntervalMs.ToString());
+            info.AddArgument("--max-duration-seconds");
+            info.AddArgument(_maxDurationSeconds.ToString());
             if (!_builtinLexicon)
-                info.ArgumentList.Add("--no-builtin-lexicon");
+                info.AddArgument("--no-builtin-lexicon");
             if (_replacementsB64.Length > 0)
             {
-                info.ArgumentList.Add("--replacements-b64");
-                info.ArgumentList.Add(_replacementsB64);
+                info.AddArgument("--replacements-b64");
+                info.AddArgument(_replacementsB64);
             }
             if (_testMode)
-                info.ArgumentList.Add("--test-mode");
+                info.AddArgument("--test-mode");
             if (_fakeAsr)
-                info.ArgumentList.Add("--fake-asr");
+                info.AddArgument("--fake-asr");
 
             info.Environment["PYTHONUTF8"] = "1";
             info.Environment["OMP_NUM_THREADS"] = _numThreads.ToString();
@@ -421,7 +421,7 @@ internal sealed class SpeechToTextWorker : IDisposable
                 {
                 }
                 if (!p.HasExited)
-                    p.Kill(entireProcessTree: true);
+                    PortCompat.KillProcessTree(p);
             }
         }
         catch

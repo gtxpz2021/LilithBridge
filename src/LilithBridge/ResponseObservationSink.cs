@@ -41,7 +41,7 @@ internal static class ResponseObservationSink
         int length = Math.Min(full.Length, MaxTextChars);
         if (truncated && length > 0 && char.IsHighSurrogate(full[length - 1])) length--;
         return new(state, full[..length], full.Length,
-            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(full))), truncated);
+            PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(full))), truncated);
     }
 
     private static int CountImages(JsonElement request)

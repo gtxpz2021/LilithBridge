@@ -389,7 +389,7 @@ internal sealed partial class MemoryStore
     }
 
     private DaySourceDependency DayDependency(string kind, MemoryTurn t) => new(kind, t.EventId,
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
         {
             t.EventId, t.Revision, t.Text, t.Role, t.Origin, t.Kind, t.DeliveryState,
             t.SourceEventId, t.Timestamp, t.SessionId, t.Sequence,
@@ -518,7 +518,7 @@ internal sealed partial class MemoryStore
     }
 
     private DaySourceDependency DayDependencyWithCorrections(string kind, MemoryTurn t, IReadOnlyList<MemoryTurn> corrections) => new(kind, t.EventId,
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
         {
             t.EventId, t.Revision, t.Text, t.Role, t.Origin, t.Kind, t.DeliveryState,
             t.SourceEventId, t.Timestamp, t.SessionId, t.Sequence,

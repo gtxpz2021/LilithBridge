@@ -39,7 +39,7 @@ internal static class NativeActionInventory
         int ambientCount = 0;
         int currentPoseUsableCount = 0;
 
-        foreach (LilithActionType action in Enum.GetValues<LilithActionType>())
+        foreach (LilithActionType action in PortCompat.GetEnumValues<LilithActionType>())
         {
             string name = action.ToString();
             bool catalogExists = ActionCatalog.TryParseAction(name) == action;

@@ -50,7 +50,7 @@ internal sealed partial class MemoryStore
             Directory.CreateDirectory(_root);
             string temp = ReflectionDeliveryPath + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(ReflectionDeliveries().Values.OrderBy(r => r.UserId, StringComparer.Ordinal)));
-            File.Move(temp, ReflectionDeliveryPath, true);
+            PortCompat.MoveFile(temp, ReflectionDeliveryPath, true);
             return true;
         }
         catch (Exception error)

@@ -2633,7 +2633,7 @@ internal sealed partial class BridgeController : MonoBehaviour
             // TryRecord so nothing here can reach the reply path.
             if (_config.ClaimObservationEnabled)
             {
-                long startedAt = Environment.TickCount64;
+                long startedAt = PortCompat.TickCount64;
                 bool requiresCheck = matches == 0;
                 ClaimObservation.TryRecord(
                     enabled: true,
@@ -2644,7 +2644,7 @@ internal sealed partial class BridgeController : MonoBehaviour
                     best: best,
                     matches: matches,
                     requiresCheck: requiresCheck,
-                    elapsedMs: Environment.TickCount64 - startedAt);
+                    elapsedMs: PortCompat.TickCount64 - startedAt);
             }
         }
         catch

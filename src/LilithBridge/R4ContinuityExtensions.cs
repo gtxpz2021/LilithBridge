@@ -28,7 +28,7 @@ internal static class PersonaSourceDiagnostics
     internal static string ComputeSha256Hex(string text)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(text ?? "");
-        return Convert.ToHexString(SHA256.HashData(bytes));
+        return PortCompat.ToHexString(PortCompat.Sha256(bytes));
     }
 
     internal static void RecordResolution(
@@ -180,7 +180,7 @@ internal static class PrivateLineSourceGuard
             using var stream = File.OpenRead(full);
             if (stream.Length > LilithRoomSandbox.MaxReadImageBytes) return "error";
             using var sha = SHA256.Create();
-            return Convert.ToHexString(sha.ComputeHash(stream));
+            return PortCompat.ToHexString(sha.ComputeHash(stream));
         }
         catch
         {
@@ -279,7 +279,7 @@ internal static class PersistedSelfDraftStore
             };
             string tmp = path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(payload, DialogueMaterialEnvelope.DataJson), Encoding.UTF8);
-            File.Move(tmp, path, true);
+            PortCompat.MoveFile(tmp, path, true);
             return true;
         }
         catch
@@ -439,7 +439,7 @@ internal sealed class SealedEncounterWorkspace
         Directory.CreateDirectory(BaseDir);
         string tmp = LedgerPath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(doc, DialogueMaterialEnvelope.DataJson), Encoding.UTF8);
-        File.Move(tmp, LedgerPath, true);
+        PortCompat.MoveFile(tmp, LedgerPath, true);
     }
 
     internal SealedTextEnvelopeMeta StageSealedText(string name, string body, DateTimeOffset? atUtc = null)
@@ -890,7 +890,7 @@ internal static class SystemInterventionInspector
         var path = Path.Combine(dataRoot, ObjectionsFileName);
         var tmp = path + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(rows, DialogueMaterialEnvelope.DataJson), Encoding.UTF8);
-        File.Move(tmp, path, true);
+        PortCompat.MoveFile(tmp, path, true);
     }
 
     // Store only a pointer to actual player speech. Do not infer a verdict,

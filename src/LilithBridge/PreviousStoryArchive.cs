@@ -73,7 +73,7 @@ internal static partial class PreviousStoryArchive
                 if (read == 0) throw new InvalidDataException();
                 offset += read;
             }
-            digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            digest = PortCompat.ToHexString(PortCompat.Sha256(bytes)).ToLowerInvariant();
             if (TryCachedCollection(path, digest, out entries, out reason)) return true;
             string[] lines = new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF').Split('\n');
             string first = lines.FirstOrDefault(line => !string.IsNullOrWhiteSpace(line)) ?? throw new InvalidDataException();

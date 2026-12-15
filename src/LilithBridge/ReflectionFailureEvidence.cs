@@ -74,7 +74,7 @@ internal static class ReflectionFailureEvidence
         catch { /* Even hash/probe/allocation/sink faults cannot change the parser outcome. */ }
     }
 
-    private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    private static string Hash(byte[] bytes) => PortCompat.ToHexString(PortCompat.Sha256(bytes)).ToLowerInvariant();
 
     private static object Structure(byte[] bytes, long? line, long? column)
     {

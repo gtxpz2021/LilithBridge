@@ -1,0 +1,161 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    LilithBridge Mono build (Unity 2021.3.x Mono runtime, BepInEx 5.4.23.6).
+
+    This project shares the *.cs files in this folder with LilithBridge.csproj (the
+    original IL2CPP / BepInEx 6 / net6.0 project). The MONO symbol selects the Mono
+    code paths (#if MONO) and the four Mono*.cs compatibility helpers. The IL2CPP
+    project is kept as-is; see Directory.Build.props for the obj\ isolation.
+
+    All external inputs are parameters/env vars; no machine-specific or lab path is
+    baked in. Defaults (documented in MONO-INTEGRATION-REPORT.md):
+
+      GameDir          ($(LILITH_GAME_DIR))          game install root; default: none (required)
+      GameManagedDir   ($(LILITH_GAME_MANAGED_DIR))  default: $(GameDir)\Lilith_Data\Managed
+      BepInEx5Dir      ($(LILITH_BEPINEX5_DIR))      extracted BepInEx 5 root (contains BepInEx\core)
+                                                     default: $(GameDir)
+      CorlibsDir       ($(LILITH_CORLIBS_DIR))       official 2021.3.45 full BCL overlay
+                                                     default: $(BepInEx5Dir)\BepInEx\unstripped_corlib
+      PublicizedDir    ($(LILITH_PUBLICIZED_DIR))    publicized reference copies of game assemblies
+                                                     default: $(GameDir)\BepInEx\publicized
+
+    Example (paths are examples only, override for your machine):
+      dotnet build LilithBridge.Mono.csproj -c Release ^
+        -p:GameDir=C:\Games\The NOexistenceN of Lilith ^
+        -p:BepInEx5Dir=C:\deps\bepinex5 ^
+        -p:CorlibsDir=C:\deps\corlibs-2021.3.45 ^
+        -p:PublicizedDir=C:\build\publicized-refs
+
+    tools\Build-Mono.ps1 wraps this and accepts the same inputs as named parameters.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>LilithBridge</AssemblyName>
+    <RootNamespace>LilithBridge</RootNamespace>
+    <!--
+      Release version: keep the Mono [BepInPlugin] numeric (System.Version on
+      BepInEx 5, e.g. "0.5.2", not "0.5.2-beta") whenever this changes.
+    -->
+    <Version>0.5.2-beta</Version>
+    <AssemblyVersion>0.5.2.0</AssemblyVersion>
+    <FileVersion>0.5.2.0</FileVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>Lilith Native Bridge</Product>
+    <DefineConstants>$(DefineConstants);MONO</DefineConstants>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <AppendTargetFrameworkToOutputPath>true</AppendTargetFrameworkToOutputPath>
+    <NoWarn>$(NoWarn);CS1701;CS1702;NU1701</NoWarn>
+    <!--
+      Compile against the game's own Mono BCL (Unity 2021.3 Mono mscorlib 4.x) instead
+      of .NET Framework 4.7.2 reference assemblies. The game BCL already exposes
+      Span/Index/Range/Math.Clamp/IsFinite/HashCode/MathF/string.Replace(StringComparison),
+      so those need no polyfills.
+    -->
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+    <EnableFrameworkPathOverride>true</EnableFrameworkPathOverride>
+    <NoStdLib>true</NoStdLib>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- Inputs: explicit -p: takes precedence, then the LILITH_* environment variable, then the derived default. -->
+    <GameDir Condition="'$(GameDir)' == ''">$(LILITH_GAME_DIR)</GameDir>
+    <GameManagedDir Condition="'$(GameManagedDir)' == ''">$(LILITH_GAME_MANAGED_DIR)</GameManagedDir>
+    <GameManagedDir Condition="'$(GameManagedDir)' == '' and '$(GameDir)' != ''">$(GameDir)\Lilith_Data\Managed</GameManagedDir>
+
+    <BepInEx5Dir Condition="'$(BepInEx5Dir)' == ''">$(LILITH_BEPINEX5_DIR)</BepInEx5Dir>
+    <BepInEx5Dir Condition="'$(BepInEx5Dir)' == '' and '$(GameDir)' != ''">$(GameDir)</BepInEx5Dir>
+    <BepInExRuntimeDir Condition="'$(BepInExRuntimeDir)' == '' and '$(BepInEx5Dir)' != ''">$(BepInEx5Dir)\BepInEx</BepInExRuntimeDir>
+    <BepInExCoreDir>$(BepInExRuntimeDir)\core</BepInExCoreDir>
+
+    <CorlibsDir Condition="'$(CorlibsDir)' == ''">$(LILITH_CORLIBS_DIR)</CorlibsDir>
+    <CorlibsDir Condition="'$(CorlibsDir)' == '' and '$(BepInExRuntimeDir)' != ''">$(BepInExRuntimeDir)\unstripped_corlib</CorlibsDir>
+
+    <PublicizedDir Condition="'$(PublicizedDir)' == ''">$(LILITH_PUBLICIZED_DIR)</PublicizedDir>
+    <PublicizedDir Condition="'$(PublicizedDir)' == '' and '$(GameDir)' != ''">$(GameDir)\BepInEx\publicized</PublicizedDir>
+
+    <!-- The compiler's core library search path is the game's Managed folder, matching the runtime. -->
+    <FrameworkPathOverride>$(GameManagedDir)</FrameworkPathOverride>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="bin\**\*.cs" />
+    <Compile Remove="obj\**\*.cs" />
+    <Compile Remove="api-client-test\**\*.cs" />
+    <None Remove="api-client-test\**" />
+    <None Remove="PREVIOUS_GAME_STORY.md" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Text.Json" Version="6.0.10" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Base class library: game mscorlib + unstripped System/System.Core from the BCL
+         overlay (matching the runtime unstripped_corlib overlay), plus System.Net.Http
+         which is not shipped in Lilith_Data\Managed but is required by the transport. -->
+    <Reference Include="mscorlib"><HintPath>$(GameManagedDir)\mscorlib.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System"><HintPath>$(CorlibsDir)\System.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Core"><HintPath>$(CorlibsDir)\System.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Net.Http"><HintPath>$(CorlibsDir)\System.Net.Http.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Xml"><HintPath>$(GameManagedDir)\System.Xml.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Xml.Linq"><HintPath>$(GameManagedDir)\System.Xml.Linq.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Runtime.Serialization"><HintPath>$(GameManagedDir)\System.Runtime.Serialization.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Numerics"><HintPath>$(GameManagedDir)\System.Numerics.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Data"><HintPath>$(GameManagedDir)\System.Data.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Configuration"><HintPath>$(GameManagedDir)\System.Configuration.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Drawing"><HintPath>$(GameManagedDir)\System.Drawing.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Mono.Security"><HintPath>$(GameManagedDir)\Mono.Security.dll</HintPath><Private>false</Private></Reference>
+
+    <!-- BepInEx 5.4.23.6 loader/plugin API and HarmonyX. (BepInEx 6 Mono be.769 was
+         rejected by runtime-probe: preloader dies in CecilILGenerator.) -->
+    <Reference Include="BepInEx"><HintPath>$(BepInExCoreDir)\BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(BepInExCoreDir)\0Harmony.dll</HintPath><Private>false</Private></Reference>
+
+    <!-- Only game assemblies that need wider visibility are compiled from the
+         publicized copies; the runtime publicizer publicizes methods/properties/types
+         only (never private instance fields; see MonoPrivateFields.cs). -->
+    <Reference Include="Assembly-CSharp"><HintPath>$(PublicizedDir)\Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Assembly-CSharp-firstpass"><HintPath>$(PublicizedDir)\Assembly-CSharp-firstpass.dll</HintPath><Private>false</Private></Reference>
+
+    <!-- UnityEngine, TMP, UI, spine and BehaviorDesigner use the game's own stripped
+         modules with natural visibility. The full 2021.3.45 UnityEngine overlay breaks
+         TMP at runtime (GetDataWidth vs GetScriptWidth); the six stripped APIs are
+         adapted in source. Publicized spine-csharp collides with the public TrackEntry
+         events (CS0229), so it must stay original-visibility. -->
+    <Reference Include="UnityEngine"><HintPath>$(GameManagedDir)\UnityEngine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameManagedDir)\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UIModule"><HintPath>$(GameManagedDir)\UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.TextRenderingModule"><HintPath>$(GameManagedDir)\UnityEngine.TextRenderingModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(GameManagedDir)\UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.InputLegacyModule"><HintPath>$(GameManagedDir)\UnityEngine.InputLegacyModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(GameManagedDir)\UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.AudioModule"><HintPath>$(GameManagedDir)\UnityEngine.AudioModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.Physics2DModule"><HintPath>$(GameManagedDir)\UnityEngine.Physics2DModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UI"><HintPath>$(GameManagedDir)\UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.TextMeshPro"><HintPath>$(GameManagedDir)\Unity.TextMeshPro.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="spine-csharp"><HintPath>$(GameManagedDir)\spine-csharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="spine-unity"><HintPath>$(GameManagedDir)\spine-unity.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="BehaviorDesigner.Runtime"><HintPath>$(GameManagedDir)\BehaviorDesigner.Runtime.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <Target Name="RequireMonoBuildInputs" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(GameDir)' == '' and '$(GameManagedDir)' == ''"
+           Text="LilithBridge.Mono: set GameDir / LILITH_GAME_DIR (or GameManagedDir / LILITH_GAME_MANAGED_DIR) to the locally installed game. See the header of LilithBridge.Mono.csproj." />
+    <Error Condition="'$(GameManagedDir)' == '' or !Exists('$(GameManagedDir)\mscorlib.dll')"
+           Text="LilithBridge.Mono: game Managed folder not found: '$(GameManagedDir)'. Set GameDir or GameManagedDir." />
+    <Error Condition="'$(CorlibsDir)' == '' or !Exists('$(CorlibsDir)\System.dll') or !Exists('$(CorlibsDir)\System.Core.dll') or !Exists('$(CorlibsDir)\System.Net.Http.dll')"
+           Text="LilithBridge.Mono: corlibs overlay not found: '$(CorlibsDir)'. It must contain System.dll, System.Core.dll and System.Net.Http.dll (official Unity 2021.3.45 base libs). Set CorlibsDir or LILITH_CORLIBS_DIR." />
+    <Error Condition="'$(BepInExCoreDir)' == '' or !Exists('$(BepInExCoreDir)\BepInEx.dll') or !Exists('$(BepInExCoreDir)\0Harmony.dll')"
+           Text="LilithBridge.Mono: BepInEx 5 core not found: '$(BepInExCoreDir)'. Set BepInEx5Dir or LILITH_BEPINEX5_DIR to the extracted BepInEx 5.4.23.6 root (the folder containing BepInEx\core)." />
+    <Error Condition="'$(PublicizedDir)' == '' or !Exists('$(PublicizedDir)\Assembly-CSharp.dll') or !Exists('$(PublicizedDir)\Assembly-CSharp-firstpass.dll')"
+           Text="LilithBridge.Mono: publicized reference assemblies not found: '$(PublicizedDir)'. Set PublicizedDir or LILITH_PUBLICIZED_DIR to the publicized copies of the game's Assembly-CSharp*.dll." />
+  </Target>
+
+  <Import Project="PublicBuild.props" />
+</Project>

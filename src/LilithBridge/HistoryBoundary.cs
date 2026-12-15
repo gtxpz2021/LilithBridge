@@ -70,7 +70,11 @@ internal static class HistoryBoundary
         int separator = id.LastIndexOf(':');
         if (separator != 32 || id.Length <= separator + 1) return false;
         for (int i = 0; i < separator; i++) if (!Uri.IsHexDigit(id[i])) return false;
+#if MONO
+        if (!int.TryParse(id.Substring(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out chunkIndex))
+#else
         if (!int.TryParse(id.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out chunkIndex))
+#endif
             return false;
         requestId = id[..separator];
         return true;

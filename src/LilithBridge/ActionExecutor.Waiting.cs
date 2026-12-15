@@ -6,19 +6,34 @@ internal static partial class ActionExecutor
 {
     private sealed class WaitingAnimationLease
     {
+#if MONO
+        // Managed reference identity replaces the IL2CPP native pointer identity.
+        internal readonly object State;
+#else
         internal readonly IntPtr State;
+#endif
         internal readonly Spine.TrackEntry Entry;
         internal readonly LilithActionType Action;
         internal bool Expired;
         private Spine.AnimationState.TrackEntryDelegate? _ended;
+#if MONO
+        internal WaitingAnimationLease(object state, Spine.TrackEntry entry, LilithActionType action)
+#else
         internal WaitingAnimationLease(IntPtr state, Spine.TrackEntry entry, LilithActionType action)
+#endif
         {
             State = state; Entry = entry; Action = action;
             try
             {
+#if MONO
+                // Mono game delegates are ordinary managed delegates.
+                _ended = new Spine.AnimationState.TrackEntryDelegate(_ => Expired = true);
+                entry.Interrupt += _ended; entry.End += _ended; entry.Dispose += _ended;
+#else
                 _ended = Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<Spine.AnimationState.TrackEntryDelegate>(
                     (Action<Spine.TrackEntry>)(_ => Expired = true));
                 entry.add_Interrupt(_ended); entry.add_End(_ended); entry.add_Dispose(_ended);
+#endif
             }
             catch { Expired = true; Detach(); }
         }
@@ -26,9 +41,15 @@ internal static partial class ActionExecutor
         {
             var ended = _ended; _ended = null;
             if (ended == null) return;
+#if MONO
+            try { Entry.Interrupt -= ended; } catch { }
+            try { Entry.End -= ended; } catch { }
+            try { Entry.Dispose -= ended; } catch { }
+#else
             try { Entry.remove_Interrupt(ended); } catch { }
             try { Entry.remove_End(ended); } catch { }
             try { Entry.remove_Dispose(ended); } catch { }
+#endif
         }
     }
     private static WaitingAnimationLease? _waitingLease;
@@ -50,8 +71,13 @@ internal static partial class ActionExecutor
         if (!NativeIdleAnimation.TryPlay(controller, action)) return false;
         var after = animation.GetCurrent(0);
         if (after == null || controller.ActionType != action || controller.IsActionAnimationPlaying
+#if MONO
+            || (before != null && ReferenceEquals(before, after) && priorAction == action)) return false;
+        _waitingLease = new(state, after, action);
+#else
             || before?.Pointer == after.Pointer && priorAction == action) return false;
         _waitingLease = new(state.Pointer, after, action);
+#endif
         return true;
     }
 
@@ -81,7 +107,11 @@ internal static partial class ActionExecutor
         var current = state?.SkeletonAnimation?.AnimationState?.GetCurrent(0);
         // Lifecycle invalidation also prevents a pooled/reused TrackEntry from
         // making an older wait appear to own a later native animation.
+#if MONO
+        if (state == null || !ReferenceEquals(state, lease.State) || !ReferenceEquals(current, lease.Entry)
+#else
         if (state == null || state.Pointer != lease.State || current?.Pointer != lease.Entry.Pointer
+#endif
             || controller.ActionType != lease.Action || controller.IsActionAnimationPlaying
             || NativePoseGate.IsPoseBlocked) return;
         NativeIdleAnimation.TryPlay(controller, LilithActionType.Idle);

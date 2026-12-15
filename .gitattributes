@@ -19,4 +19,5 @@ tools/setup/optional/voice-runtime/voice_runtime_setup.py -text
 optional-recall/wheels.lock.json -text
 optional-recall/requirements-cpu-win-x64.candidate.lock.txt -text whitespace=cr-at-eol
 optional-recall/probe-fixture/semantic_worker.py -text
+tools/setup/optional-recall/probe-fixture/semantic_worker.py -text
 optional-recall/probe-fixture/model-manifest.json -text whitespace=cr-at-eol

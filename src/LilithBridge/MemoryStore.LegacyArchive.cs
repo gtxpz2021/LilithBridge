@@ -30,7 +30,7 @@ internal sealed partial class MemoryStore
  private string LegacyArchiveRoot=>Path.Combine(_root,"legacy-archive-v1");
  internal bool HasLegacyArchive=>File.Exists(Path.Combine(LegacyArchiveRoot,"catalog.json"));
  internal const int LegacyDefaultBytes=48000;
- private static string LegacyHash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+ private static string LegacyHash(byte[] bytes)=>PortCompat.ToHexString(PortCompat.Sha256(bytes)).ToLowerInvariant();
  private static string LegacyHash(string text)=>LegacyHash(Encoding.UTF8.GetBytes(text));
  private static readonly JsonSerializerOptions LegacyJson=new(){Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
  private static string Canonical(JsonElement e)=>e.ValueKind switch {

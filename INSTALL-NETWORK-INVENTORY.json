@@ -11,13 +11,26 @@
       "bundled": true
     },
     {
-      "kind": "loader",
+      "kind": "mono_loader",
+      "file": "setup/payload/mono/** (36 files: BepInEx 5.4.23.6 core, Doorstop 4.6.0 root, BepInEx.cfg, 4 BCL overlay DLLs, publicizer patcher, 9 companion DLLs)",
+      "bytes": 7056607,
+      "sha256": null,
+      "catalog": "setup/loader-files-mono5.json",
+      "catalog_sha256": "1769ddb8b2675ad1bc574f796800ab5a7f64f7fae74cf3d27bfdb211f65a9607",
+      "official_url": null,
+      "domestic_url": null,
+      "bundled": true,
+      "note": "Embedded in Setup/thin payload; not downloaded at install time. BCL overlay provenance/redistribution review and BepInEx 5 source/license closure are pending."
+    },
+    {
+      "kind": "legacy_il2cpp_loader_reference",
       "file": "BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.769+32fb12f.zip",
       "bytes": 34325441,
       "sha256": "12f70b8d7489c0931de5dada591b0e2eb6dc9d16a17161fe15f4144912f8924f",
       "official_url": "https://builds.bepinex.dev/projects/bepinex_be/769/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.769%2B32fb12f.zip",
       "domestic_url": null,
-      "bundled": true
+      "bundled": true,
+      "note": "Reused offline-cache/reference only; the v0.5.2-beta Mono flow does not download or install it. Old IL2CPP games stay on v0.5.1-beta; loader pins are retained in loader-files-mono5.json old_il2cpp."
     },
     {
       "kind": "wheelhouse",
@@ -437,8 +450,17 @@
     }
   ],
   "all_existing_locks_unchanged": true,
+  "mono_loader_notes": [
+    "v0.5.2-beta is Mono-only: the Mono loader (36 files) is embedded in Setup/thin and never downloaded; old IL2CPP loader materials are reference-only.",
+    "BCL overlay provenance/redistribution review is pending: System.dll/System.Core.dll come from a Unity 2022.3.14f1 BCL, System.Net.Http.dll/Mono.Security.dll from Unity 2021.3.45 corlibs; compile refs use corlibs-2021.3.45.",
+    "BepInEx 5.4.23.6 / Doorstop 4.6.0 / Harmony / MonoMod / System.Text.Json dependency license and source records are not yet closed.",
+    "Old installers cannot self-update on the Mono game; users must download the new Setup manually."
+  ],
   "first_use_gaps": [
-    "Unity base libraries: exact version/sha/domestic route/redistribution not bound",
+    "Mono BCL overlay provenance and redistribution permission not reviewed/cleared; BepInEx 5 source/license records not bundled",
+    "Mono final artifact not re-run in a real game window; installer GUI/full upgrade matrix not completed",
+    "ChatGPT branch, TTS/STT/vision and third-party IL2CPP mods not fully covered on Mono",
+    "Unity base libraries (legacy IL2CPP reference only): exact version/sha/domestic route/redistribution not bound for old flow",
     "Framework4.8 and full native runtime coverage not bootstrapped",
     "GitHub optional updates have no deployed domestic origin",
     "ChatGPT/OpenAI official account endpoints cannot be mirrored"

@@ -352,12 +352,12 @@ internal sealed class SensorySidecarClient : IDisposable
                 CreateNoWindow = true,
                 WorkingDirectory = Path.GetDirectoryName(script)!
             };
-            info.ArgumentList.Add("-u");
-            info.ArgumentList.Add(script);
-            info.ArgumentList.Add("--host");
-            info.ArgumentList.Add(uri.Host);
-            info.ArgumentList.Add("--port");
-            info.ArgumentList.Add(uri.Port.ToString());
+            info.AddArgument("-u");
+            info.AddArgument(script);
+            info.AddArgument("--host");
+            info.AddArgument(uri.Host);
+            info.AddArgument("--port");
+            info.AddArgument(uri.Port.ToString());
             _ownedProcess = Process.Start(info);
         }
         catch
@@ -417,7 +417,7 @@ internal sealed class SensorySidecarClient : IDisposable
         try
         {
             if (_ownedProcess is { HasExited: false })
-                _ownedProcess.Kill(entireProcessTree: true);
+                PortCompat.KillProcessTree(_ownedProcess);
         }
         catch { }
         try { _http.Dispose(); } catch { }

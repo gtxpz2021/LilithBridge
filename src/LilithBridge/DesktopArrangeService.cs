@@ -261,7 +261,7 @@ internal static class DesktopArrangeService
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             string tmp = path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(snapshot, DialogueMaterialEnvelope.DataJson), new UTF8Encoding(false));
-            File.Move(tmp, path, overwrite: true);
+            PortCompat.MoveFile(tmp, path, true);
         }
         catch { }
     }

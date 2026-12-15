@@ -125,7 +125,7 @@ internal sealed class LilithRoomSandbox
     internal static bool ResolveExistingRoomRead(string roomRoot, string relativePath, out string fullPath)
     {
         fullPath = "";
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(roomRoot));
+        var root = PortCompat.TrimEndingDirectorySeparator(Path.GetFullPath(roomRoot));
         var parent = Path.GetDirectoryName(root);
         if (parent == null || !Directory.Exists(root)) return false;
         var sandbox = new LilithRoomSandbox(parent, initialize: false);
@@ -457,7 +457,7 @@ internal sealed class LilithRoomSandbox
             try
             {
                 File.WriteAllBytes(tmp, bytes);
-                File.Move(tmp, fullPath, overwrite: true);
+                PortCompat.MoveFile(tmp, fullPath, true);
             }
             catch
             {
@@ -592,7 +592,7 @@ internal sealed class LilithRoomSandbox
             try
             {
                 File.WriteAllBytes(tmp, bytes);
-                File.Move(tmp, chosenFull, overwrite: false);
+                PortCompat.MoveFile(tmp, chosenFull, false);
                 moved = true;
             }
             catch (IOException) when (File.Exists(chosenFull))
@@ -729,7 +729,7 @@ internal sealed class LilithRoomSandbox
                     // fullPath at ANY instant before this syscall, NTFS rejects it without touching fullPath!
                     try
                     {
-                        File.Move(tmp, fullPath, overwrite: false);
+                        PortCompat.MoveFile(tmp, fullPath, false);
                         tmp = ""; // ownership transferred to fullPath
                     }
                     catch (IOException) when (File.Exists(fullPath))
@@ -1518,14 +1518,14 @@ internal sealed class LilithRoomSandbox
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             string tmp = _manifestPath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(manifest, DialogueMaterialEnvelope.DataJson), new UTF8Encoding(false));
-            File.Move(tmp, _manifestPath, overwrite: true);
+            PortCompat.MoveFile(tmp, _manifestPath, true);
         }
         catch { }
     }
 
     private static string ComputeSha256(byte[] data)
     {
-        byte[] hash = SHA256.HashData(data);
-        return Convert.ToHexString(hash).ToLowerInvariant();
+        byte[] hash = PortCompat.Sha256(data);
+        return PortCompat.ToHexString(hash).ToLowerInvariant();
     }
 }

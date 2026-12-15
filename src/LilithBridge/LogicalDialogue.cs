@@ -140,7 +140,7 @@ internal sealed class LogicalDialogueUnit
     private bool? _isLowInfoFiller;
     private string? _comparableText;
     // Pure text computation; never a relevance or source permission decision.
-    internal IReadOnlySet<string> MatchingTokens => _matchingTokens ??= MemorySemantics.MatchingTokens(Text);
+    internal ISet<string> MatchingTokens => _matchingTokens ??= MemorySemantics.MatchingTokens(Text);
     // Pure text computation; never a relevance or source permission decision.
     internal bool IsLowInfoFiller => _isLowInfoFiller ??= MemorySemantics.IsLowInfoGreetingOrFiller(Text);
     // Pure text computation; never a relevance or source permission decision.
@@ -180,8 +180,8 @@ internal sealed class LogicalDialogueCatalog
     public IReadOnlyList<string> Omissions { get; }
     public LogicalDialogueUnit? FindByEvent(string eventId) => _events.GetValueOrDefault(eventId);
     public LogicalDialogueUnit? FindByKey(string key) => _keys.GetValueOrDefault(key);
-    internal static string JsonFingerprint<T>(T value) => Convert.ToHexString(
-        SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value))).ToLowerInvariant();
+    internal static string JsonFingerprint<T>(T value) => PortCompat.ToHexString(
+        PortCompat.Sha256(JsonSerializer.SerializeToUtf8Bytes(value))).ToLowerInvariant();
     internal static string RawFingerprint(MemoryTurn turn) => JsonFingerprint(turn);
     private static bool Copyable(MemoryTurn? t) => t != null && !string.IsNullOrEmpty(t.EventId)
         && t.Text != null && t.Role != null && t.Origin != null && t.Kind != null && t.SessionId != null

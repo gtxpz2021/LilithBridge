@@ -10,7 +10,7 @@ namespace LilithBridge;
 internal sealed record NativeMemoTarget(int Id, string BodyHash)
 {
     internal static NativeMemoTarget Capture(MemoEntry entry) => new(entry.id, Hash(MemoTextAccess.Read(entry)));
-    internal static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    internal static string Hash(string text) => PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(text)));
     internal bool Matches(MemoEntry entry) => entry.id == Id && Hash(MemoTextAccess.Read(entry)) == BodyHash;
 }
 

@@ -246,7 +246,12 @@ internal static class SpatialStageDirector
         try
         {
             int sw = Math.Max(1, Display.main?.systemWidth ?? Screen.currentResolution.width);
+#if MONO
+            // Resolution.height was stripped from the Mono game's CoreModule.
+            int sh = Math.Max(1, Display.main?.systemHeight ?? Screen.height);
+#else
             int sh = Math.Max(1, Display.main?.systemHeight ?? Screen.currentResolution.height);
+#endif
             monitor = new DesktopRect(0, 0, sw, sh);
 
             IntPtr hwnd = IntPtr.Zero;

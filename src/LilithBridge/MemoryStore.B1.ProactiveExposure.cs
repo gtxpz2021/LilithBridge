@@ -73,7 +73,7 @@ internal sealed partial class MemoryStore
             if (Encoding.UTF8.GetByteCount(json) > 262144) return;
             string tmp = B1ProactiveExposurePath + ".tmp-" + Guid.NewGuid().ToString("N");
             File.WriteAllText(tmp, json);
-            File.Move(tmp, B1ProactiveExposurePath, true);
+            PortCompat.MoveFile(tmp, B1ProactiveExposurePath, true);
             _b1ProactiveExposureCache = ledger;
             _b1ProactiveExposureStamp = FileStamp(B1ProactiveExposurePath);
         }

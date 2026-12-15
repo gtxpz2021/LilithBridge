@@ -396,7 +396,7 @@ internal sealed partial class MemoryStore
             string temp=ReflectionWindowPath+".tmp";
             using var readerRequirement=ReflectionSerialJsonConverter.ForSnapshot(snapshot);
             File.WriteAllText(temp,JsonSerializer.Serialize(snapshot));
-            File.Move(temp,ReflectionWindowPath,true);
+            PortCompat.MoveFile(temp, ReflectionWindowPath, true);
             return true;
         }
         catch (Exception e) { NativeEventLog.Trace("memory.reflection.cursor_save_error","mod","system","reflection receipt not committed",e.GetType().Name); return false; }

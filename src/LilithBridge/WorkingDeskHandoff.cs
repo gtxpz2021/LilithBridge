@@ -432,8 +432,8 @@ internal sealed class WorkingDeskHandoff
     private static string ComputeSha256(string text)
     {
         if (string.IsNullOrEmpty(text)) return "";
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(text));
-        return Convert.ToHexString(hash).ToLowerInvariant()[..16];
+        byte[] hash = PortCompat.Sha256(Encoding.UTF8.GetBytes(text));
+        return PortCompat.ToHexString(hash).ToLowerInvariant()[..16];
     }
 
     private static string TrimBounded(string? text, int maxChars)

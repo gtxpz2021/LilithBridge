@@ -22,7 +22,7 @@ internal static class TraversalTextReferences
             || entry!.ContainsKey("text_ref")) return null;
         // Include the full source identity, range, role, time, display/correction
         // metadata and text, not merely equal words or a locator.
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(entry.ToJsonString(DialogueMaterialEnvelope.DataJson))));
+        return PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(entry.ToJsonString(DialogueMaterialEnvelope.DataJson))));
     }
     private static bool Smaller(string projected, string original) => Encoding.UTF8.GetByteCount(projected) < Encoding.UTF8.GetByteCount(original)
         && Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(projected)) < Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(original));

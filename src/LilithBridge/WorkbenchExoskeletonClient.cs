@@ -134,7 +134,7 @@ internal sealed class WorkbenchExoskeletonClient : IDisposable
             }
             string? dir = Path.GetDirectoryName(_tokenPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            string generated = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+            string generated = PortCompat.ToHexString(PortCompat.RandomBytes(32)).ToLowerInvariant();
             File.WriteAllText(_tokenPath, generated, new UTF8Encoding(false));
             return generated;
         }

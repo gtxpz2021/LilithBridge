@@ -75,7 +75,7 @@ internal sealed class SharedActivityRuntime
         _doc = store.Load(); _epoch = (_doc.Object?.PermissionEpoch ?? 0) + 1;
         // Loading external state never resumes permission, a run, or a scheduled opportunity.
     }
-    internal static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+    internal static string Hash(string text) => PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
     internal static T Clone<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value))!;
     public SharedActivityView View { get { lock (_gate) {
         if (_doc.Object != null && !SourcesAllowed(_doc.Object)) Withdraw();

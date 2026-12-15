@@ -4,7 +4,11 @@
 
 ## 游戏与加载环境
 
-游戏由用户通过合法渠道取得。加载器固定 BepInEx 6 be.769 Unity IL2CPP Windows x64，可由向导从[官方构建页](https://builds.bepinex.dev/projects/bepinex_be)下载。首次启动由游戏加载器生成所需运行文件，也可能获取 Unity 基础库；向导不会替用户启动游戏。已有不同加载器文件保留并停止，不强行覆盖。
+游戏由用户通过合法渠道取得。**`v0.5.2-beta` 面向 Steam 更新后的 Mono 游戏**（Unity 2021.3.45f2；`Lilith_Data\Managed`、`MonoBleedingEdge`，无 `GameAssembly.dll`），加载器使用随安装包内置的 **BepInEx 5.4.23.6 + Doorstop 4.6.0**，配 4 个 Unity BCL 覆盖 DLL（`BepInEx\unstripped_corlib`）、`BepInEx\config\BepInEx.cfg`、公共化 patcher（`BepInEx\patchers\LilithBridge.MonoPublicizer.dll`）、插件与 9 个 System.Text.Json / BCL 依赖 DLL。不再需要 `BepInEx\interop\`、`unity-libs\`、`cache\` 或 `dotnet\`，也不再等待游戏首次启动生成 interop。旧 IL2CPP 游戏（有 `GameAssembly.dll`）继续使用 `v0.5.1-beta`，本版安装器会识别并停止。
+
+**旧安装迁移**：v0.5.1 及更早的旧安装器在 Mono 游戏上无法自更新，请手动下载新版 Setup。安装器会把旧 BepInEx 6 be.769 core、`interop`、`unity-libs`、`cache`、`dotnet\`、根加载器文件、旧 `BepInEx.cfg` 与旧插件移入 `<GameDir>\.LilithBridge-installer\loader-migrations\<id>\before\`；保留其他 `plugins` / `patchers` / `config`、标记与数据根；未知加载器 core 文件会让安装器停止。**第三方 IL2CPP mod 通常无法在 Mono / BepInEx 5 下加载**，升级前请备份、停用或更新。
+
+**Mono 加载器来源与许可（待审阅）**：`BepInEx\unstripped_corlib` 的 `System.dll` / `System.Core.dll` 取自 Unity 2022.3.14f1 的另一款游戏 BCL，`System.Net.Http.dll` / `Mono.Security.dll` 取自 Unity 2021.3.45 官方 corlibs；编译引用使用 `corlibs-2021.3.45`。该布局已在迁移后的真实游戏上验证可用，但**跨版本 BCL 的 provenance 与再分发许可尚未完成法务审阅，发行前需确认**；BepInEx 5.4.23.6 的许可/源码记录也尚未随包闭合。详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 与 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
 
 ## 远程聊天 API
 
@@ -18,7 +22,7 @@ Python 包来自 [CPython 官方 NuGet 发行](https://www.nuget.org/packages/py
 
 ## 离线包
 
-可在高级区域一次选择离线包根目录。官方 Python nupkg、BepInEx ZIP 和可选的官方 LilithBridge 安装 ZIP 放在根目录；34 个 wheel 放在 wheelhouse/；模型下载文件按向导缓存命名放在 model/。默认联网安装无需用户整理这些目录。已配置且健康的组件会复用。
+可在高级区域一次选择离线包根目录。官方 Python nupkg、旧版 BepInEx ZIP（仅旧 IL2CPP 参考）和可选的官方 LilithBridge 安装 ZIP 放在根目录；34 个 wheel 放在 wheelhouse/；模型下载文件按向导缓存命名放在 model/。Mono 加载链已随 Setup 内嵌，不需要额外下载 BepInEx 5。默认联网安装无需用户整理这些目录。已配置且健康的组件会复用。
 
 ## 工具与系统要求
 

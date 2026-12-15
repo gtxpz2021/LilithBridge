@@ -72,7 +72,7 @@ internal sealed class ChildProcessJobObject : IDisposable
 
     internal static ChildProcessJobObject? TryAttach(Process? process)
     {
-        if (process == null || !OperatingSystem.IsWindows())
+        if (process == null || !PortCompat.IsWindows)
             return null;
 
         IntPtr job = IntPtr.Zero;

@@ -28,8 +28,13 @@ internal static class NativeIdleAnimation
                 var parameters = method.GetParameters();
                 return parameters.Length is 3 or 4
                     && parameters[0].ParameterType == typeof(LilithActionType)
+#if MONO
+                    && parameters[1].ParameterType == typeof(Action)
+                    && parameters[2].ParameterType == typeof(Func<bool>)
+#else
                     && parameters[1].ParameterType == typeof(Il2CppSystem.Action)
                     && parameters[2].ParameterType == typeof(Il2CppSystem.Func<bool>)
+#endif
                     && parameters.Skip(1).Take(2).All(p => p.IsOptional && p.HasDefaultValue && p.DefaultValue == null);
             }
             var methods = controllerType.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)

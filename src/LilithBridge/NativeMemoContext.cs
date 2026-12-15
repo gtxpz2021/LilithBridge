@@ -169,7 +169,11 @@ internal static class NativeMemoContext
 
         try
         {
+#if MONO
+            DateTime today = SystemSensor.LocalTime;
+#else
             Il2CppSystem.DateTime today = SystemSensor.LocalTime;
+#endif
             if (MemoSecretary.TryBuildMorningBriefing(today, out string briefing)
                 && !string.IsNullOrWhiteSpace(briefing))
             {

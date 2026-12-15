@@ -26,8 +26,13 @@ internal static class NativeMemoWriter
             if (!config.MemoWriteEnabled) continue;
             try
             {
+#if MONO
+                // Mono game signatures use System.DateTime?.
+                MemoBook.CreateTodoFromText(text, new DateTime?());
+#else
                 // IL2CPP requires an allocated empty nullable, not managed null.
                 MemoBook.CreateTodoFromText(text, new Il2CppSystem.Nullable<Il2CppSystem.DateTime>());
+#endif
             }
             catch (Exception error) { Failed(reply, "memo", error); continue; }
             items[current] = items[current] with { Status = "confirmed" };

@@ -51,7 +51,7 @@ internal sealed partial class NativeReadReceipts
         for (int i = 0; i < entries.Count; i++)
         {
             if (entries[i] is not JsonObject entry) return json;
-            string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            string key = PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(
                 JsonSerializer.Serialize(new { dataVersion, entry }, DialogueMaterialEnvelope.DataJson))));
             if (_workEntries.TryGetValue(key, out var original) && original.CallId != callId)
             {
@@ -89,7 +89,7 @@ internal sealed partial class NativeReadReceipts
             for (int i = 0; i < originalEntries.Count; i++)
             {
                 var entry = originalEntries[i];
-                string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                string key = PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(
                     JsonSerializer.Serialize(new { dataVersion, entry }, DialogueMaterialEnvelope.DataJson))));
                 pending.Add((key, i));
             }

@@ -106,7 +106,11 @@ internal sealed partial class BridgeController
         if(!snapshot.Available) return "";
         var clauses=new List<string>();
         string tail=StripSceneTitle(snapshot.TailText.Trim());
+#if MONO
+        foreach(string clause in PortCompat.SplitRemoveEmptyTrimmed(tail, '；'))
+#else
         foreach(string clause in tail.Split('；', StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
+#endif
         {
             if(clause.Length==0||clause.Contains("心情",StringComparison.Ordinal)
                 ||clause.Contains("情绪",StringComparison.Ordinal)||clause.Contains("开心",StringComparison.Ordinal)

@@ -42,7 +42,7 @@ internal static class RequestSendPermissions
     {
         // In-memory comparison only; no credential value or digest is logged.
         config.DeepSeekCredentialIdentity=string.IsNullOrWhiteSpace(config.ApiKey)?""
-            :Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(config.BaseUrl+"\n"+config.ApiKey)));
+            :PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(config.BaseUrl+"\n"+config.ApiKey)));
     }
     private static string OpenAIIdentity(string root)
     {
