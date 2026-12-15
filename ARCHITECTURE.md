@@ -4,6 +4,8 @@
 
 LilithBridge 连接着三样东西：**桌面上活生生的游戏角色（Lilith）**、**大语言模型（LLM）**，以及一套围绕真实长期相处设计的**本机连续性记忆架构**。
 
+> **运行时基线（2026-12-16）**：`v0.5.2-beta` 起，游戏与插件运行在 **Unity 2021.3.45f2 Mono / BepInEx 5.4.23.6 + Doorstop 4.6.0** 的加载链上；旧 IL2CPP 游戏停在 `v0.5.1-beta`。迁移、排障与许可边界见 [AGENTS.md](AGENTS.md)、[DEPENDENCIES.md](DEPENDENCIES.md) 与 [LICENSE-STATUS.md](LICENSE-STATUS.md)；当前验证范围见 [CANDIDATE-VALIDATION.md](CANDIDATE-VALIDATION.md)。
+
 市面上常见的做法，是把“多轮对话列表 + 向量库 Top-K 搜索结果”直接拼进系统提示词，再叠上好感度数值、静态标签或人造遗忘曲线来演“像真人”。短时间聊几句很热闹，可只要相处超过几天，就会撞上几个绕不过去的根本问题：模型被切碎的旧台词和旧长文淹没、把从未说完的草稿当成共同记忆、被一两条旧标签锁死性格、被硬编码规则替角色抢话，或者搜不到跨词跳跃的灵感火花。
 
 这套架构的设计，就是为了从第一性原理正面回应这些问题：**不搞仿生学，不让程序替模型说话，用干净的结构托住真实的思想连续性。**
@@ -97,13 +99,19 @@ LilithBridge 严格把“找线索”和“做判断”拆给两层：
 3. **实验性模块（Experimental）**：
    - **外部桌面感官侧车（Sensory Sidecar）**：客户端在 [`SensorySidecarClient.cs`](src/LilithBridge/SensorySidecarClient.cs)、[`BridgeController.Sensory.cs`](src/LilithBridge/BridgeController.Sensory.cs)、[`MicroReactionDirector.cs`](src/LilithBridge/MicroReactionDirector.cs)。侧车本体在独立仓库，不打进主安装包，默认关闭。`v0.4.6` 会滤掉单次、低重复的疑似轻叹，重复杯响冷却 10 分钟。侧车没开或离线时，主对话照常进行；
    - **“一起看”与原生互动扩展**：同样保持渐进式探索，以不破坏官方游戏剧情与存档安全为第一前提。
-4. **游戏更新兼容验证是静态签名 + 实机结合**：安装器里的 [`HostCapabilities.cs`](tools/installer-source/src/HostCapabilities.cs) 会逐项核对运行所需的游戏类型与成员签名。静态检查通过并不代替实际游玩。`v0.4.6` 的安装包做过文件身份核对，没有做过实机安装验收。
+4. **游戏更新兼容验证是静态签名 + 实机结合**：安装器里的 [`HostCapabilities.cs`](tools/installer-source/src/HostCapabilities.cs) 会逐项核对运行所需的游戏类型与成员签名。静态检查通过并不代替实际游玩。`v0.5.2-beta` 最终版在真实 Steam 安装和真实旧 IL2CPP 日用版上完成了迁移、启动与用户试用验收；旧 IL2CPP 游戏继续使用 `v0.5.1-beta`。未闭合的许可/来源边界（BCL 覆盖层再分发许可、第一作语料、旧 BepInEx 6 归档部分传递依赖、可选语音/模型条款）见 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
 
 ---
 
-## 四、`v0.4.6` 落在这条架构上的改动
+## 四、运行时迁移与近期改动
 
-相对 `v0.4.5`（`7f44b518`），当前发行身份是 `v0.4.6` / `dc655013`。记忆文件的字段没有换一套新格式。安装器不改写回执，也不清空笔记和 `B1` 数据库。
+### 当前：`v0.5.2-beta` 的 Mono 运行时迁移
+
+官方游戏从 Unity IL2CPP 切换到 Mono 后，加载链由 BepInEx 6 IL2CPP 改为 **BepInEx 5.4.23.6 + Doorstop 4.6.0**，插件以 Mono net472 重新编译；新增 4 个 BCL 覆盖 DLL 与当前基线只放宽方法/类型可见性的 `LilithBridge.MonoPublicizer.dll`（11 个私有实例字段继续通过 `MonoPrivateFields.cs` 反射读取）。安装器会把旧 BepInEx 6 加载器/旧插件移入 `.LilithBridge-installer\loader-migrations\<id>\before\` 再写入新链；数据格式延续 v0.5.1，`config.json` 与 `B1` 不被改写。细节与排障见 [AGENTS.md](AGENTS.md)、[升级兼容说明](UPGRADE-COMPATIBILITY.zh-CN.md) 与 [RELEASE-NOTES](RELEASE-NOTES.zh-CN.md)。许可与分发的未决项没有因迁移完成而消失，尤其 BCL 覆盖层仍不能声称已获再分发授权。
+
+### 历史：`v0.4.6` 的改动（保留供查证）
+
+相对 `v0.4.5`（`7f44b518`），`v0.4.6`（`dc655013`）当时的改动如下；记忆文件的字段没有换一套新格式，安装器不改写回执，也不清空笔记和 `B1` 数据库。
 
 1. **说话**。终章那句没说完的愿望，落成桌面上的脾气：恶意折辱可以拒绝，平常也可以犯懒、偏心。提示词清掉了裁判式起手、对仗定义句和守窗套话。闲聊用短白话，长谈话只抓一处。没有单独的闭门开关。入口在 [`PersonaDefaults.cs`](src/LilithBridge/PersonaDefaults.cs)、[`SystemPromptSlim.cs`](src/LilithBridge/SystemPromptSlim.cs)、[`DeepSeekClient.cs`](src/LilithBridge/DeepSeekClient.cs)。
 2. **后台反思不再因误报版本变化卡住**。生成关系理解或互动手艺时，旧笔记指向的原话会盖上版本印章，这些原话不额外塞进发给模型的证据。已经走完的残留，下次启动能收尾的会收尾；收不了的那一轮放下。窗口前移时裁掉已经越过的 `RecentConsumed`，并跳过没有回复的失败空壳。见 [`MemoryStore.Reflections.cs`](src/LilithBridge/MemoryStore.Reflections.cs)、[`ReflectionWindow.cs`](src/LilithBridge/ReflectionWindow.cs)、[`MemoryStore.ReflectionRecovery.cs`](src/LilithBridge/MemoryStore.ReflectionRecovery.cs)、[`MemoryStore.ReflectionScheduling.cs`](src/LilithBridge/MemoryStore.ReflectionScheduling.cs)。
@@ -133,6 +141,7 @@ LilithBridge 严格把“找线索”和“做判断”拆给两层：
 | 外部感官侧车与微反应节律（实验性） | [`SensorySidecarClient.cs`](src/LilithBridge/SensorySidecarClient.cs) → [`BridgeController.Sensory.cs`](src/LilithBridge/BridgeController.Sensory.cs) → [`MicroReactionDirector.cs`](src/LilithBridge/MicroReactionDirector.cs) |
 | 隔离数据目录、配置与底层存储 | [`DataPaths.cs`](src/LilithBridge/DataPaths.cs) → [`ConfigStore.cs`](src/LilithBridge/ConfigStore.cs) → [`NativeState.cs`](src/LilithBridge/NativeState.cs) |
 | 一体化安装器、分卷 VoicePack 直装与安全门 | [`Installer.Core.cs`](tools/installer-source/src/Installer.Core.cs) → [`VoicePackProvisioning.cs`](tools/installer-source/src/VoicePackProvisioning.cs) → [`HostCapabilities.cs`](tools/installer-source/src/HostCapabilities.cs) → [`PersistentStateCompatibility.cs`](tools/installer-source/src/PersistentStateCompatibility.cs) |
+| Mono 运行时、公共化与加载链迁移 | [`MonoPrivateFields.cs`](src/LilithBridge/MonoPrivateFields.cs) → [`Build-Mono.ps1`](tools/Build-Mono.ps1) → [`MonoLoader.cs`](tools/installer-source/src/MonoLoader.cs) → [`HostCapabilities.cs`](tools/installer-source/src/HostCapabilities.cs) |
 
 ---
 
