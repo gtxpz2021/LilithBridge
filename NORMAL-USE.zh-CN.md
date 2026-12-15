@@ -1,6 +1,6 @@
 # 安装、升级与正常使用指南
 
-面向《不/存在的莉莉丝》（The NOexistenceN of Lilith）官方 **1.2.1 · Windows x64** 版本；自 `v0.5.2-beta` 起，面向 **Steam 更新后的 Mono 运行时**（`Lilith_Data\Managed` + `MonoBleedingEdge`，无 `GameAssembly.dll`）。本指南覆盖首次一键安装、分卷语音包免解压直装、保留存档无损升级、游戏内模型与语音配置，以及常见问题排查。
+面向《不/存在的莉莉丝》（The NOexistenceN of Lilith）**官方 V4.1 的 Steam Mono 构建**（Unity 2021.3.45f2 · Windows x64；`Lilith_Data\Managed` + `MonoBleedingEdge`，无 `GameAssembly.dll`）。本指南覆盖首次一键安装、分卷语音包免解压直装、保留存档无损升级、游戏内模型与语音配置，以及常见问题排查。
 
 > [!IMPORTANT]
 > **先确认你的游戏是 Mono 还是旧 IL2CPP**：Steam 已把游戏更新为 Mono 的，使用本版 `v0.5.2-beta`；仍在旧 IL2CPP 游戏（有 `GameAssembly.dll`）上的，请继续使用 `v0.5.1-beta` 的 Setup（`LilithBridge-Setup-0.5.1-beta-cn34-3cc476c9.exe`），本版安装器识别到旧 IL2CPP 会停止并提示。**旧安装器在 Mono 游戏上无法自更新，必须手动下载本版 Setup**。

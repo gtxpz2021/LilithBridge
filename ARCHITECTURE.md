@@ -141,7 +141,7 @@ LilithBridge 严格把“找线索”和“做判断”拆给两层：
 | 外部感官侧车与微反应节律（实验性） | [`SensorySidecarClient.cs`](src/LilithBridge/SensorySidecarClient.cs) → [`BridgeController.Sensory.cs`](src/LilithBridge/BridgeController.Sensory.cs) → [`MicroReactionDirector.cs`](src/LilithBridge/MicroReactionDirector.cs) |
 | 隔离数据目录、配置与底层存储 | [`DataPaths.cs`](src/LilithBridge/DataPaths.cs) → [`ConfigStore.cs`](src/LilithBridge/ConfigStore.cs) → [`NativeState.cs`](src/LilithBridge/NativeState.cs) |
 | 一体化安装器、分卷 VoicePack 直装与安全门 | [`Installer.Core.cs`](tools/installer-source/src/Installer.Core.cs) → [`VoicePackProvisioning.cs`](tools/installer-source/src/VoicePackProvisioning.cs) → [`HostCapabilities.cs`](tools/installer-source/src/HostCapabilities.cs) → [`PersistentStateCompatibility.cs`](tools/installer-source/src/PersistentStateCompatibility.cs) |
-| Mono 运行时、公共化与加载链迁移 | [`MonoPrivateFields.cs`](src/LilithBridge/MonoPrivateFields.cs) → [`Build-Mono.ps1`](tools/Build-Mono.ps1) → [`MonoLoader.cs`](tools/installer-source/src/MonoLoader.cs) → [`HostCapabilities.cs`](tools/installer-source/src/HostCapabilities.cs) |
+| Mono 运行时、公共化与加载链迁移 | [`MonoPrivateFields.cs`](src/LilithBridge/MonoPrivateFields.cs) → [`Build-Mono.ps1`](tools/Build-Mono.ps1) → [`mono-publicizer/`](tools/mono-publicizer/README.md) → [`MonoLoader.cs`](tools/installer-source/src/MonoLoader.cs) → [`HostCapabilities.cs`](tools/installer-source/src/HostCapabilities.cs) |
 
 ---
 

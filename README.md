@@ -3,7 +3,7 @@
 > To call up a demon, you must learn its name.
 
 [![Version](https://img.shields.io/badge/Version-v0.5.2--beta%20%C2%B7%205703512a-79677f?style=flat-square)](RELEASE-NOTES.zh-CN.md)
-[![Game Target](https://img.shields.io/badge/Game-1.2.1%20%C2%B7%20Mono%20%C2%B7%20Windows%20x64-6e7781?style=flat-square)](NORMAL-USE.zh-CN.md)
+[![Game Target](https://img.shields.io/badge/Game-V4.1%20%C2%B7%20Mono%20%C2%B7%20Windows%20x64-6e7781?style=flat-square)](NORMAL-USE.zh-CN.md)
 [![Voice](https://img.shields.io/badge/Voice-SenseVoice%20%2B%2048kHz%20Qwen3--TTS-5c786b?style=flat-square)](NORMAL-USE.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-3fb950?style=flat-square)](LICENSE)
 
@@ -57,7 +57,7 @@ LilithBridge 是桌面伴侣游戏[《不/存在的莉莉丝》](https://store.s
 > [!IMPORTANT]
 > **本版 `v0.5.2-beta` 面向 Steam 更新后的 Mono 游戏**，旧安装器在该游戏上**无法自更新**，请**手动下载**本版 `LilithBridge-Setup-0.5.2-beta-cn35-5703512a.exe`。仍在旧 IL2CPP 游戏（有 `GameAssembly.dll`）上的玩家请继续使用 `v0.5.1-beta`。在 Mono 游戏上升级时，安装器会先把旧 IL2CPP 加载器与旧插件备份到 `.LilithBridge-installer\loader-migrations\<id>\before\`，再写入 Mono 加载链；**绝不会清空或覆盖**你原有的 `LilithBridgeData`（含 `%APPDATA%\LilithAI`）、`config.json`、记忆数据库、API Key、登录态、`LilithRoom/` 与游戏原生存档。动手前请先**正常退出游戏**。旧插件（v0.5.1 及更早的已知版本，含真实旧机 `0.3.150.104`）可直接由本版 Setup 迁移。**第三方 IL2CPP mod** 通常无法在 Mono / BepInEx 5 下加载，升级前请先备份、停用或更新；安装器只迁移 LilithBridge 自己的旧加载器/插件与已知旧加载器文件。数据不会自动快照；loader/插件回退不等于数据回滚。
 
-1. **获取安装包（与可选语音分卷）**：前往 [**Releases 发布页**](https://github.com/gtxpz2021/LilithBridge/releases/latest)（或同步分发的网盘懒人文件夹）下载 **`LilithBridge-Setup-*.exe`**（当前 Beta 为 `LilithBridge-Setup-0.5.2-beta-cn35-5703512a.exe`，面向 **Mono · 1.2.1 · Windows x64**；旧 IL2CPP 游戏请到 v0.5.1-beta Release 下载旧 Setup）。
+1. **获取安装包（与可选语音分卷）**：前往 [**Releases 发布页**](https://github.com/gtxpz2021/LilithBridge/releases/latest)（或同步分发的网盘懒人文件夹）下载 **`LilithBridge-Setup-*.exe`**（当前 Beta 为 `LilithBridge-Setup-0.5.2-beta-cn35-5703512a.exe`，面向 **Mono · V4.1 · Windows x64**；旧 IL2CPP 游戏请到 v0.5.1-beta Release 下载旧 Setup）。
    - 若需要离线语音对话与 48kHz 语音播报：将分卷包 **`LilithBridge-VoicePack-v1.zip.001`** 与 **`.002`** 与安装器放在**同一个文件夹**即可（**无需安装 WinRAR/7-Zip，也不用手动解压合并**）。
 2. **双击安装 / 升级**：向导自动识别 `Lilith.exe` 与运行时（Mono / 旧 IL2CPP），并默认选好推荐组件（插件与 Mono 加载链、本地向量召回与检测到的同目录语音包）。Mono 版会一次性写齐 BepInEx 5 + BCL 覆盖层 + 公共化 patcher + 插件 + 9 个依赖，不需要再等游戏生成 interop；旧 IL2CPP 加载器/旧插件先备份再切换。已经装过召回环境的，只更新 `semantic_worker.py`，不用把模型和 Python 环境再下一遍。先退出游戏。没写完的反思不挡安装。
 3. **游戏内启用**：启动游戏，点击右上角 **`⋯ → 模型与资料设置`**：

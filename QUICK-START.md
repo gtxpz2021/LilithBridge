@@ -1,6 +1,6 @@
 # 3 步快速开始
 
-适用于《不/存在的莉莉丝》官方 **1.2.1 · Windows x64** 的 **Steam 更新后 Mono 运行时**，首次一键安装与保留存档无损升级通用。
+适用于《不/存在的莉莉丝》**官方 V4.1 的 Steam Mono 构建**（Unity 2021.3.45f2 · Windows x64），首次一键安装与保留存档无损升级通用。
 
 > [!IMPORTANT]
 > **先确认游戏版本**：Steam 更新后的 Mono 游戏（`Lilith_Data\Managed`，无 `GameAssembly.dll`）使用本版 `v0.5.2-beta`；仍在旧 IL2CPP 游戏（有 `GameAssembly.dll`）上的，继续使用 `v0.5.1-beta`。

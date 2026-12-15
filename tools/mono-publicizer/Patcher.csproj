@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>LilithBridge.MonoPublicizer</AssemblyName>
+    <RootNamespace>LilithBridge.MonoPublicizer</RootNamespace>
+    <Version>1.0.0</Version>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <NoWarn>$(NoWarn);CS1701;CS1702;NU1701</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- BepInEx 5.4.23.6 root (the folder containing BepInEx\core). -->
+    <BepInEx5Dir Condition="'$(BepInEx5Dir)' == ''">$(LILITH_BEPINEX5_DIR)</BepInEx5Dir>
+    <BepInEx5CoreDir Condition="'$(BepInEx5CoreDir)' == '' and '$(BepInEx5Dir)' != ''">$(BepInEx5Dir)\BepInEx\core</BepInEx5CoreDir>
+  </PropertyGroup>
+
+  <Target Name="RequireBepInEx5" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(BepInEx5CoreDir)' == '' or !Exists('$(BepInEx5CoreDir)\BepInEx.dll') or !Exists('$(BepInEx5CoreDir)\Mono.Cecil.dll')"
+           Text="LilithBridge.MonoPublicizer: BepInEx 5 core not found. Pass -p:BepInEx5Dir=... or set LILITH_BEPINEX5_DIR to the extracted BepInEx 5.4.23.6 root." />
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="BepInEx"><HintPath>$(BepInEx5CoreDir)\BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Mono.Cecil"><HintPath>$(BepInEx5CoreDir)\Mono.Cecil.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+</Project>

@@ -18,7 +18,7 @@ Mono.Cecil 0.11.4保留MIT全文。普通单EXE另内嵌Python、固定BepInEx�
 - **UnityDoorstop 4.6.0（Doorstop 4，`winhttp.dll` 等）**：**LGPL-2.1**（Copyright (c) 2020 NeighTools）。已随附 `LICENSES/UnityDoorstop-LGPL-2.1.txt`、对应源码 `THIRD-PARTY-SOURCES/UnityDoorstop/UnityDoorstop-1c3ece1-source.zip`（tag `v4.6.0` commit `1c3ece1f…`）与来源收据。Doorstop 以独立加载 DLL 形式与 BepInEx/插件一同分发，源码和许可可从同一 Release/本仓库取得。
 - **HarmonyX 2.9.0、MonoMod 22.1.29.1、Mono.Cecil 0.10.4**：均为 **MIT**；许可文本已放入 `LICENSES/`，上游版本/commit 与文件映射见 `MonoLoader/README.md`。（BepInEx 5 README 列的是 MonoMod v21.12.13.01，但实际随包 DLL 的程序集/文件版本是 **22.1.29.1**，与 BepInEx.Harmony 的 `HarmonyXInterop` 引用一致；以实际二进制版本为准。）
 - **9 个 .NET companion DLL**：`System.Text.Json` 6.0.10、`System.Text.Encodings.Web` 6.0.0、`Microsoft.Bcl.AsyncInterfaces` 6.0.0、`System.Runtime.CompilerServices.Unsafe` 6.0.0、`System.Buffers` 4.5.1、`System.Memory` 4.5.4、`System.Numerics.Vectors` 4.5.0、`System.Threading.Tasks.Extensions` 4.5.4、`System.ValueTuple` 4.5.0；均为 **MIT**，许可文本见 `LICENSES/dotnet-runtime-MIT.txt`，实际解析版本见 `src/LilithBridge/obj/Mono/project.assets.json`。
-- **`LilithBridge.MonoPublicizer.dll`**：项目自有 BepInEx 5 preloader patcher（仅公开方法与类型，不公开字段），按项目 MIT 处理；其二进制与哈希固定在 `tools/setup/loader-files-mono5.json`。
+- **`LilithBridge.MonoPublicizer.dll`**：项目自有 BepInEx 5 preloader patcher（当前基线只公开方法与类型，不公开字段），按项目 MIT 处理；源码在 `tools/mono-publicizer/`，其二进制与哈希固定在 `tools/setup/loader-files-mono5.json`。
 
 **仍然未决（不因“已验证可用”而视为许可已清）：**
 

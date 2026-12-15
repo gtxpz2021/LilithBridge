@@ -18,7 +18,8 @@
     * official Unity 2021.3.45 base libs (CorlibsDir: System.dll, System.Core.dll,
       System.Net.Http.dll; the "unstripped_corlib" runtime overlay)
     * publicized copies of Assembly-CSharp.dll and Assembly-CSharp-firstpass.dll
-      (generated from the game's own Managed assemblies; methods/properties/types only)
+      (generated from the game's own Managed assemblies; use tools\Publicize-Refs.ps1;
+      methods/properties/types only; compile input only, never shipped)
     * .NET SDK 6.0.428 (pinned by src\LilithBridge\global.json)
     * System.Text.Json 6.0.10 in the NuGet package cache (or a reachable feed)
 

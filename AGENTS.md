@@ -138,6 +138,9 @@ git clone https://github.com/gtxpz2021/LilithBridge.git
 cd LilithBridge
 
 # 需要先准备：BepInEx 5.4.23.6 core、Unity 2021.3.45 corlibs、公开化后的 Assembly-CSharp*.dll
+# 公开化参考副本可用仓库脚本生成（只作编译输入，不提交、不随包分发）：
+.\tools\Publicize-Refs.ps1 -GameDir '<Mono 游戏根目录>' -BepInEx5Dir '<BepInEx 5.4.23.6 根目录>' -OutDir '<公开化参考副本目录>'
+
 .\tools\Build-Mono.ps1 -Clean -Configuration Release `
   -GameDir 'D:\SteamLibrary\steamapps\common\The NOexistenceN of Lilith' `
   -BepInEx5Dir '<BepInEx 5.4.23.6 根目录>' `
@@ -147,11 +150,11 @@ cd LilithBridge
 # dotnet build src/LilithBridge/LilithBridge.Mono.csproj -c Release `
 #   -p:GameDir=... -p:BepInEx5Dir=... -p:CorlibsDir=... -p:PublicizedDir=...
 ```
-构建产物位于：`artifacts\mono\LilithBridge.dll`（另有 PDB 与 9 个依赖 DLL；**不产出 `deps.json`**），并自动运行 `tools\mono-audit`。审计应满足：缺失 0、非公开字段引用 0、非公开方法/类型 19、`Il2CppInterop` 引用 0。旧 IL2CPP 项目 `LilithBridge.csproj`（net6）仅作为 `#if !MONO` 编译守卫保留，需要旧 BepInEx 6 interop 备份才能编译，**不用于新游戏发行**。
+构建产物位于：`artifacts\mono\LilithBridge.dll`（另有 PDB 与 9 个依赖 DLL；**不产出 `deps.json`**），并自动运行 `tools\mono-audit`。审计应满足：缺失 0、非公开字段引用 0、非公开方法/类型 19、`Il2CppInterop` 引用 0。本地重建的 DLL 不保证与发行 pin `5703512a…` 逐字节一致（编译器 MVID/源路径/工具链差异）；以审计、测试与实机行为为准，发行替换走完整打包与验收。旧 IL2CPP 项目 `LilithBridge.csproj`（net6）仅作为 `#if !MONO` 编译守卫保留，需要旧 BepInEx 6 interop 备份才能编译，**不用于新游戏发行**。
 
 > 两个容易搞错的点：
 > - `CorlibsDir` 是**编译引用**用的 2021.3.45 BCL；运行时 `BepInEx\unstripped_corlib` 的 4 个 DLL 是发行包固定的另一套组合（`System.dll` / `System.Core.dll` 实际来自 Unity 2022.3.14f1 BCL，`System.Net.Http.dll` / `Mono.Security.dll` 来自 2021.3.45 corlibs）。不要用 `CorlibsDir` 直接覆盖运行时 overlay；跨版本 BCL 的 provenance 与再分发许可仍未闭合，见 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
-> - 运行时公共化由 `BepInEx\patchers\LilithBridge.MonoPublicizer.dll` 完成：它只为插件实际引用的成员放宽可见性；当前基线契约是 `types=1 fields=0 methods=15`，私有实例字段通过 `MonoPrivateFields.cs` 反射读取。**不要用全量公共化器替换该 patcher，也不要靠公开化字段来让代码跑通**（可能触发 `level0 corrupted`）；加载链文件哈希固定在 `tools\setup\loader-files-mono5.json`，不要随意替换。
+> - 运行时公共化由 `BepInEx\patchers\LilithBridge.MonoPublicizer.dll` 完成：它只为插件实际引用的成员放宽可见性；当前基线契约是 `types=1 fields=0 methods=15`，私有实例字段通过 `MonoPrivateFields.cs` 反射读取。**不要用全量公共化器替换该 patcher，也不要靠公开化字段来让代码跑通**（可能触发 `level0 corrupted`）；加载链文件哈希固定在 `tools\setup\loader-files-mono5.json`，不要随意替换。patcher 源码在 `tools\mono-publicizer\`；本地重建可能与发行 pin 哈希不同，未经验收不要替换。
 >
 > 注意：自行构建的 DLL 若要替换到玩家机器，必须与该机器已经装好的 Mono 加载链（BepInEx 5 core、4 个 corlib 覆盖 DLL、公共化 patcher 与 9 个 companion DLL）配套；只替换 `LilithBridge.dll` 而加载链仍是旧 IL2CPP 时，游戏不会正常加载。普通安装/升级请使用官方 `Setup.exe`。
 
@@ -175,7 +178,7 @@ Copy-Item "artifacts\mono\LilithBridge.dll" "$pluginDir\LilithBridge.dll" -Force
 - **本地离线 STT / 48kHz TTS 与进程树守护**：`SpeechToTextWorker.cs` · `TextToSpeechCoordinator.cs` · `TextToSpeechPlayer.cs` · `ChildProcessJobObject.cs` → `optional/stt-worker/stt_worker.py` · `optional/tts-worker/tts_worker.py`
 - **云端模型协议与按需翻阅工具**：`DeepSeekClient.cs` · `DeepSeekClient.Tools.cs`（`review_context` / `revisit_thought`）· `OpenAIProtocol.cs`
 - **实验性桌面感官侧车**：`SensorySidecarClient.cs` · `BridgeController.Sensory.cs` · `MicroReactionDirector.cs`
-- **Mono 运行时与加载链兼容**：`MonoPrivateFields.cs` · `MonoCompat.cs` · `MonoLinqPolyfills.cs` · `MonoPortCompat.cs` · `tools/Build-Mono.ps1` · `tools/mono-audit/` · `tools/setup/loader-files-mono5.json` · `tools/installer-source/src/MonoLoader.cs` / `HostCapabilities.cs`
+- **Mono 运行时与加载链兼容**：`MonoPrivateFields.cs` · `MonoCompat.cs` · `MonoLinqPolyfills.cs` · `MonoPortCompat.cs` · `tools/Build-Mono.ps1` · `tools/Publicize-Refs.ps1` · `tools/mono-publicizer/` · `tools/mono-audit/` · `tools/setup/loader-files-mono5.json` · `tools/installer-source/src/MonoLoader.cs` / `HostCapabilities.cs`
 
 ### 3.3 修改 Python Worker 时的两个重要提醒
 1. **保持纯 LF 字节**：`.gitattributes` 对安装器哈希锁定的 worker 脚本（`semantic_worker.py`、`tts_worker.py`、`stt_worker.py`、`verify_runtime_files.py`、`voice_runtime_setup.py` 等）设为 `-text`，必须保持原始字节（UTF-8 无 BOM + `\n` / LF）。其他 `.py` 也建议统一 LF，但不要假设所有文件都有 `eol` 锁定；编辑后可用 `git diff --check` 或字节检查确认换行没有变。

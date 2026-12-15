@@ -27,7 +27,7 @@
 - **BepInEx 5.4.23.6**：官方 `v5.4.23.6` 的 LICENSE 是 **MIT**（Copyright (c) 2018 Bepis），不是 LGPL。随附 `LICENSES/BepInEx-5.4.23.6-MIT.txt`、`BepInEx.Harmony` 子模块 MIT 文本，以及 `THIRD-PARTY-SOURCES/BepInEx5/BepInEx-5.4.23.6-source.zip`（`v5.4.23.6` commit `4865251c…` + 子模块 `d4cdcb4c…`，未修改源码）和 `SOURCE-RECEIPT.json`。原始归档 `bepinex5.zip` 的 SHA-256 `6c57a714…` 与来源见收据。
 - **UnityDoorstop 4.6.0（Doorstop 4）**：**LGPL-2.1**（Copyright (c) 2020 NeighTools）；随附 `LICENSES/UnityDoorstop-LGPL-2.1.txt`、`THIRD-PARTY-SOURCES/UnityDoorstop/UnityDoorstop-1c3ece1-source.zip`（`v4.6.0` commit `1c3ece1f…`）与 `SOURCE-RECEIPT.json`。该源码即 `winhttp.dll`（`0f3939…`）对应版本；`doorstop_config.ini` 与 `.doorstop_version` 为发行配置/版本标记。
 - **HarmonyX 2.9.0**（MIT，commit `31d794f3…`）、**MonoMod 22.1.29.1**（MIT，commit `68cf2312…`）、**Mono.Cecil 0.10.4**（MIT，commit `98ec890d…`）与 **9 个 .NET companion DLL**（MIT；版本 `Microsoft.Bcl.AsyncInterfaces` 6.0.0、`System.Buffers` 4.5.1、`System.Memory` 4.5.4、`System.Numerics.Vectors` 4.5.0、`System.Runtime.CompilerServices.Unsafe` 6.0.0、`System.Text.Encodings.Web` 6.0.0、`System.Text.Json` 6.0.10、`System.Threading.Tasks.Extensions` 4.5.4、`System.ValueTuple` 4.5.0）：许可文本已放入 `LICENSES/`，版本与精确文件映射见 `THIRD-PARTY-SOURCES/MonoLoader/README.md`。
-- **`LilithBridge.MonoPublicizer.dll`**：项目自有 BepInEx 5 preloader patcher（只公开方法/类型，不公开字段）；按项目 MIT 处理，二进制与哈希在 `loader-files-mono5.json` 中固定。
+- **`LilithBridge.MonoPublicizer.dll`**：项目自有 BepInEx 5 preloader patcher（当前基线只公开方法/类型，不公开字段）；按项目 MIT 处理，源码在 `tools/mono-publicizer/`，二进制与哈希在 `loader-files-mono5.json` 中固定。
 
 **仍未闭合（不能因“验证可用”视为已清）：**
 
