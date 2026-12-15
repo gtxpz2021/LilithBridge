@@ -1,6 +1,6 @@
 # 候选校验记录（v0.5.2-beta · `5703512a`）
 
-本候选（`0.5.2-beta` / `5703512a`）是 **Mono 运行时迁移版**：以最终发行产物 `LilithBridge.dll`（Mono net472，`5703512a…`，5,533,184 B）完成 Mono 构建与审计，以同源 net6 测试构建（`F9338EDD…`）完成 `Verify-All` 离线门禁，以离线回归覆盖批量只读读图修复，并以迁移原型、安装器升级夹具与数据/Work 兼容探针覆盖升级路径。**最终 Mono 产物未再实机启动；旧 `daily_full` 连续性套件未作为本轮发行门禁。**
+本候选（`0.5.2-beta` / `5703512a`）是 **Mono 运行时迁移版**：以最终发行产物 `LilithBridge.dll`（Mono net472，`5703512a…`，5,533,184 B）完成 Mono 构建与审计，以同源 net6 测试构建（`F9338EDD…`）完成 `Verify-All` 离线门禁，以离线回归覆盖批量只读读图修复，并以迁移原型、安装器升级夹具与数据/Work 兼容探针覆盖升级路径。**最终 Mono 产物随后完成了真实升级、启动、旧 IL2CPP 日用版迁移与用户试用（见 §5）；旧 `daily_full` 连续性套件未作为本轮发行门禁。**
 
 最终产物：
 
@@ -26,7 +26,7 @@
 - 语义几何单测：**13/13**；Golden A/B：`all_hard_gates_passed`（68 records / 36 queries；required recall@3=1.0；all-queries 0.97222）；真实 BGE 探针：15 queries、`self_angle_pass=true`、model revision `7999e1d3…`；
 - 结论行：`ALL VERIFICATION GATES PASSED (SHA256=f9338edd…)`，exit 0（约 75 s）。
 
-**口径说明**：这些门禁在同源 IL2CPP 测试构建与离线夹具上通过；**Mono 最终包未再跑完整 `Verify-All`，也未再在真实游戏窗口复跑**。旧 `daily_full` 连续性套件未作为本轮发行门禁（旧 suite 的 baseline 分支与当前源码存在既有不一致，且失败路径不经过本次改动）；本版不引用旧的连续性套件计数。
+**口径说明**：这些门禁在同源 IL2CPP 测试构建与离线夹具上通过；**Mono 最终包未重跑完整 `Verify-All`；真实窗口升级/启动、旧 IL2CPP 日用版迁移与用户试用见 §5**。旧 `daily_full` 连续性套件未作为本轮发行门禁（旧 suite 的 baseline 分支与当前源码存在既有不一致，且失败路径不经过本次改动）；本版不引用旧的连续性套件计数。
 
 ## 3. 批量只读读图回归
 
@@ -54,9 +54,9 @@
 ## 5. 真实窗口与实机验收
 
 - **真实迁移 + DeepSeek 冒烟（同源 Mono 预发布构建 `3e71a93d…`，5,532,160 B）**：2026-12-16 约 02:00–02:05，在已升级为 Mono 的真实 Steam 安装上完成迁移后，真实启动 `Lilith.exe`：BepInEx 5.4.23.6、公共化 patcher（`types=1 fields=0 methods=15`）、`Chainloader startup complete`、`LilithBridge lifecycle: first Update` 均正常；DeepSeek `deepseek-flash` 对话返回 HTTP 200、`outcome=accepted`、`requested_model=deepseek-flash`、`prompt_tokens=8690`、`completion_tokens=216`，`ai.delivery_terminal outcome=completed`（81 字分 3 段交付），未见 `deepseek.error` / `response_error` / `transport_error`。
-- 冒烟后已将 `LilithBridgeData` 与游戏原生存档（`LocalLow\Nino\Lilith`）从此前备份恢复，并重新应用 DeepSeek 提供方切换（只改 `llm_provider`，保留 `config.json.pre-mono-deepseek-20261216T0205.bak`）。恢复后日用数据与备份的差异仅 `config.json` 与新备份文件。一个此前实验产生的 Steam 成就在恢复后无法撤回；Steam Cloud 也可能同步过测试时存档。真实安装当前仍处于迁移后的 Mono + DeepSeek 状态（旧 IL2CPP loader/插件在 `before\` 备份中），未再改动。
-- **最终 `5703512a…` 未再实机启动**：其差异为版本号与批量读图修复；`3e71a93d…` 的实机结果不能表述为 `5703512a…` 的实机结果。最终包的覆盖来自 Mono 构建审计、同源 `Verify-All`、批量读图回归与安装器升级夹具。
-- **未覆盖/未优先**：ChatGPT 分支（真实迁移验证时未作为主路径）；TTS / STT / 看屏 Worker 未在 Mono 最终版本上完整覆盖；稀有公共化方法（`MusicPlayerController`、选项/睡姿/打断相关）与 `LilithRoom` 试玩/看屏开麦等未逐项实机；第三方 mod 全流程、安装器 GUI 全流程、全新裸机、完整语音分卷与最终 DLL 的真实窗口复跑未做。安装器侧未做：GUI 交互点击、完整 Runtime/Model/VoicePack/Configure 一键流程在 Mono 上的端到端、`RecoveryBlocked` 重试故障注入；第三方 IL2CPP mod 仅保留并告警、不迁移/适配。
+- 冒烟后已将 `LilithBridgeData` 与游戏原生存档（`LocalLow\Nino\Lilith`）从此前备份恢复，并重新应用 DeepSeek 提供方切换（只改 `llm_provider`，保留 `config.json.pre-mono-deepseek-20261216T0205.bak`）。恢复后日用数据与备份的差异仅 `config.json` 与新备份文件。一个此前实验产生的 Steam 成就在恢复后无法撤回；Steam Cloud 也可能同步过测试时存档。该 Steam 真实安装随后在 02:48–03:12 用最终 `.35` 安装器完成升级与用户真实试用；测试启动数据在试用前恢复，用户真实试用数据保留。
+- **最终 `5703512a…` 实机验收（2026-12-16 02:48–03:32）**：最终 Setup（外层解包）与 `.35` 安装器 GUI 在真实 Steam 安装完成 `NeedsSwitch` 升级（迁移 `857bf4d9…`，2 组 / 3 文件，旧插件 `3e71a93d…` + cache 归档；36/36 pin；无哈希不识别）；最终插件 3 次真实启动成功，BepInEx 5/公共化/插件正常，无错误日志。用户 03:02–03:12 真实试用：25 次模型请求全部 HTTP 200（17 `accepted` + 8 `accepted_tool_call`），10 次完整交付 + 2 次主动取消，工具调用/语义召回/房间创作/后台自然记忆/主动交互均运行，正常退出日志干净。旧 IL2CPP 日用版（`3cc476c9…`、BepInEx 6.0.0-be.769、14.17 GB 数据与 TTS/STT/语义环境）在更新到最新 Mono 1.2.1 游戏文件后，由 `.35` 完成 14 组 / 412 文件迁移，`config`/B1 逐字节不变，启动后 TTS/STT/语义 worker 全部 ready，无错误、无残留进程。详见 `tests/hotfix6_20261216/release/REAL-FINAL-UPGRADE.md`。
+- **未覆盖/未优先**：ChatGPT 分支；完整语音/音频对话与看屏端到端（日用版确认 TTS/STT/语义 worker 就绪，Steam 用户试用未启用语音）；稀有公共化方法（`MusicPlayerController`、选项/睡姿/打断相关）未逐项实机；第三方 mod 全流程、全新裸机、完整语音分卷与默认全选（语音包 + 本地召回重装）未做。安装器侧未做：完整 Runtime/Model/VoicePack/Configure 一键流程在 Mono 上的端到端、`RecoveryBlocked` 重试故障注入；第三方 IL2CPP mod 仅保留并告警、不迁移/适配。
 - **回退边界（旧 0.3.150.104）**：loader 回滚可恢复旧 loader/旧插件字节；但旧插件单独作为数据回退目标会被 data-reader 门拒绝（不是已审阅的新数据 reader）；恢复出的旧 IL2CPP 加载链仅用于中止/回退，不作为读取新数据的运行环境。
 
 ## 6. 兼容、许可与边界
@@ -65,7 +65,7 @@
 - **数据格式**：延续 v0.5.1 格式并绑定同源目标哈希；旧数据根、旧 Work/回执、数据库日志/转移锁按只读兼容处理；未知镜像、非空 `PendingIntents` / `ImportedTransfers` 仍按保护策略处理。**安装器不自动为数据做快照**，loader/插件回退不是数据回滚。**安装器状态文件例外**：`LilithBridgeData\.unified-setup-state.json` 是 `WizardCore` 既有的进度/回执文件，不是用户对话/记忆数据；升级中允许新增或更新，用户数据保留以 `config.json`、B1（含 WAL/SHM/lock）、Work/回执、`generated-public-v1`、`transfer`、`LilithRoom/`、`encounters/`、标记与其他第三方文件逐字节不变为准。
 - **第三方 IL2CPP mod**：Steam 切到 Mono 后通常无法在 BepInEx 5 下加载，且可能冲突；安装器保留但不迁移/适配，未知 loader core 文件会阻塞迁移。升级前应备份并停用/更新。
 - **许可与 provenance（必须披露，发行前确认）**：`BepInEx\unstripped_corlib` 的 `System.dll` / `System.Core.dll` 取自 Unity 2022.3.14f1 的另一款游戏 BCL，`System.Net.Http.dll` / `Mono.Security.dll` 取自 Unity 2021.3.45 官方 corlibs；编译引用使用 `corlibs-2021.3.45`。该布局已在迁移后的真实游戏上验证可用，但 **跨版本 BCL 的 provenance 与再分发许可尚未完成法务审阅，发行前必须确认；本候选不声称已获再分发授权**。BepInEx 5.4.23.6、Doorstop 4.6.0、Harmony/MonoMod、System.Text.Json 依赖等保留各自许可；BepInEx 5 的许可/源码记录尚未随包闭合（现有 `THIRD-PARTY-SOURCES/BepInEx` 为旧 BepInEx 6 材料）。若后续要求统一 BCL 版本，需要重新验证布局，本次不擅自替换已验证组合。
-- **未签名**：安装器未签名，可能出现「未知发布者」；仓库未 commit / tag / push / 发布，发布时机与 GitHub 上传由作者决定。
+- **未签名**：安装器未签名，可能出现「未知发布者」；`v0.5.2-beta` 已由作者授权提交、打标签、推送并设为 Latest 发布。
 - **许可范围**：项目自有 C# 插件、Python worker、安装工具与文档采用根目录 MIT；随包第一作整理语料及第三方模型/组件保留各自权利，原作语料许可状态为 `not_established; non-MIT`；干净源码包不含模型权重、私密配置、非 MIT 语料与 Mono loader 二进制。
 - **旧 `daily_full` 连续性套件**：未作为本轮发行门禁（旧 suite baseline 与当前源码存在既有不一致，且不经过本次改动路径）；不引用其旧计数。
 
