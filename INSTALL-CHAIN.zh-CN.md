@@ -27,7 +27,7 @@
 
 - **来源与 pin**：36 条 Mono 文件 pin、227 条旧 IL2CPP loader pin 与旧根辅助/stale 路径记录在 `tools/setup/loader-files-mono5.json`；`install-manifest.json` 的 `mono.catalog_sha256` 绑定该文件。
 - **BCL 覆盖层（必须披露）**：`System.dll` / `System.Core.dll` 取自 Unity 2022.3.14f1 的另一款游戏 BCL，`System.Net.Http.dll` / `Mono.Security.dll` 取自 Unity 2021.3.45 官方 corlibs；编译引用为 `corlibs-2021.3.45`。该布局已在迁移后的真实游戏上验证可用，但 **provenance 与再分发许可尚未完成法务审阅，发行前必须确认；本版不声称已获再分发授权**。若需统一 BCL 版本，应重新验证布局。
-- **BepInEx 5 许可**：BepInEx 项目为 LGPL2.1-or-later；`THIRD-PARTY-SOURCES/BepInEx/` 现有的是旧 BepInEx 6（32fb12f）LGPL 文本与上游源码；**BepInEx 5.4.23.6 及其他随包二进制的精确许可/源码/通知范围尚未随包闭合**，属于发行前未决项。不能把只附旧 BepInEx 6 源码说成完成整个归档许可审查。
+- **BepInEx 5 许可**：BepInEx 5.4.23.6 的官方 LICENSE 是 **MIT**（`THIRD-PARTY-SOURCES/BepInEx5/` 有精确源码与 `BepInEx.Harmony` 子模块）；Doorstop 4.6.0 是 **LGPL-2.1**（`THIRD-PARTY-SOURCES/UnityDoorstop/` 有对应源码）；HarmonyX / MonoMod / Mono.Cecil / .NET 依赖为 MIT（`LICENSES/`）。旧 BepInEx 6 归档为 LGPL-2.1，仍保留在 `THIRD-PARTY-SOURCES/BepInEx/`，其传递依赖通知尚未逐项闭合。逐文件映射见 `THIRD-PARTY-SOURCES/MonoLoader/README.md`。
 - **公共化 patcher**：`LilithBridge.MonoPublicizer.dll` 为项目自有 BepInEx 5 preloader patcher，仅公开方法/类型；字段公共化会触发 `level0 corrupted`，不在发行/迁移中启用。
 - **旧 IL2CPP 参考**：旧 be.769 归档与 `loader-files.json` 保留；`v0.5.1-beta` 继续服务旧 IL2CPP 游戏。旧安装器在 Mono 游戏上无法自更新，必须手动下载新版 Setup。
 - 安装器 `0.1.5.35`（`installer_schema: 20` / `min_installer_schema: 20`）随包提供 Installer/Handoff；真实最终 Setup 的安装、升级、UI 与网络可达仍未完整验收。

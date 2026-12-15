@@ -16,7 +16,7 @@ Steam 上的游戏本体已经完成一次运行时迁移：旧的 Unity IL2CPP 
 > - **数据与配置保持原位**：`LilithBridgeData/`（含早期沿用的 `%APPDATA%\LilithAI`）、`config.json`、记忆库、`B1` 数据库、DeepSeek Key、ChatGPT 登录态、游戏原生存档、`LilithRoom/`、`encounters/`、`stage-runtime/` 与 `LilithBridge.data-dir.txt` 标记全部保留；安装器不改写你的配置，也不写日用开关。**数据不会自动快照**；`loader-migrations` 备份与安装器「回退上次安装」（组合回退插件+加载器）只还原加载器/插件，不是数据回滚。**旧 IL2CPP 加载器只在游戏回退到旧运行时才有意义；Steam 已是 Mono 时它无法启动。**
 > - **已装语音包的老玩家不用重下**：`v0.4.1+` 的约 2.9 GB 语音分卷继续复用，运行本版 Setup 即可。首次装语音时，把复用的 `v0.4.1` 通用分卷 [`LilithBridge-VoicePack-v1.zip.001`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.4.1/LilithBridge-VoicePack-v1.zip.001)、[`LilithBridge-VoicePack-v1.zip.002`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.4.1/LilithBridge-VoicePack-v1.zip.002)（校验清单 [`VOICEPACK-SHA256SUMS.txt`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.4.1/VOICEPACK-SHA256SUMS.txt)）与本版 `Setup.exe` 放在**同一个文件夹**里直接运行，安装器会跨分卷流式直装，无需解压或手动合并。
 > - **第三方 IL2CPP mod 兼容性警告**：Steam 切到 Mono 后，原先为 IL2CPP / BepInEx 6 编译的第三方插件与 patcher 通常无法在 Mono / BepInEx 5 下加载，甚至可能与新加载链冲突或导致游戏异常。安装器只迁移 LilithBridge 自己的旧加载器/旧插件与已知旧加载器文件；**其他第三方 `plugins` / `patchers` / `config` 会被保留但不会被迁移或适配**。升级前请先备份，并停用或更新第三方 IL2CPP mod，再运行本版 Setup；遇到未知加载器 core 文件时安装器会停止而不是删除。
-> - **未签名与许可边界**：`Setup.exe` 未签名，运行可能出现「未知发布者」提示。Mono 加载器的 `BepInEx\unstripped_corlib` 四个 DLL 来自跨版本 Unity BCL（`System.dll` / `System.Core.dll` 取自 Unity 2022.3.14f1 的另一款游戏 BCL；`System.Net.Http.dll` / `Mono.Security.dll` 取自 Unity 2021.3.45 官方 corlibs）。该布局已在迁移后的真实游戏上验证可用，但 **provenance 与再分发许可尚未完成法务审阅，发行前必须确认；本版不声称已获得再分发授权**。BepInEx 5.4.23.6、Doorstop 4.6.0、Harmony、MonoMod、System.Text.Json 依赖等第三方组件保留各自许可，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 与 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
+> - **未签名与许可边界**：`Setup.exe` 未签名，运行可能出现「未知发布者」提示。Mono 加载器的 `BepInEx\unstripped_corlib` 四个 DLL 来自跨版本 Unity BCL（`System.dll` / `System.Core.dll` 取自 Unity 2022.3.14f1 的另一款游戏 BCL；`System.Net.Http.dll` / `Mono.Security.dll` 取自 Unity 2021.3.45 官方 corlibs）。该布局已在迁移后的真实游戏上验证可用，但 **provenance 与再分发许可尚未完成法务审阅；本版不声称已获得再分发授权**。BepInEx 5.4.23.6（**MIT**）、Doorstop 4.6.0（**LGPL-2.1**）、HarmonyX/MonoMod/Mono.Cecil 与 .NET 依赖（MIT）的许可文本和精确来源已补齐；此前文档误把 BepInEx 5 写成 LGPL，见文末“许可与来源补充”。旧 BepInEx 6 归档、原作语料与可选语音包/模型仍有独立条款或未决项。详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)、[LICENSE-STATUS.md](LICENSE-STATUS.md) 与 [Mono 加载链许可映射](THIRD-PARTY-SOURCES/MonoLoader/README.md)。
 > - **旧 IL2CPP 插件与数据回退**：需要回到旧 IL2CPP 加载链时，可先停游戏，再使用安装器保留的 `loader-migrations\<id>\before\` 备份或安装器「回退上次安装」（组合回退插件+加载器）；这只还原加载器/插件，不改变 `LilithBridgeData`。旧 IL2CPP 加载器只在游戏回退到旧运行时才有意义；Steam 已是 Mono 时它无法启动。若要把数据也退回到升级前状态，请使用升级前整套 `LilithBridgeData` 备份。
 
 ---
@@ -57,7 +57,7 @@ Steam 上的游戏本体已经完成一次运行时迁移：旧的 Unity IL2CPP 
 - 安装清单新增 `runtime: "mono"` 与 `mono` 段（`profile: mono-5-5.4.23.6`、`catalog: loader-files-mono5.json`、`payload_root: payload/mono`、`file_count: 36`、`old_profile: il2cpp-6-be769`）。新加载器目录、36 个 Mono 载荷文件、安装器与清单随 Setup 内嵌，无需在线下载 BepInEx 5。
 - `previous_plugin_hashes` 保留 v0.4.0–v0.5.0-beta、社区热修 `.32`、`.33`、`v0.5.1-beta`（`3cc476c9…`），并补入真实旧机 `0.3.150.104` 的 `2911b569…`；旧 IL2CPP 的 227 条 loader 文件 pin 保留在 `loader-files-mono5.json` 的 `old_il2cpp` 段，仅用于迁移识别与备份，不会被 Mono 流程安装。
 - 安装器不再强制要求 `GameAssembly.dll` / `global-metadata.dat` / interop；Mono 流程跳过 interop 等待，并在旧 IL2CPP 游戏上给出明确提示（请用 v0.5.1）。
-- **旧安装器无法在 Mono 游戏上自更新**：v0.5.1 及更早安装器的 schema 与游戏识别逻辑面向旧 IL2CPP 游戏，`min_installer_schema=20` 对它没有机会生效，也不会在 Mono 游戏上触发 handoff。因此本版说明与安装器界面都会提示：**请手动下载新版 Setup**。`v0.4.0` 旧更新检查只接受 prerelease 的旧行为仅适用于仍可被旧安装器识别的旧游戏；Mono 游戏不依赖它。
+- **旧安装器无法在 Mono 游戏上自更新**：v0.5.1 及更早安装器的 schema 与游戏识别逻辑面向旧 IL2CPP 游戏，`min_installer_schema=20` 对它没有机会生效，也不会在 Mono 游戏上触发 handoff。因此本版说明与安装器界面都会提示：**请手动下载新版 Setup**。`v0.4.0` 旧更新检查只接受 prerelease 的旧行为仅适用于仍可被旧安装器识别的旧游戏；Mono 游戏不依赖它。**本版起不再用 pre-release 标记做兼容**：`v0.5.2-beta` 是普通 Latest；v0.4.1+ 安装器本来就接受正式发行，旧 v0.4.0 的“只接受预发布”检查只影响仍用旧安装器处理旧 IL2CPP 的路径（旧 IL2CPP 用户继续使用仍为预发布的 `v0.5.1-beta`）。
 - 安装器未签名；最终 `.35` 的 GUI 升级流程（插件+加载器）已在真实安装上交互完成并验收；默认全选中的语音包（2.9 GB）与本地召回重装未在本次实机执行，全新裸机、完整语音分卷与第三方 Mod 全流程仍未做端到端验收。
 
 ### 4. 兼容范围、已知限制与未完成验证
@@ -68,7 +68,7 @@ Steam 上的游戏本体已经完成一次运行时迁移：旧的 Unity IL2CPP 
 - **未逐版本实机矩阵**：未在每一个历史版本（v0.4.0–v0.5.1 的每个数据根、真实旧 0.3.150.104 等）上逐一进行真实游戏升级；现有证据是兼容矩阵审阅、安装器升级夹具、旧 Work/回执离线探针与真实旧机迁移原型记录的组合，不是全版本实跑。
 - **Mono 实机覆盖范围**：最终版真实升级、启动与用户试用覆盖了加载链、公共化、STJ/HTTP、聊天/工具调用、语义召回、后台自然记忆、房间/创作、主动与原生交互，以及正常退出（日志、存档与事件日志均正常）。旧 IL2CPP 日用版的实机迁移进一步覆盖了 BepInEx 6 旧加载器/旧插件迁移、14 组 / 412 文件归档与既有语音/召回环境；启动后 TTS、STT、语义 worker 均进入 `ready`（`audiocpp_server` 与 Python worker 正常启动、退出后无残留）。**ChatGPT 分支未在实机验证**；**完整语音/音频端到端与看屏链路未在最终版做专项验收**（Steam 用户试用未启用语音包，`vision.supply` 仅 1 次 `attached`；日用版只验证了 worker 就绪，未做语音对话/音频播放验收）；稀有公共化方法（`MusicPlayerController`、选项/睡姿/打断相关）未逐项实机触发；全新裸机与完整默认全选（语音包 + 本地召回重装）流程仍需后续补齐。
 - **未签名**：安装器未签名，运行可能出现「未知发布者」提示；本 Release 由作者在最终版真实升级、启动与用户试用验收后发布。
-- **Mono loader provenance / 许可待审阅**：见上方许可边界；BepInEx 5.4.23.6 的许可/源码记录也尚未随包闭合（现有 `THIRD-PARTY-SOURCES/BepInEx` 为旧 BepInEx 6 材料）。该事项在发行时仍未完成法务审阅，本版在发行说明中明确披露，不声称已获再分发授权。
+- **Mono loader provenance / 许可**：BepInEx 5.4.23.6（MIT）与 `BepInEx.Harmony` 子模块、Doorstop 4.6.0（LGPL-2.1）、HarmonyX 2.9.0、MonoMod 22.1.29.1、Mono.Cecil 0.10.4、9 个 .NET 依赖（MIT）的许可文本、精确来源与逐文件映射已补齐（`LICENSES/`、`THIRD-PARTY-SOURCES/BepInEx5/`、`THIRD-PARTY-SOURCES/UnityDoorstop/`、`THIRD-PARTY-SOURCES/MonoLoader/README.md`）。**仍未闭合**：BCL 覆盖层 4 DLL 的 provenance/再分发许可；旧 BepInEx 6 归档内的部分传递依赖通知；第一作语料再分发授权；可选语音包/模型条款。发行说明中明确披露，不声称这些未决项已获授权。
 - **旧 r4 连续性套件未作为本轮发行门禁**：旧 `daily_full` 套件的 baseline 分支与当前源码存在既有不一致，且失败路径不经过本次改动；本轮发行依据为 `Verify-All`、Mono 构建/审计、批量读图回归、安装器升级夹具与实机迁移证据。
 
 ---
@@ -118,7 +118,7 @@ Steam 上的游戏本体已经完成一次运行时迁移：旧的 Unity IL2CPP 
 * **可选本地离线语音分卷包（复用 `v0.4.1` 通用 `VoicePack-v1`）**：**[`LilithBridge-VoicePack-v1.zip.001`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.4.1/LilithBridge-VoicePack-v1.zip.001)** · **[`LilithBridge-VoicePack-v1.zip.002`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.4.1/LilithBridge-VoicePack-v1.zip.002)** · **[`VOICEPACK-SHA256SUMS.txt`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.4.1/VOICEPACK-SHA256SUMS.txt)**（共约 2.9 GB；首次装语音时与本版 `Setup.exe` 放在同一文件夹免解压直装，老玩家无需重下）。
 * **旧 IL2CPP 游戏的最后一份发行**：[`v0.5.1-beta`](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.1-beta)（`LilithBridge-Setup-0.5.1-beta-cn34-3cc476c9.exe`）。旧 IL2CPP 游戏请停留在该版本；后续不会再为 IL2CPP 运行时提供新版。
 
-> 许可边界说明：项目自有源码、Python worker、安装工具与文档采用根目录 MIT 许可；随包第一作整理语料以及第三方模型与组件保留各自原有权利，其中原作整理语料许可状态为 `not_established; non-MIT`，不归入 MIT 范围。Mono loader 的 BCL 覆盖层 provenance/再分发许可待审阅，BepInEx 5.4.23.6 及其依赖的许可/源码记录也尚未闭合；详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 与 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
+> 许可边界说明：项目自有源码、Python worker、安装工具与文档采用根目录 MIT 许可；随包第一作整理语料以及第三方模型与组件保留各自原有权利，其中原作整理语料许可状态为 `not_established; non-MIT`，不归入 MIT 范围。Mono 加载链的 BepInEx 5（MIT）、Doorstop（LGPL-2.1）等许可与来源已补齐；BCL 覆盖层 provenance/再分发许可仍待审阅，旧 BepInEx 6 归档、原作语料与可选语音包/模型另有未决或独立条款。详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)、[LICENSE-STATUS.md](LICENSE-STATUS.md) 与 [Mono 加载链许可映射](THIRD-PARTY-SOURCES/MonoLoader/README.md)。
 
 ---
 
@@ -193,7 +193,7 @@ Steam 上的游戏本体已经完成一次运行时迁移：旧的 Unity IL2CPP 
 - 未完成每个历史版本数据根到本版的完整实机升级矩阵；最终 `.35` 的 GUI 升级流程（插件+加载器）已在真实 Steam 安装和真实旧 IL2CPP 日用版上完成，但全新裸机、默认全选语音/召回重装、完整语音分卷与第三方 Mod 全流程未做。
 - ChatGPT 分支未优先处理或实机验证；TTS/STT/语义 worker 已在日用旧版升级后确认就绪，但完整语音/音频端到端与看屏链路未在 Mono 最终版本上做专项验收；稀有公共化方法与部分原生交互未逐项实机触发。
 - 稳定数据/回执的兼容为静态审阅 + 离线探针 + 安装器身份/载荷校验；未知哈希、非空 `PendingIntents` / `ImportedTransfers` 等仍按保护策略处理。
-- Mono loader 的 BCL overlay provenance/再分发许可待审阅；BepInEx 5 源码/许可记录尚未随包闭合；安装器未签名。
+- Mono loader 的 BCL overlay provenance/再分发许可待审阅；旧 BepInEx 6 归档传递依赖、第一作语料再分发授权与可选语音包/模型条款仍未闭合；安装器未签名。BepInEx 5（MIT）、Doorstop（LGPL-2.1）等 Mono 加载链组件的许可/源码已补齐。
 - 旧 `daily_full` 连续性套件未作为本轮发行门禁（旧 suite baseline 与当前源码存在既有不一致，且不经过本次改动路径）。
 
 </details>
@@ -215,7 +215,14 @@ Steam 上的游戏本体已经完成一次运行时迁移：旧的 Unity IL2CPP 
 
 游戏更新把整条加载链换掉了，她和你之间那些留在 `LilithBridgeData` 里的东西没有被重写；我们花了更多力气在“怎么把旧安装安全地搬到新加载链上、出问题时怎么退回去”这件事上。批量读图那个修复也属于同一类问题：不是让她多说什么，而是别让她在没看到第二张图的时候，以为自己已经看过了。
 
-Beta 仍然有很多边界。真实安装器窗口升级（插件+加载器，含旧 IL2CPP 日用版）、最终插件启动与一次真实用户试用已经完成，日用版上的 TTS/STT/语义 worker 也已就绪，但完整语音/音频对话、看屏、第三方 Mod、全新裸机与完整默认全选流程都还需要更多实机时间；Mono loader 许可也还没有完成审阅。如果升级后遇到问题，请先确认游戏确实是 Mono 版本、旧加载器备份是否生成，并附上脱敏日志反馈。
+Beta 仍然有很多边界。真实安装器窗口升级（插件+加载器，含旧 IL2CPP 日用版）、最终插件启动与一次真实用户试用已经完成，日用版上的 TTS/STT/语义 worker 也已就绪，但完整语音/音频对话、看屏、第三方 Mod、全新裸机与完整默认全选流程都还需要更多实机时间；Mono 加载链的开源许可/来源已补齐（BepInEx 5 为 MIT、Doorstop 为 LGPL-2.1），BCL 覆盖层、第一作语料与可选语音包/模型的许可边界仍未完全闭合。如果升级后遇到问题，请先确认游戏确实是 Mono 版本、旧加载器备份是否生成，并附上脱敏日志反馈。
+
+### 许可与来源补充（2026-12-16 更正）
+
+- **更正**：此前文档把 BepInEx 5.4.23.6 写成“BepInEx 项目为 LGPL2.1-or-later”，这是把旧 BepInEx 6（IL2CPP）的许可证误套到了 BepInEx 5 上。实际：**BepInEx 5.4.23.6 = MIT**（`LICENSE` 为 “MIT License, Copyright (c) 2018 Bepis”）；**Doorstop 4.6.0 = LGPL-2.1**；**旧 BepInEx 6 = LGPL-2.1**。
+- **已补齐**：BepInEx 5.4.23.6 与 `BepInEx.Harmony` 子模块的 MIT 文本和精确源码归档；Doorstop 4.6.0 的 LGPL-2.1 文本与对应 commit `1c3ece1f…` 源码归档；HarmonyX 2.9.0、MonoMod 22.1.29.1、Mono.Cecil 0.10.4 与 9 个 .NET 依赖的 MIT 文本、版本/commit 及逐文件映射。位置：`LICENSES/`、`THIRD-PARTY-SOURCES/BepInEx5/`、`THIRD-PARTY-SOURCES/UnityDoorstop/`、`THIRD-PARTY-SOURCES/MonoLoader/README.md`。
+- **发布资产不变**：已发布的 Setup / thin / source 资产（`a128b99d…` / `40895378…` / `a59346f0…`）**未重新打包**，其内嵌文档是构建时快照。为便于已有下载和当前 Release 使用，本 Release 另附 **[`LilithBridge-Licenses-0.5.2-beta.zip`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.2-beta/LilithBridge-Licenses-0.5.2-beta.zip)**（内含更新后的 LICENSE、LICENSE-STATUS、THIRD-PARTY-NOTICES、DEPENDENCIES、LICENSES 与 THIRD-PARTY-SOURCES），作为当前许可与来源补充包；其 SHA-256 见 Release 附件校验和。
+- **仍未闭合**：4 个 BCL 覆盖 DLL 的 provenance/再分发许可；旧 BepInEx 6 归档内部分传递依赖通知；第一作整理语料的再分发授权（`not_established`）；可选语音包/模型（SenseVoice、Qwen3-TTS、FlashSR、audiocpp_server、BGE 等）的独立条款。项目 MIT 不覆盖上述材料。
 
 
 ### 校验和（`SHA-256`）

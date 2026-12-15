@@ -23,7 +23,7 @@ Python 与依赖使用本机用户目录下 LilithBridge 自己的短路径，�
 
 游戏版本与摘要是诊断材料。`v0.5.2-beta` 起安装器先识别运行时：Mono（`Lilith.exe` + `UnityPlayer.dll` + `Lilith_Data\Managed\Assembly-CSharp.dll` + `MonoBleedingEdge`，无 `GameAssembly.dll`）走 BepInEx 5 加载链并用 Mono.Cecil 做静态契约检查；旧 IL2CPP 游戏被识别后拒绝安装并提示改用 `v0.5.1-beta`。Mono 流程不再等待游戏生成 `BepInEx\interop`。游戏更新后若确实缺少旧接口或宿主不满足，安装器会停止并保留文件，不自动猜测修补。
 
-“检查项目更新”仅在用户点击时联网，包含当前预览通道的公开发行。未来发布的插件摘要不必预埋在旧安装器中。下载后用现有事务备份、替换与回读；游戏运行时等待正常退出，窗口关闭后保留下载与不含秘密的组件会话，下次继续。不会强杀游戏、创建常驻服务或计划任务。
+“检查项目更新”仅在用户点击时联网，查询公开发行（含历史预发布版本；`v0.5.2-beta` 起不再用 pre-release 标记作兼容）。未来发布的插件摘要不必预埋在旧安装器中。下载后用现有事务备份、替换与回读；游戏运行时等待正常退出，窗口关闭后保留下载与不含秘密的组件会话，下次继续。不会强杀游戏、创建常驻服务或计划任务。
 
 **Mono 游戏与旧安装器**：v0.5.1 及更早安装器只认识旧 IL2CPP 游戏，在 Steam 更新后的 Mono 游戏上会直接拒绝，既不会读取 `min_installer_schema: 20`，也不会触发 handoff；因此需要**手动下载**本版 `LilithBridge-Setup-0.5.2-beta-cn35-5703512a.exe`。本版 `.35` 的 `min_installer_schema` 为 20；旧 IL2CPP 游戏继续使用 `v0.5.1-beta`（`.34`）。本候选不覆盖正在运行的 EXE。远端清单确实需要新版安装器或配置 schema 时，经完整包校验及受支持的交接协议，辅助程序等旧窗口退出后，在新目录启动固定入口并恢复无 Key 会话；协议或能力不符时停止。普通插件更新（schema 满足时）不强迫安装器自更，详见 HANDOFF-PROTOCOL.md。
 

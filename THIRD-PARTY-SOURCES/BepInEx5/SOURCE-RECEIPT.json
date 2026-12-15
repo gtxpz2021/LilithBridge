@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "component": "BepInEx 5.4.23.6",
+  "upstream_repository": "https://github.com/BepInEx/BepInEx",
+  "tag": "v5.4.23.6",
+  "commit": "4865251c5251293dbd7040c1d8796d277857e47f",
+  "license": "MIT",
+  "license_file": "LICENSES/BepInEx-5.4.23.6-MIT.txt",
+  "submodules": [
+    {
+      "path": "submodules/BepInEx.Harmony",
+      "repository": "https://github.com/BepInEx/BepInEx.Harmony",
+      "commit": "d4cdcb4cdeac14a0b77012165f5f5a9f5032a9fa",
+      "license": "MIT",
+      "license_file": "LICENSES/BepInEx.Harmony-MIT.txt"
+    }
+  ],
+  "source_archive": {
+    "file": "BepInEx-5.4.23.6-source.zip",
+    "bytes": 726727,
+    "sha256": "ebe17871c748baa499b94f582e7aef774a57f1f320a7dbce99006dac42c43c35",
+    "root": "BepInEx-5.4.23.6",
+    "method": "repacked from git checkouts of the pinned commits; .git metadata excluded; upstream files unmodified"
+  },
+  "binary_archive": {
+    "file": "bepinex5.zip",
+    "bytes": 642076,
+    "sha256": "6c57a714a892efb4e9e1fef63d608a3391f30ec984031c465404e4ee381a0755",
+    "origin": "official BepInEx 5.4.23.6 Windows x64 release archive"
+  },
+  "payload_note": "BepInEx/core (18 files) and the release-provided BepInEx.cfg are pinned in tools/setup/loader-files-mono5.json; see THIRD-PARTY-SOURCES/MonoLoader/README.md. Doorstop 4.6.0, HarmonyX, MonoMod, Mono.Cecil and .NET companion libraries retain their own licenses and notices."
+}

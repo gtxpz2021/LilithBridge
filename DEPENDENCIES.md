@@ -8,7 +8,7 @@
 
 **旧安装迁移**：v0.5.1 及更早的旧安装器在 Mono 游戏上无法自更新，请手动下载新版 Setup。安装器会把旧 BepInEx 6 be.769 core、`interop`、`unity-libs`、`cache`、`dotnet\`、根加载器文件、旧 `BepInEx.cfg` 与旧插件移入 `<GameDir>\.LilithBridge-installer\loader-migrations\<id>\before\`；保留其他 `plugins` / `patchers` / `config`、标记与数据根；未知加载器 core 文件会让安装器停止。**第三方 IL2CPP mod 通常无法在 Mono / BepInEx 5 下加载**，升级前请备份、停用或更新。
 
-**Mono 加载器来源与许可（待审阅）**：`BepInEx\unstripped_corlib` 的 `System.dll` / `System.Core.dll` 取自 Unity 2022.3.14f1 的另一款游戏 BCL，`System.Net.Http.dll` / `Mono.Security.dll` 取自 Unity 2021.3.45 官方 corlibs；编译引用使用 `corlibs-2021.3.45`。该布局已在迁移后的真实游戏上验证可用，但**跨版本 BCL 的 provenance 与再分发许可尚未完成法务审阅，发行前需确认**；BepInEx 5.4.23.6 的许可/源码记录也尚未随包闭合。详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 与 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
+**Mono 加载器来源与许可**：BepInEx 5.4.23.6（MIT，含精确源码与 `BepInEx.Harmony` 子模块）、Doorstop 4.6.0（LGPL-2.1，对应源码随附）、HarmonyX 2.9.0 / MonoMod 22.1.29.1 / Mono.Cecil 0.10.4 与 9 个 .NET companion DLL（MIT）的许可文本和来源映射已补齐，见 [MonoLoader/README.md](THIRD-PARTY-SOURCES/MonoLoader/README.md)。**尚未闭合的是 `BepInEx\unstripped_corlib` 的 4 个 BCL 覆盖 DLL**：`System.dll` / `System.Core.dll` 取自 Unity 2022.3.14f1 的另一款游戏 BCL，`System.Net.Http.dll` / `Mono.Security.dll` 取自 Unity 2021.3.45 官方 corlibs；编译引用使用 `corlibs-2021.3.45`。该布局已在迁移后的真实游戏上验证可用，但**跨版本 BCL 的 provenance 与再分发许可尚未完成法务审阅，本版不声称已获再分发授权**。另见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 与 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
 
 ## 远程聊天 API
 

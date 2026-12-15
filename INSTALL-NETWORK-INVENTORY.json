@@ -20,7 +20,7 @@
       "official_url": null,
       "domestic_url": null,
       "bundled": true,
-      "note": "Embedded in Setup/thin payload; not downloaded at install time. BCL overlay provenance/redistribution review and BepInEx 5 source/license closure are pending."
+      "note": "Embedded in Setup/thin payload; not downloaded at install time. BepInEx 5 (MIT) and Doorstop (LGPL-2.1) sources/licenses are included in THIRD-PARTY-SOURCES; BCL overlay provenance/redistribution review and legacy BepInEx 6 transitive notices remain pending."
     },
     {
       "kind": "legacy_il2cpp_loader_reference",
@@ -453,11 +453,12 @@
   "mono_loader_notes": [
     "v0.5.2-beta is Mono-only: the Mono loader (36 files) is embedded in Setup/thin and never downloaded; old IL2CPP loader materials are reference-only.",
     "BCL overlay provenance/redistribution review is pending: System.dll/System.Core.dll come from a Unity 2022.3.14f1 BCL, System.Net.Http.dll/Mono.Security.dll from Unity 2021.3.45 corlibs; compile refs use corlibs-2021.3.45.",
-    "BepInEx 5.4.23.6 / Doorstop 4.6.0 / Harmony / MonoMod / System.Text.Json dependency license and source records are not yet closed.",
+    "BepInEx 5.4.23.6 (MIT, with BepInEx.Harmony), Doorstop 4.6.0 (LGPL-2.1), HarmonyX 2.9.0, MonoMod 22.1.29.1, Mono.Cecil 0.10.4 and 9 .NET companion libraries (MIT) license texts/sources are included in this repository and THIRD-PARTY-SOURCES/MonoLoader/README.md.",
+    "Legacy BepInEx 6 archive transitive component notices/sources are not fully closed; BepInEx 6 itself is LGPL-2.1 and its source/license are in THIRD-PARTY-SOURCES/BepInEx/.",
     "Old installers cannot self-update on the Mono game; users must download the new Setup manually."
   ],
   "first_use_gaps": [
-    "Mono BCL overlay provenance and redistribution permission not reviewed/cleared; BepInEx 5 source/license records not bundled",
+    "Mono BCL overlay provenance and redistribution permission not reviewed/cleared; legacy BepInEx 6 archive transitive notices not fully closed; original corpus and optional voice/model terms not cleared",
     "Mono final artifact not re-run in a real game window; installer GUI/full upgrade matrix not completed",
     "ChatGPT branch, TTS/STT/vision and third-party IL2CPP mods not fully covered on Mono",
     "Unity base libraries (legacy IL2CPP reference only): exact version/sha/domestic route/redistribution not bound for old flow",

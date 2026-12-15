@@ -16,7 +16,7 @@
 
 产物在 `artifacts\mono\`：`LilithBridge.dll`、`LilithBridge.pdb` 与 9 个依赖 DLL（不产出 `deps.json`），并自动运行 `tools\mono-audit`。审计必须为：游戏/引擎成员缺失 0、非公开字段引用 0、非公开方法/类型 19、`Il2CppInterop` 引用 0。当前冻结产物见 `artifacts\mono\build-info.json` 与 `SHA256SUMS.txt`。
 
-构建引用与运行时载荷（BepInEx 5 core、corlibs 覆盖层、公共化 patcher）的来源/许可边界见 `THIRD-PARTY-NOTICES.md`、`LICENSE-STATUS.md`；BCL 覆盖层的 provenance 与再分发许可尚待审阅。
+构建引用与运行时载荷（BepInEx 5 core、corlibs 覆盖层、公共化 patcher）的来源/许可边界见 `THIRD-PARTY-NOTICES.md`、`LICENSE-STATUS.md` 与 `THIRD-PARTY-SOURCES/MonoLoader/README.md`；BepInEx 5（MIT）、Doorstop（LGPL-2.1）等许可/来源已补齐；BCL 覆盖层的 provenance 与再分发许可仍待审阅。
 
 ## 旧 IL2CPP 构建（仅编译守卫，不发行）
 

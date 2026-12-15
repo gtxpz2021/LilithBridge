@@ -235,7 +235,7 @@
   "final_artifact_real_window_rerun": false,
   "source_contains_no_daily_backups_or_private_data": true,
   "original_corpus_license_status": "not_established; non-MIT",
-  "mono_loader_license_status": "BepInEx 5.4.23.6 / Doorstop 4.6.0 / BCL overlay / publicizer provenance and redistribution review pending; verified working on the migrated game, not yet cleared for redistribution",
+  "mono_loader_license_status": "Mono loader licenses/sources closed for BepInEx 5.4.23.6 (MIT; with BepInEx.Harmony), Doorstop 4.6.0 (LGPL-2.1; source included), HarmonyX 2.9.0 / MonoMod 22.1.29.1 / Mono.Cecil 0.10.4 and 9 .NET companions (MIT; notices added). Still pending: 4 BCL overlay DLLs provenance/redistribution; legacy BepInEx 6 archive transitive notices; original corpus authorization; optional voice/model terms",
   "release_notes_sha256": "74d195539545cc02b07075ec244320b6ec0984964b181fb7562738d19a155a09",
   "candidate_validation_sha256": "8827787cb8b7bb84252af711962292e34c4b1ec8d14861c9ffc3f943ffde2018",
   "compat_doc_sha256": "d2401bbeef0d59ddda56cff04fc425e495370072ce3cd91c4f7ce981076fefb3"
