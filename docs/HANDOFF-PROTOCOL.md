@@ -1,13 +1,35 @@
-# 安装器交接 protocol 1
+# 安装器交接协议 1
 
-仅在已授权的官方插件更新包声明所需 `min_installer_schema` 或 `config_schema` 超过当前能力时进入。
+[安装与恢复](INSTALLER-WIZARD.md) · [升级兼容性](../UPGRADE-COMPATIBILITY.zh-CN.md) · [本版下载](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.3-beta)
 
-发行包必须来自固定仓库公开 Release 的已核验资产；ZIP 大小与 SHA-256、全包 `PACKAGE-FILES.json` 的每项大小/摘要、受限路径和固定角色全部校验。`CANDIDATE.json` 必须声明 `handoff_protocol: 1`、足够的 `installer_schema` 与 `supported_config_schema`。远端 entry、URL、命令不参与执行选择。
+## 从 `.35` 更新到 `.36`
 
-包在本机下载缓存的版本目录解开。旧安装器生成含组件选择、目标与发行身份的会话及完整性绑定；Key、服务草稿、配置内容、记忆与命令行秘密不保存。自有辅助程序等待匹配 PID 与启动时间的旧进程退出，复查完整性后，以固定 `--resume-handoff <plan>` 启动新目录的 `setup/LilithBridge-Installer.exe`。不覆盖旧 EXE，不提权、不杀游戏、不创建服务或计划任务。
+`v0.5.2-beta` 的安装器 `.35` 支持交接协议 1，但它的安装器 schema 为 20。`v0.5.3-beta` 要求至少 21，配置 schema 仍为 1。因此使用旧窗口的「检查项目更新」时，旧安装器先核验更新 ZIP，再把操作交给包内的 `.36`。直接运行新版 Setup 可以跳过这次交接。
 
-新安装器必须支持这个入口，并检查自身路径/摘要、所需 schema 与会话。没有丢失未保存服务/Key 草稿时继续已确认选择；有草稿时打开原目标并要求亲自重填。所有安装与配置仍重新检查真实状态，游戏运行时等待正常退出。
+**新窗口会等你点「确认并继续」。** 旧会话保留了游戏位置、检索、语音、联网等选择，无法区分当时的默认勾选和手动勾选。请核对后再继续。旧窗口没有记录随包第一作资料的选择、切换来源或片段发送许可。交接时这三项默认不选，不会因此撤销原有设置。未保存的服务和密钥需要重新填写。
 
-缺少协议、角色、完整性或能力时停止并保留旧安装。协议仅交接，不自动解释未知未来 schema 或执行配置迁移命令。未来版本若提高 schema，必须同时实现对应能力及此协议入口；不能只修改声明数字。
+交接失败时可关闭旧窗口，直接运行新版 Setup，核对同一份游戏目录。不要删除游戏资料或手动替换插件。交接本身只负责切换安装器，后续安装另有[检查、备份和回退步骤](INSTALLER-WIZARD.md)。
 
-复用解包缓存、helper 启动前复查和新入口接受时，PACKAGE-FILES.json 必须与已验证 ZIP 中的原始清单绑定；验证角色使用 ZIP 中的记录，缓存不能自证。
+## 如何验证更新包
+
+1. [更新检查](../tools/installer-source/src/Wizard.Core.cs)只查询固定仓库 `gtxpz2021/LilithBridge` 的公开发行。向导跳过草稿，`.35` 和 `.36` 都能看到预发布里的更新 ZIP。发布前请留意这一点。安装器核对仓库下载地址、资产名称、大小上限（50 MiB）与 GitHub 提供的 SHA-256。
+2. 只有更新包声明的 `min_installer_schema` 或 `config_schema` 超过当前能力，且用户确认了操作，才准备交接。目标包的 `CANDIDATE.json` 必须声明 `handoff_protocol: 1`，并提供足够的 `installer_schema` 和 `supported_config_schema`。
+3. [交接实现](../tools/installer-source/src/Installer.Handoff.cs)把已验证的 ZIP 保存在自有缓存下，按摘要隔离解包目录。即使复用旧缓存，也会从核验后的 ZIP 重读唯一的 `PACKAGE-FILES.json`，比对缓存清单，逐项验证路径、大小和摘要。未列出的文件、重复路径、重解析点或缺少必需文件都会阻止交接。
+4. 安装入口固定为包内的 `setup/LilithBridge-Installer.exe`，配置要求取自 `setup/install-manifest.json`。远端清单不能指定其他可执行文件、命令或系统目录。未来版本提升 schema 时，还须实现对应读写能力和接收入口。
+
+## 两个窗口如何衔接
+
+| 阶段 | 发生的事 |
+| --- | --- |
+| `Prepared` | 旧安装器在缓存的 `handoffs/<id>/` 中写入 `session.json` 和 `handoff.json`，记录更新包、目标安装器及会话摘要、旧进程 PID 和启动时间。 |
+| `WaitingForOldInstaller` | 自带的 `LilithBridge-Handoff.exe` 取得交接锁。若 PID 和启动时间都匹配，它最多等待旧安装器退出 120 秒。 |
+| `LaunchingNewInstaller` | 辅助程序重验 ZIP、解包目录和会话，以固定的 `--resume-handoff <plan>` 参数启动新安装器。启动阶段失败会记录 `LaunchFailed`。 |
+| `Accepted` | 新安装器再次检查自身目录、文件摘要、版本能力及会话。接收成功只代表交接结束，向导还要重新检查游戏、资料和所选组件。 |
+
+[会话](../tools/installer-source/src/Wizard.Session.cs)只保留恢复所需的选择、路径和发行身份，不写入 API Key、服务草稿、配置正文或记忆。计划用 `lost_unsaved_draft` 标记需要重新填写的情况。命令行只传计划路径。辅助程序不会覆盖旧 EXE、提权、强杀游戏、创建服务或计划任务。
+
+[新窗口](../tools/installer-source/src/Wizard.Form.cs)在预检通过后区分三种情况。
+
+- 缺少 `story` 字段的旧会话，或有未传递的服务草稿，停在确认页。
+- 由交接入口传入、字段完整且无需补填的会话，可以继续已确认的操作。
+- 普通启动不会重放状态为 `Complete` 或 `InstallerHandoffReady` 的上次会话。读取旧版未完成会话时，也不会自动选中它曾记录的旧更新 ZIP。

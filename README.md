@@ -9,99 +9,66 @@
 
 **让今天的对话、停顿与声音，真正成为明天相处的一部分。**
 
-LilithBridge 是桌面伴侣游戏[《不/存在的莉莉丝》](https://store.steampowered.com/app/4643090/?l=schinese)的非官方开源 MOD。它把游戏里的莉莉丝、云端大语言模型，以及本机上的连续性记忆、双子空间语义检索和可选的离线 48kHz 双向语音接在一起。真实说出口的话、中途的打断、慢半拍补上的后句、闲下来的回看，以及几天后还能接上的线索，都留在这台电脑上。
+LilithBridge 是桌面伴侣游戏[《不/存在的莉莉丝》](https://store.steampowered.com/app/4643090/?l=schinese)的非官方开源 MOD。它把游戏里的莉莉丝、你选择的对话模型和保存在本机的经历接在一起。除了聊天和语音，你们还可以一起画画、玩一局游戏，或把没做完的东西留到下一次。
 
-[**安装与使用指南**](NORMAL-USE.zh-CN.md) · [**3 步快速开始**](QUICK-START.md) · [**更新说明**](RELEASE-NOTES.zh-CN.md) · [**架构入门**](ARCHITECTURE.md) · [**升级兼容边界**](UPGRADE-COMPATIBILITY.zh-CN.md) · [**AI 助手接手与二创指南**](AGENTS.md) · [**问题反馈**](FEEDBACK.zh-CN.md)
+[**下载一键安装器**](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.3-beta/LilithBridge-Setup-0.5.3-beta-cn36-c07095aa.exe)　·　[三步开始](QUICK-START.md)　·　[玩家指南](NORMAL-USE.zh-CN.md)　·　[架构入门](ARCHITECTURE.md)　·　[问题反馈](FEEDBACK.zh-CN.md)
 
 ## v0.5.3-beta · 留到下次见面
 
 这次，你们可以在同一张纸上画画。你画一条街，她接着画一盏灯。下次打开画册，两个人各自动过的笔都还在。
 
-- **一起玩**　坐上《差不多到了》的夜车，在《风的邮局》寄一封信，或到晒印窗前放一枚小物件，看它慢慢留下轮廓。
-- **接着做**　从稿页选一段文字，或圈住画里的一角点「聊这里」。她可以取回原稿、另存新作，也可以拿先前写过的程序处理这次选的材料。
-- **再想想**　她可以翻到聊天窗口以外的原话，核对自己当时怎么理解、又说出了哪些话。想起什么、要不要再提，仍取决于当下的对话和模型。
+| 你想做的事 | 可以从这里开始 |
+| --- | --- |
+| 接着读她留下的稿子 | 在输入框右侧点「⋯ → 历史记录与稿页 → 稿页」。按题名找回来，可以聊整篇，也可以只选几行 |
+| 说说画里那盏灯 | 打开「⋯ → 工作台 · 看结果」，放大她交来的图片，点中那盏灯，再选「聊这里」 |
+| 一起消磨一点时间 | 试试共同画桌、晒印窗、《风的邮局》或《差不多到了》。收下一张游戏信笺，给她以后重试那一手的机会 |
+| 看看她会不会改口 | 聊到旧事时，她可以回看当年的一问一答，暂时放下以前的解释，试着重新回答。也可以把试过的程序用在新选的材料上 |
 
-[**下载 Windows 一键安装器**](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.3-beta/LilithBridge-Setup-0.5.3-beta-cn36-c07095aa.exe) · [本次更新与升级提醒](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.3-beta)
+她能否接住这些机会，取决于当时的对话、工具、模型和你允许使用的资料。[完整更新介绍](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.3-beta) · [稿页、工作台与游戏](NORMAL-USE.zh-CN.md#play)
 
----
+## 第一次安装或从旧版升级
 
-## 装上之后，桌面上的她会变成什么样？
+本版适用于 **Windows x64 · Steam Mono 游戏**。如果仍在旧 IL2CPP 版，请使用 [v0.5.1-beta](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.1-beta)。[如何辨认游戏版本](UPGRADE-COMPATIBILITY.zh-CN.md)
 
-- **说话放下裁判腔**：日常用短白话，长谈话只抓一处。平常可以犯懒、偏心，碰上恶意折辱也可以直接拒绝。提示词里不再起手盖章（「这话我认 / 这个我收下 / 先说清楚」），不再用「那不叫 A，叫 B」这种对仗，也不再用「留盏灯」一类套话把天说死。拒绝是脾气，没有单独的闭门开关。
-- **随时打断，所见即所记**：回车开聊，原生气泡与姿态动作联动。你可以随时敲字或开口打断她没说完的气泡。程序只把**真正显示到屏幕上的文字**记成长期经历，没播出来的后半句不会被当成已经聊过。
-- **没有好感度条，却真的会记事、会改口**：严格贯彻 **Anti-Galgame** 原则，不靠好感度进度条或静态标签把人定死。聊完歇口气时，她会在后台安静回看刚才的对话，沉淀自己的理解；被新经历说服后可以自然改口（`revises`）、按情境分支（`qualify`），或把不再合时宜的旧念头温和「合卷留签」（`settles`）。
-- **日常少翻旧账，对上了可以接前几天的话**：可选的本地语义召回把记忆分成具象经历（`X_exp`）和抽象默契（`X_abs`）。打招呼和眼前的琐事不会把很长的旧谈话整段拖进来；话题或心情对上时，字面不一样的旧线索也可以出现。提不提，仍由模型决定。
-- **离线耳朵 + 48kHz 本地专属声带**：可选接入独立本地 **SenseVoice STT**（按 `F8` 或点按钮开口说话，先看再发）与 **Qwen3-TTS 1.7B + FlashSR 48kHz 超分** 本地语音合成，子句平滑合成、声画气泡精准锁步、无静音空拖且游戏退出零进程残留。
-- **每天回来接得上**：按需回看旧原话与旧纸条、重新核对并修订旧理解；看屏、B1 理解保存、后台反思与日用连续性默认开启，可在游戏内「对话过程」页随时开关。
-- **桌角小房间、异步手作工坊与云端查证**：她拥有本地隔离小房间 `LilithRoom/` 与断网微舞台浮窗，能一边和你聊天一边在后台异步做互动小游戏或手绘 SVG，也能在 DeepSeek 官方通道下按需只读查证眼前聊到的新鲜事；具身能力可在 `config.json` 的 `embodied.*` 段独立开关。
+1. **退出游戏和舞台**。升级前备份实际使用的资料目录。下载 [Setup.exe](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.3-beta/LilithBridge-Setup-0.5.3-beta-cn36-c07095aa.exe)，核对游戏位置后点「一键安装」或「一键更新」。可以稍后再填 Key。
+2. **选择需要的组件**。新装默认准备本地检索，首次需要补齐资源。网络不便时可先取消，日后再装。已有玩家默认沿用原服务与组件选择，语音包无需重下。[语音分卷与离线安装](NORMAL-USE.zh-CN.md#install)
+3. **从 Steam 启动游戏**。回到桌面主场景按 `Enter`，点输入框右侧「⋯ → 模型与资料」连接服务。文字可以直接发，启用语音后还可按 `F8` 听写，检查转写内容再发。
 
----
+安装器优先复用已校验资源，支持国内镜像、官方源回退与断点续传。遇到问题请先看[安装中断后怎样继续](NORMAL-USE.zh-CN.md#recovery)。回退插件不会把个人资料恢复到升级前。
 
-## 为什么它不只是个“套壳聊天框”？
+## 本机能做什么
 
-市面上并不缺把大模型接进桌宠或角色扮演的粗放套壳方案，但它们大多逃不开“三天变复读机、旧长文串戏、假好感度数值表演”的通病。LilithBridge 选择从底层重做整条工程链路：
+**选对话模型、装本地检索、装语音包是三个独立的选择。** 只用文字聊天时，先连好对话服务就可以了。
 
-| 常见套壳 / 粗放做法 | LilithBridge 的做法 |
-|---|---|
-| **好感度数值 + 人造遗忘曲线**：靠进度条、`+1` 提示或衰减计时器表演“像真人” | **不搞仿生学，做真实的思想连续性**：原话归档一字不改；主观理解独立存账、条条可溯源，靠新经历自然演化、修订、分支或合卷留签 |
-| **程序替模型抢台词**：命中某个旧词就硬规则催问、用死板脚本代角色作答 | **绝不让程序替模型说话**：程序只负责把干净、有出处的线索找全并守好权限边界；这一轮提不提、怎么怼、用什么语气接，永远交给模型自主裁决 |
-| **整锅 RAG 上下文乱炖**：无门槛向量 Top-K 把碎片气泡与几千字旧长文灌进提示词 | **双子空间几何**：`X_exp / X_abs` 自适应白化、CSLS、DPP 去冗余与两跳 `BridgeSparks`，再加上长文阻尼、显著度门控，以及不动的静态前缀 |
-| **前台卡顿或硬塞整本历史**：每轮等总结阻塞对话，或者把未说完草稿当成既定事实 | **前台零阻塞直答，后台静默消化**：呈现与记忆物理隔离，反思与语义索引退居后台；需要追溯旧细节或原笔记时由模型按需调用 `review_context` / `revisit_thought` 主动翻阅 |
+| 组件 | 作用 | 怎样启用 |
+| --- | --- | --- |
+| DeepSeek 或兼容接口 | 云端对话与后台任务 | 在「对话模型」核对提供方，到「密钥与隐私」填写所选服务的 Key。自定义地址可在安装器里配置 |
+| OpenAI API 或 ChatGPT 登录 | 按所选方式连接云端 | 在「模型与资料」选择 OpenAI，按所用方式填写 API Key，或在「认证账户」使用 `Continue with ChatGPT` |
+| 本机 Qwen3.5 9B（试用） | 本机生成对话，已开启的后台任务也使用同一模型 | 发行包没有附带该模型。菜单显示「未安装」时，点选会保留原服务，不会自动下载 |
+| 本地记忆检索（BGE） | 按意思查找往事，补充词面检索 | 安装器可选。没有这个组件也能聊天 |
+| 本地听写与播报 | SenseVoice 转写语音，Qwen3-TTS 与 FlashSR 合成播报 | 首次安装使用两份通用语音分卷，详见[语音说明](NORMAL-USE.zh-CN.md#chat) |
 
-支撑这一切的四条核心工程支柱：
+## 一段话怎样留下来
 
-1. **呈现与记忆物理隔离**：气泡只是屏幕演出。[`NativeBubblePresenter.cs`](src/LilithBridge/NativeBubblePresenter.cs) 与 [`BridgeController.Delivery.cs`](src/LilithBridge/BridgeController.Delivery.cs) 按实际播出文字落盘，回读时无损拼回连贯段落；被打断残稿与过渡提示分别在 `T+1` 承接后干净退役；TTS 与气泡共用真实播放节奏门控。
-2. **事实归档 × 主观演化双账本 + M1 合卷留签**：原始经历永久保真；`B1` 连续性判断、反思笔记、经验法则与关系理解（`Readings`）绑定来源出处。事后回顾反思按完整问答边界回看近期互动，对历史积累的过时旧笔记执行无损「合卷留签」（隔离常规闲聊噪声、保留显式溯源重访），不强塞无聊总结。
-3. **双子空间宽召回（`X_exp × X_abs`）× 四重边界校验**：独立 [`semantic_worker.py`](optional/semantic-worker/semantic_worker.py) 进程将记忆拆分为具象经历（`X_exp`）与抽象默契（`X_abs`）双子空间，经自适应收缩白化、自适应 CSLS 校准、Gram-Schmidt 场景新颖度计算、DPP 去重与 `X_exp → X_abs → X_exp` 两跳跨桥火花找跨词面线索，再经来源权限、更正链、长文阻尼与显著度门控把关后交由模型决定。
-4. **本地离线双向语音 × 前缀 KV 缓存工程纪律**：[`SpeechToTextWorker.cs`](src/LilithBridge/SpeechToTextWorker.cs) 与 [`TextToSpeechWorker.cs`](src/LilithBridge/TextToSpeechWorker.cs) 经私密 NDJSON 管道与 Windows Job Object（[`ChildProcessJobObject.cs`](src/LilithBridge/ChildProcessJobObject.cs)）严格托管生命周期；提示词采用“固定静态前段 + 步进锚点 + 动态尾槽”结构，兼容现代化推理引擎高前缀缓存复用。
+- **她说到哪里**　可以打断一段没说完的话。聊天记录按实际显示的部分记，符合条件的生成原文单独保存，供以后核对差别。
+- **后来怎样理解**　她可以回看、补充或修订笔记。旧话离开聊天窗口后，还可以从当时的经历重新找起。
+- **以后还要不要提**　她可以给自己留个问题，等碰到相关场合再翻，也可以选择不翻。没有固定的好感度条来替她决定下一句。
 
-想了解完整架构图、设计取舍与源码阅读地图，请移步 [**架构入门（ARCHITECTURE.md）**](ARCHITECTURE.md)。
+[架构入门](ARCHITECTURE.md)用一张旧书店招牌串起这些过程。[技术附录](docs/TECHNICAL-NOTES.md)列出文件位置、源码入口和可以自己运行的验证。
 
----
+## 资料、费用与许可
 
-## 3 步快速开始（首次一键安装与老玩家无损升级通用）
+对话记录、笔记和作品保存在本机。**使用云端提供方时，获准的片段可能随请求发送**，包括旧对话、作品资料和按需截图。听写音频在本机处理，确认发送的文字按对话设置处理。对话、后台反思、创作和主动行为都可能消耗额度。长时间挂机前建议在「后台与费用」和「对话过程」查看当前设置。
 
-> [!IMPORTANT]
-> **本版适用于 Steam 的 Windows x64 Mono 游戏。** 如果游戏目录中还有 `GameAssembly.dll` 且游戏使用 IL2CPP，请继续使用 [v0.5.1-beta](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.1-beta)。[查看迁移与回退说明](UPGRADE-COMPATIBILITY.zh-CN.md)
+早期模板第一次迁移时可能开启看屏和重访想法，原来关闭过这些功能的玩家请核对[旧模板迁移说明](NORMAL-USE.zh-CN.md#settings)。排障时请勿分享密钥、登录凭据或整个资料目录。
 
-1. **下载并退出游戏和舞台**。从 [Releases](https://github.com/gtxpz2021/LilithBridge/releases/latest) 取 `LilithBridge-Setup-*.exe`。已装的语音包可以继续使用。首次加装语音时，将通用分卷 [`.001`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.4.1/LilithBridge-VoicePack-v1.zip.001) 和 [`.002`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.4.1/LilithBridge-VoicePack-v1.zip.002) 与安装器放在一起，无需解压。
-2. **核对位置后点「一键安装」或「一键更新」**。可以先不填 Key。新装默认准备本地记忆检索，向模型发送第一作资料片段需单独勾选授权。升级默认沿用服务、记忆目录和原组件开关。加装语音、指定离线资源或回退上次安装时，展开「更多选项」。
-3. **游戏内启用**：启动游戏，点击右上角 **`⋯ → 模型与资料设置`**：
-   - 配好模型（填入 DeepSeek / OpenAI API Key，或在 **「认证账户」** 点击 **`Continue with ChatGPT`** 浏览器登录免 Key 直连）；
-   - 看屏、理解保存、按需回看和日用连续性开关已默认开启，不必先改配置；旧配置首次启动会迁移一次。想微调可在 **「对话过程」** 页开关看屏 / B1 / 按需回看，点顶部 **`推荐使用设置`** 可补齐旧配置缺失项。回到桌面主界面按 **回车键（Enter）**（或按 `F8` 直接开口说话）即可开聊。
+项目自有代码采用 [MIT 许可](LICENSE)。游戏、第一作语料、模型权重与第三方组件各有自己的权利和使用条件。分发前请查看[许可状态及待核实事项](LICENSE-STATUS.md)与[第三方声明](THIRD-PARTY-NOTICES.md)。
 
-完整安装图示、分卷语音包说明与常见问题排查见 [**安装与使用指南**](NORMAL-USE.zh-CN.md)。
+## 继续阅读
 
----
-
-## 支持的模型与本地可扩展能力
-
-| 模块 | 接入 / 运行方式 | 说明与边界 |
-|---|---|---|
-| **DeepSeek 官方 / 兼容接口** | `deepseek-flash`（支持看屏图文）、`deepseek-v4-pro` 及自定义模型 ID | 使用自备 API Key；主对话与后台反思可分别指定模型与思考档位；支持自定义兼容 Chat Completions HTTPS 端点 |
-| **Sign in with ChatGPT** | 浏览器官方 OAuth 授权选用订阅可用模型（如 `gpt-6.1-terra` 等） | 在游戏内「认证账户」点击 `Continue with ChatGPT` 登录，直接使用账户订阅额度，**无需 API Key**；凭据以 Windows DPAPI 加密留存本机 |
-| **OpenAI 官方 API** | `gpt-6.1-terra`、`gpt-6.1-sol`、`gpt-6-astra` 及自定义模型 ID | 通过官方 Responses API（`store=false`）接入，API Key 以 Windows DPAPI 本机加密保存 |
-| **本地语义召回（可选）** | 独立 Python 进程运行 `BGE-small-zh-v1.5`（仅做双子空间几何检索，不生成回复） | 占用轻量 CPU 内存；不开启也可依赖近期上下文与词面检索正常聊天，随时可重开向导补装 |
-| **本地离线 STT / TTS（可选）** | `SenseVoiceSmall INT8`（按麦转写）+ `Qwen3-TTS 1.7B + FlashSR 48kHz` | 音频流与合成全在本机完成，不上传录音、不强制依赖外部收费配音接口 |
-| **外部感官侧车（实验性，不在本安装包）** | 默认关闭的独立桌面感知宿主机（[`SensorySidecarClient.cs`](src/LilithBridge/SensorySidecarClient.cs)），源码在 `sensory-sidecar` 仓库 | 滤掉单次、低重复的疑似轻叹；重复杯响冷却 10 分钟。侧车没开或离线时，聊天照常进行 |
-
----
-
-## 数据主权、工程边界与开源许可
-
-- **记忆永远留在你的电脑上**：全部对话归档、`B1` SQLite 数据库、反思笔记、语义索引与离线语音模型均保存在本地 `LilithBridgeData/`。后台反思、看屏截图、第一作回忆引用、语音开关均可独立控制。安装器不重置配置；首次启动的新默认迁移只补齐缺失键并保留显式关闭项，迁移前会留旧配置备份。
-- **没有自动数据快照**：安装器的迁移备份与「回退上次安装」只还原加载器/插件，不会回滚 `LilithBridgeData`；需要回滚数据请使用升级前整套数据备份。
-- **透明的远程与能力边界**：与所有云端大模型应用一样，每次对话生成或后台整理会向你所选择的模型服务商发送本轮实际装配的上下文。长期相处的细腻度仍取决于模型自身理解力与召回命中率——我们不做“永不遗忘、永不误解”的空头承诺，但坚持每一条理解**有源可溯、有错可改**。
-- **开源许可范围**：本项目自有 C# 插件源码、Python worker 脚本、一体化安装工具及文档采用根目录 [**MIT License**](LICENSE)。安装包附带的第一作整理语料以及 BepInEx、Python、BGE、SenseVoice、Qwen3-TTS / FlashSR / audiocpp_server 等第三方组件与权重保留各自原有权利，不归入 MIT；大型模型权重与私人配置**严禁提交至 Git 仓库**。Mono 加载链与 BCL 覆盖层的具体许可/来源边界见 [**许可说明**](LICENSE-STATUS.md) 与 [**第三方声明**](THIRD-PARTY-NOTICES.md)。
-
----
-
-## 文档与源码导航
-
-- [**架构入门（ARCHITECTURE）**](ARCHITECTURE.md)：从第一性原理看一次对话如何演化为长期相处，含完整架构图与源码阅读地图。
-- [**安装与使用（NORMAL-USE）**](NORMAL-USE.zh-CN.md)：首次一键安装、分卷语音包使用、模型配置、无损升级与排查表。
-- [**更新说明（RELEASE-NOTES）**](RELEASE-NOTES.zh-CN.md)：当前版本的运行时迁移、能力变化、修复与已知边界。
-- [**升级与回退边界（UPGRADE-COMPATIBILITY）**](UPGRADE-COMPATIBILITY.zh-CN.md)：旧版升级、旧 IL2CPP → Mono 迁移、数据保留与回退边界。
-- [**本地依赖说明（DEPENDENCIES）**](docs/DEPENDENCIES.md) · [**技术附录（TECHNICAL-NOTES）**](docs/TECHNICAL-NOTES.md) · [**AI 助手排障与二创指南（AGENTS）**](AGENTS.md) · [**反馈与脱敏指南（FEEDBACK）**](FEEDBACK.zh-CN.md) · [**GitHub Issues**](https://github.com/gtxpz2021/LilithBridge/issues)
-
-核心插件源码位于 [`src/LilithBridge/`](src/LilithBridge/)，可选召回与语音 Worker 位于 [`optional/`](optional/)，一体化单文件安装器与分卷打包源码位于 [`tools/installer-source/`](tools/installer-source/)。
+| 目的 | 入口 |
+| --- | --- |
+| 安装或排障 | [快速开始](QUICK-START.md) · [玩家指南](NORMAL-USE.zh-CN.md) · [网络与下载](INSTALL-CHAIN.zh-CN.md) · [升级与回退](UPGRADE-COMPATIBILITY.zh-CN.md) |
+| 理解系统 | [架构图](ARCHITECTURE.md#一次对话) · [源码导航](ARCHITECTURE.md#源码导航) · [依赖说明](DEPENDENCIES.md) · [技术附录](docs/TECHNICAL-NOTES.md) |
+| 参与开发 | [本地构建](BUILD.md) · [插件](src/LilithBridge/) · [舞台](src/LilithStageHost/) · [安装器](tools/installer-source/) · [AI 助手指南](AGENTS.md) |
+| 核对版本或报告问题 | [发行记录](https://github.com/gtxpz2021/LilithBridge/releases) · [构建校验](CANDIDATE-VALIDATION.md) · [反馈与脱敏](FEEDBACK.zh-CN.md) · [Issues](https://github.com/gtxpz2021/LilithBridge/issues) |

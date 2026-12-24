@@ -59,7 +59,7 @@
 | `<DataRoot>\stage-runtime\` | 独立进程断网微舞台宿主机（`net48` `LilithStageHost.exe` + `WebView2` DLLs，不进入 `BepInEx\plugins\`） |
 | `%LOCALAPPDATA%\LilithBridge\r\<12位哈希>\optional-recall-v1\` | 安装器托管的短路径组件区（规避 Windows `MAX_PATH` 限制）：语音包用 `voice-runtime\.venv\`；旧版本地召回可能还有 `python-3.12.10\`、`runtime\.venv\`、`worker\`、`models\`。**新/旧布局可能并存，实际以 `config.json` 的 `semantic_recall.*`、`tts.python_path`、`stt.python_path` 为准** |
 
-> **v0.5.1-beta 起（v0.5.3 延续）的默认值提示**：10 个 `dialogue` 日用连续性开关、`embodied.room_trial_enabled`、看屏 `vision.enabled`、B1 理解保存/后台反思/主动只读查阅、`memory.derived_write_enabled` 与按需回看 `review_context.mode=on_demand` 都已默认开启；`vision.save_frames` 默认关闭。旧配置首次启动会迁移一次（留 `config.json.before-daily-defaults-v1.bak`），把旧模板写死的 `vision.enabled=false` 与 `revisit_thought_tool_enabled=false` 打开，其余显式关闭项保留；安装器不写这些开关。若玩家升级后行为不符，先查 `config.json` 是否有显式 `false`/`off`，再到游戏内「对话过程」查看看屏/理解保存/按需回看按钮。`room_trial` 还需要安装器部署的 `stage-runtime`；旧宿主会返回 `host_unsupported`。未完成的旧反思 Work 不再挡安装，但非空 `PendingIntents` / `ImportedTransfers` 仍需先复核。
+> **v0.5.1-beta 起（v0.5.3 延续）的默认值提示**：10 个 `dialogue` 日用连续性开关、`embodied.room_trial_enabled`、看屏 `vision.enabled`、B1 理解保存/后台反思/主动只读查阅、`memory.derived_write_enabled` 与按需回看 `review_context.mode=on_demand` 都已默认开启；`vision.save_frames` 默认关闭。旧配置首次启动会迁移一次（留 `config.json.before-daily-defaults-v1.bak`），把旧模板写死的 `vision.enabled=false` 与 `revisit_thought_tool_enabled=false` 打开，其余显式关闭项保留；安装器不写这些开关。若玩家升级后行为不符，先查 `config.json` 是否有显式 `false`/`off`，再到游戏内「对话过程」查看看屏/理解保存/按需回看按钮。`room_trial` 还需要安装器部署的 `stage-runtime`；旧宿主会返回 `host_unsupported`。当前目标不会仅因反思未完成而阻止安装。旧目标的详细检查及降级保护见[兼容说明](UPGRADE-COMPATIBILITY.zh-CN.md)。
 >
 > **v0.5.3-beta Mono 迁移提示**：Steam 更新后游戏为 Unity 2021.3.45f2 Mono，旧 BepInEx 6 IL2CPP 加载链不可用。本版安装器（`0.1.5.36`，schema 21）会先备份旧加载器/旧插件到 `.LilithBridge-installer\loader-migrations\<id>\before\`，再装 BepInEx 5.4.23.6 + 4 个 BCL 覆盖 DLL + 公共化 patcher + 插件/依赖；**使用旧 IL2CPP 安装器的玩家请手动下载新版 Setup**；**旧 IL2CPP 游戏继续用 `v0.5.1-beta`**；**第三方 IL2CPP mod 通常无法在 Mono / BepInEx 5 下加载**，升级前停用/更新；回退 loader/插件不等于数据回滚。v0.5.3 为普通 Latest（v0.5.1 保留 pre-release 只为旧 IL2CPP/旧安装器）。许可方面：BepInEx 5 为 MIT、Doorstop 4.6.0 为 LGPL-2.1（精确源码/许可已随仓库补齐），HarmonyX/MonoMod/Mono.Cecil/.NET 依赖为 MIT；**BCL 覆盖层 provenance/再分发许可、第一作语料再分发授权、旧 BepInEx 6 归档部分传递依赖与可选语音/模型条款仍未闭合**，不要写成“BepInEx 5 是 LGPL”或“全部许可已清”；详见 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
 
@@ -67,7 +67,7 @@
 
 ## 2. 玩家常见故障的 6 套速查自愈剧本（无需改 C# 源码）
 
-### 场景 A：进游戏按【回车】没反应 / 右上角没有设置入口
+### 场景 A：进游戏按【回车】没反应 / 输入框右侧找不到「⋯」
 1. 先确认游戏运行时：Mono 游戏应有 `Lilith_Data\Managed\Assembly-CSharp.dll` 且无 `GameAssembly.dll`；旧 IL2CPP 游戏应有 `GameAssembly.dll`。Mono 游戏请安装 `v0.5.3-beta`（BepInEx 5），旧 IL2CPP 游戏请用 `v0.5.1-beta`（BepInEx 6）；装错版本时旧加载链会崩溃或插件不加载。
 2. 检查 `<GameDir>\winhttp.dll`、`<GameDir>\doorstop_config.ini`、`<GameDir>\BepInEx\core\BepInEx.dll` 是否存在（确认加载器已装对游戏目录）。Mono 版还应存在 `BepInEx\unstripped_corlib\`（4 个覆盖 DLL）、`BepInEx\patchers\LilithBridge.MonoPublicizer.dll` 与 `BepInEx\plugins\LilithBridge.dll`；**不再需要 `BepInEx\interop\`**。若 `LogOutput.log` 里是旧 BepInEx 6 或 `Il2CppInterop` 报错，说明加载器仍是旧 IL2CPP 布局，请运行新版 Setup 迁移，或从 `.LilithBridge-installer\loader-migrations\<id>\before\` 核对旧备份。
 3. 打开 `<GameDir>\BepInEx\LogOutput.log` 搜索 `LilithBridge` 与公共化摘要：
@@ -77,6 +77,9 @@
    - 若已加载但按回车没反应，提醒玩家：需处于**日常桌面主场景、莉莉丝处于清醒状态（非睡眠）、且已关闭游戏原生系统设置菜单**时按回车才生效。
 
 ### 场景 B：发消息后报错 / 无回复 / 模型连接失败
+
+先核对「模型与资料 → 对话模型 → 提供方」。本机 Qwen3.5 9B 试用包不随发行版分发。显示未安装时点选不会切换。原本已启用、后来移走运行文件的玩家需手动选择其他服务。语音包和本地检索不能补齐对话模型。详见[组件说明](DEPENDENCIES.md)和[资料目录](docs/TECHNICAL-NOTES.md)。
+
 1. 查看 `<DataRoot>\telemetry\v4-native-events.jsonl` 末尾几行的错误事件与 HTTP 状态码。
 2. 核对模型渠道机制（三者彼此独立）：
    - **DeepSeek / 第三方 OpenAI 兼容接口**：走 Chat Completions 协议，检查 `config.json` 中 `provider.base_url`（通常以 `/v1` 结尾，如 `https://api.deepseek.com/v1`）、`provider.model` 拼写及账户余额；若玩家开了系统代理（TUN / 系统 HTTP 代理）导致国内直连 DeepSeek 超时，可检查本机代理分流规则。

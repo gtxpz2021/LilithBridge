@@ -1,7 +1,11 @@
-# LilithBridge 架构入门
+# 从哪里读 LilithBridge
 
-完整说明放在包根目录，下面的链接会带你过去。不需要安装游戏，也不需要先看代码。
+[**架构入门与全图**](../ARCHITECTURE.md)从一张没画完的书店招牌讲起。下面可以直接跳到想看的部分。
 
-- [架构入门](../ARCHITECTURE.md)：从一次日常聊天，看旧经历怎样参与新对话。
-- [技术附录](TECHNICAL-NOTES.md)：需要核对实现、术语或验证结果时再看。
-- [安装与正常使用](../NORMAL-USE.zh-CN.md)：准备在自己的游戏环境里安装时，从这里开始。
+- [一句话被打断后，留下了什么](../ARCHITECTURE.md#一次对话)
+- [旧话滚出窗口后，怎样找回来、换个角度再读](../ARCHITECTURE.md#旧话与新的理解)
+- [她独处时留的纸条，什么时候会再出现](../ARCHITECTURE.md#独处和下一次见面)
+- [怎样保存一版作品、重用一段自己写的程序](../ARCHITECTURE.md#从底稿到作品)
+- [哪些工作在本机完成，哪些可能消耗模型额度](../ARCHITECTURE.md#运行位置与费用)
+
+[源码导航](../ARCHITECTURE.md#源码导航) · [技术附录](TECHNICAL-NOTES.md) · [玩家速查](PLAYER-GUIDE.md)

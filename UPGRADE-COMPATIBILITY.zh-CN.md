@@ -49,9 +49,9 @@
 1. **旧数据根**：`LilithBridgeData/`、旧版沿用的 `%APPDATA%\LilithAI`、`v4-b1-continuity-v2.sqlite3`、`v4-reflection-*.json`、`v4-relationship-readings.json`、`sessions/generated-public-v1` 与 `LilithRoom/`、`encounters/` 等保持原位；安装器不删除、不重写记忆库。旧数据根未建档时，安装器会先请你确认，而不是静默换目录。
    - 向导可能更新数据目录中的 `.unified-setup-state.json`。它只用于记录安装状态，不能代替用户数据备份。
 2. **数据兼容性**。安装器按目标插件哈希检查记忆、反思工作和回执的读取能力。本版目标是 `c07095aa…`。能识别旧插件用于迁移，并不保证该旧插件能读取升级后产生的所有数据。遇到未知目标或未完成的转移，请保留原文件与备份。
-3. **未完成反思**：不再挡住升级。安装器识别 v0.4.0–v0.5.0、`.32`、`.33`、`v0.5.1-beta`、`v0.5.2-beta` 与当前目标的 Work/回执；真实旧 Work 里的 `Source` 对象信封、显式重访的空 `Window`、旧 `retrospective_development_enabled` 别名与 `DeferOrdinary` 均按只读方式接受。安装器不改写这份记录，下一回启动时能收尾的会收尾、收不了的放下。
+3. **未完成反思**　针对本版和上一版已识别的读取器，安装器检查反思窗口文件的可读性、大小和摘要。未完成的工作保留给插件下次启动处理。
 4. **数据库日志与转移锁**：对已知目标，安装器不因 SQLite `-wal/-shm/-journal` 或 `.reflection-purpose-transfer.lock` 拒绝安装；文件原样保留，交给游戏下一回启动处理。未知镜像仍会拒绝。
-5. **仍需人工处理的两类记录**：如果反馈窗口里还留着非空的 `PendingIntents` 或 `ImportedTransfers`，安装器会明确要求先复核（`LBINSTALL_PENDING_INTENTS_REQUIRE_REVIEW` / `LBINSTALL_IMPORTED_TRANSFERS_REQUIRE_REVIEW`），不会偷偷丢弃；这不是坏档，先保留备份并确认那轮操作。
+5. **旧版读取与降级保护**　只有进入旧版详细解析时，非空的 `PendingIntents` 或 `ImportedTransfers` 才可能要求人工复核。另有独立检查会在旧插件无法安全保留新版草稿、B1 反思任务或作品登记字段时阻止降级。请保留现有资料和备份，避免强行覆盖。[安装器处理过程](docs/INSTALLER-WIZARD.md)
 6. **向前兼容与回退（重要）**：本版会按需写入 `encounters/`、草稿、自我纸条、查阅记录等数据。**安装器不会自动为你的数据做快照**；`loader-migrations` 备份与安装器「回退上次安装」（组合回退插件+加载器）只还原加载器/插件，不是数据回滚。只把 DLL/loader 退回去不等于数据回到升级前；如需回退，请同时使用升级前整套 `LilithBridgeData` 备份。旧 IL2CPP 加载器只在游戏回退到旧运行时才有意义；Steam 已是 Mono 时它无法启动。
 
 ## 五、如何回退旧加载器 / 旧插件
@@ -68,4 +68,4 @@
 - **舞台**。向导写入并校验 `<DataRoot>\stage-runtime\` 下的 `LilithStageHost.exe` 和相关依赖。只手动更换插件可能导致私下试玩返回 `host_unsupported`。
 - **Mono loader 来源与许可（必须披露）**：`BepInEx\unstripped_corlib` 的 4 个 DLL 中，`System.dll` / `System.Core.dll` 取自 Unity 2022.3.14f1 的另一款游戏 BCL，`System.Net.Http.dll` / `Mono.Security.dll` 取自 Unity 2021.3.45 官方 corlibs；编译引用使用 `corlibs-2021.3.45`。该组合已在迁移后的真实游戏上验证可用，但 **跨版本 BCL 的 provenance 与再分发许可尚未完成法务审阅**；本版在发行说明中明确披露，不声称已获再分发授权。若后续要求统一版本，需重新验证布局，不在本次擅自替换已验证组合。
 - BepInEx 5.4.23.6 为 MIT（精确源码与 `BepInEx.Harmony` 子模块已随附）；Doorstop 4.6.0 为 LGPL-2.1（对应源码已随附）；HarmonyX 2.9.0、MonoMod 22.1.29.1、Mono.Cecil 0.10.4 与 9 个 .NET 依赖为 MIT；许可文本与逐文件映射已补齐（`LICENSES/`、`THIRD-PARTY-SOURCES/MonoLoader/README.md`）。本版已移除约 34 MB 的旧 BepInEx 6 安装缓存，保留迁移校验。BCL 覆盖层、原作语料与可选语音包/模型仍各有待核查或独立条款。详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 与 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
-- **验证范围**。旧 `.35` 的升级矩阵与实机迁移记录保留在 `tests/hotfix6_20261216/`，只对应旧版。`.36` 本轮验证与未覆盖项请查阅 [CANDIDATE-VALIDATION.md](CANDIDATE-VALIDATION.md) 和本版 `PACKAGING-VALIDATION.md`。
+- **验证范围**　见[构建记录](CANDIDATE-VALIDATION.md)及[技术附录](docs/TECHNICAL-NOTES.md#开发者怎样验证)。
