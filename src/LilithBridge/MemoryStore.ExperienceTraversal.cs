@@ -60,6 +60,21 @@ internal sealed record ExperienceTraversalGraph(string Root,string Session,strin
 internal sealed record ExperienceTraversalPage(ExperienceTraversalGraph Graph,IReadOnlyList<object> Entries,string NextCursor,
     int EntryStart,int OffsetStart,int PageBytes)
 {
+    // Only ranges actually accepted by this paginator. The graph can include
+    // many more neighbours, links and never-displayed generations.
+    internal sealed record Range(ExperienceTraversalNode Node, int Start, int End);
+    internal Range[] Returned { get; init; } = Array.Empty<Range>();
+    internal IEnumerable<MemoryTurn> ReadTurns()
+    {
+        foreach (var slice in Returned)
+        {
+            if (slice.Node.Unit is not { } unit || slice.Start >= slice.End) continue;
+            foreach (var t in unit.Members)
+                if (unit.SourceSpans.Any(s => s.EventId == t.EventId && s.Chars > 0
+                    && s.OffsetInUnit < slice.End && s.OffsetInUnit + s.Chars > slice.Start))
+                    yield return t;
+        }
+    }
     internal string Json => Render();
     internal string Render(bool omitted=false) => ReviewContext.Serialize(new {
         status=omitted?"body_omitted":NextCursor.Length>0?"traversal_page":"selected_traversal_exhausted",mode="message",
@@ -213,7 +228,9 @@ internal sealed partial class MemoryStore
             int limit=Math.Clamp(options.PageBytes,4096,65536),start=entry,startOffset=offset;
             var entries=new List<object>();
             string Cursor(int e,int o)=>e<graph.Nodes.Count+graph.Links.Count?graph.Fingerprint+":"+e+":"+o:"";
-            ExperienceTraversalPage Packet(int e,int o)=>new(graph,entries.ToArray(),Cursor(e,o),start,startOffset,limit);
+            var accepted = new List<ExperienceTraversalPage.Range>();
+            ExperienceTraversalPage Packet(int e,int o)=>new(graph,entries.ToArray(),Cursor(e,o),start,startOffset,limit)
+                { Returned = accepted.ToArray() };
             int Bytes(object value,int e,int o){entries.Add(value);try{return Encoding.UTF8.GetByteCount(Packet(e,o).Json);}finally{entries.RemoveAt(entries.Count-1);}}
             while(entry<graph.Nodes.Count+graph.Links.Count)
             {
@@ -231,7 +248,12 @@ internal sealed partial class MemoryStore
                 {
                     int next=offset+chars;int nextEntry=next==n.Body.Length?entry+1:entry,nextOffset=next==n.Body.Length?0:next;
                     var wire=n.Slice(offset,chars);
-                    if(Bytes(wire,nextEntry,nextOffset)<=limit){entries.Add(wire);entry=nextEntry;offset=nextOffset;break;}
+                    if(Bytes(wire,nextEntry,nextOffset)<=limit)
+                    {
+                        entries.Add(wire);
+                        if (chars > 0) accepted.Add(new(n, offset, next));
+                        entry=nextEntry; offset=nextOffset; break;
+                    }
                     if(entries.Count>0)return Packet(entry,offset);
                     int minimum=offset<n.Body.Length&&char.IsHighSurrogate(n.Body[offset])&&offset+1<n.Body.Length&&char.IsLowSurrogate(n.Body[offset+1])?2:1;
                     if(chars<=minimum){reason="traversal_metadata_exceeds_page";return null;}

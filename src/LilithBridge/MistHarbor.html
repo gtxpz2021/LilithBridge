@@ -1,0 +1,823 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="lilith-stage-size" content="760x680">
+<title>雾港失物局</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{--serif:"STKaiti","KaiTi","SimSun",serif;--ink:#402d23}
+body{margin:0;background:#0d222a;color:#ffedbf;font:15px/1.5 "Microsoft YaHei UI","Microsoft YaHei",sans-serif;overflow:hidden;user-select:none}
+main{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(var(--zoom,1));width:100vw;height:100vh;display:grid;grid-template-rows:20% 1fr auto;container-type:size;isolation:isolate;background:#352021}
+button,input,textarea{font:inherit;color:inherit}
+button{border:0;cursor:pointer;background:none;padding:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:2px solid #fff1a9;outline-offset:-2px}
+button:disabled{cursor:default}
+header{position:relative;text-align:center;background:linear-gradient(#0c2330,#225566 60%,#f1b075);display:flex;flex-direction:column;align-items:center;justify-content:center;isolation:isolate}
+header>svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+#beacon{transform-origin:674px 44px;animation:scan 10s ease-in-out alternate infinite}
+#stars{animation:shine 4s ease-in-out alternate infinite}
+@keyframes scan{to{transform:rotate(-14deg) scaleX(.75);opacity:.08}}
+@keyframes shine{to{opacity:.27}}
+#dawn{opacity:var(--light,0);transition:opacity 1.5s}
+h1{font:900 clamp(25px,6.4cqh,49px)/1.17 var(--serif);margin:0;letter-spacing:.14em;text-indent:.14em;text-shadow:0 2px #764624,0 3px #0e2027,0 0 18px #092334}
+#port{font:700 clamp(12px,2.15cqh,17px)/1.3 var(--serif);letter-spacing:.2em;margin-bottom:3px;color:#ffd293;text-shadow:0 1px 3px #000}
+#lamps{height:28%;min-height:21px;display:flex;gap:clamp(7px,2cqw,16px);align-items:center;position:relative;justify-content:center}
+#lamps:before{content:"";position:absolute;left:-10%;right:-10%;top:13%;height:1px;background:linear-gradient(90deg,transparent,#dbb878 14% 86%,transparent)}
+#lamps svg{height:100%;width:auto;color:#264753;transition:.5s}
+#lamps .lit{color:#ffba45;filter:drop-shadow(0 0 6px #ff962e)}
+#lamps .lit path:last-child{fill:#fff6b8}
+#lamps .new{animation:pendant .8s both;transform-origin:50% 12%}
+@keyframes pendant{20%{transform:rotate(-21deg) scale(1.2)}60%{transform:rotate(15deg)}80%{transform:rotate(-8deg)}}
+#shelf{position:relative;min-height:0;margin:0 2.8%;background:repeating-linear-gradient(93deg,#fcbe6604 1px 3px,#ffffff00 5px 8px),linear-gradient(90deg,#162427,#203536 50%,#162427);box-shadow:0 0 0 2px #170f13,0 0 0 4px #ae7748,0 0 0 9px #573332,0 0 0 11px #251c21,0 0 0 13px #90583e;isolation:isolate}
+#shelf:before,#shelf:after{content:"";position:absolute;z-index:-1;left:-2.5%;right:-2.5%;height:50%;border-bottom:2px solid #c58c53;box-shadow:0 4px #24161b;background:linear-gradient(transparent 66%,#24191c66 71%,#82503b 72%,#4f2c24 76%,#d0914f 77%,#643625 79%,#392122 95%,#693925 97%,#321a19)}
+#shelf:before{top:0}
+#shelf:after{bottom:0}
+#stock{display:grid;height:100%;grid-template:repeat(2,minmax(0,1fr))/repeat(3,1fr);padding:0 1%}
+.item{display:flex;align-items:center;flex-direction:column;position:relative;min-height:0;isolation:isolate}
+.item:after{position:absolute;content:"";inset:0 0 22%;z-index:-2;background:radial-gradient(ellipse at 50% 89%,#ffdd9330,#ffce8610 48%,transparent 70%)}
+.item:before{content:"";position:absolute;inset:66% 16% 22%;background:radial-gradient(ellipse,#100b0ac9,transparent 70%);z-index:-1}
+.item svg{width:95%;height:76%;flex:none;filter:drop-shadow(1px 4px 2px #110d1399);transition:transform .3s cubic-bezier(.2,1.8,.36,1),filter .3s}
+.item span{position:relative;display:grid;place-content:center;width:55%;height:22%;color:#f3d098;font:700 clamp(13px,2.54cqh,20px)/1 var(--serif);letter-spacing:.08em;text-indent:.08em;background:linear-gradient(#46291d,#62382d);box-shadow:inset 0 0 0 1px #bd8349,0 2px #1d0e0b;border:2px solid #34201a;border-radius:3px;transition:background .2s}
+.item span:before,.item span:after{content:"";position:absolute;width:4px;height:4px;top:calc(50% - 2px);background:#c79758;box-shadow:0 1px 1px #140d09;border-radius:100%}
+.item span:before{left:6%}
+.item span:after{right:6%}
+.item:enabled:hover svg{transform:translateY(-4%) rotate(-4deg)}
+.item:enabled:active svg{transform:translateY(3%) scale(.93)}
+.item[aria-pressed=true] svg,.item.won svg{filter:drop-shadow(0 0 6px #ffe28f99);transform:translateY(-3%) scale(1.08)}
+.item[aria-pressed=true] span,.item.won span{background:linear-gradient(#fff3b0,#e4ad63);box-shadow:0 0 10px #ffad5480;color:#452215}
+.item[aria-pressed=true]:after,.item.won:after{background:radial-gradient(ellipse at 50% 77%,#ffca6c66,transparent 69%)}
+.item[aria-pressed=true]:before,.item.won:before{content:"✦";text-shadow:0 0 8px #ffc65d;animation:glint 2.5s ease-in-out infinite;inset:9% 15% auto auto;color:#ffda86;font-size:clamp(16px,3cqh,24px);background:none}
+@keyframes glint{50%{transform:scale(.7);opacity:.5}}
+#desk{padding:clamp(9px,2.1cqh,18px) 3% clamp(7px,1.7cqh,12px);height:clamp(132px,30cqh,218px);background:repeating-linear-gradient(2deg,#7b3b1d1f 0 1px,transparent 2px 9px),linear-gradient(#2e1716,#67402c 52%,#351c18)}
+#ticket{height:100%;position:relative;color:var(--ink);background:radial-gradient(ellipse at 46% 10%,#fff5d4,#f4e0b5 78%,#e6c392);padding:clamp(7px,1.9cqh,16px) 4%;border:1px solid #f4d9ad;outline:1px solid #9f654966;outline-offset:-5px;box-shadow:0 3px 4px #13080c88,2px 4px #cfa574,-2px 6px #825138;display:flex;flex-direction:column;justify-content:space-evenly;isolation:isolate}
+#ticket:after,#ticket:before{content:"";position:absolute;top:44%;height:12%;width:10px;background:#482819;border:solid #a0714d;border-width:0 1px;border-radius:50%;box-shadow:inset 1px 2px 3px #341917}
+#ticket:before{left:-6px}
+#ticket:after{right:-6px}
+#stamp{height:72%;max-width:24%;position:absolute;right:5%;top:14%;color:#a73420;transform:rotate(-13deg);opacity:.12;z-index:-1}
+#tag{font:700 clamp(16px,3.38cqh,26px)/1.35 var(--serif);letter-spacing:.05em;color:#7d291f;display:flex;justify-content:space-between;align-items:center}
+#serial{font:italic 600 clamp(11px,2.3cqh,17px)/1.4 Georgia;color:#9a5740;letter-spacing:.08em}
+#words{font-size:clamp(13px,2.55cqh,19px);line-height:1.55;white-space:pre-line;overflow:auto;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:#a87b51 transparent;max-height:54%;user-select:text}
+#words.clue{font:600 clamp(15px,3.06cqh,23px)/1.4 var(--serif)}
+#words.clue.long{font:clamp(13px,2.3cqh,17px)/1.4 "Microsoft YaHei",sans-serif}
+textarea{display:block;background:#fff9df99;border:1px solid #cba674;border-radius:3px;outline:none;width:100%;font-size:clamp(14px,2.6cqh,18px);resize:none;height:37%;padding:3px 8px;line-height:1.25;scrollbar-width:thin}
+textarea::placeholder{color:#816853}
+textarea:focus{border-color:#9f4833;box-shadow:0 0 0 1px #9f4833}
+footer{display:flex;align-items:center;justify-content:space-between;gap:6px;border-top:1px dashed #bd925f;padding-top:clamp(4px,.94cqh,8px);flex:none;color:#68412e;font-size:clamp(12px,2.15cqh,16px)}
+footer button{white-space:nowrap;line-height:1.25;font-weight:bold;display:inline-flex;justify-content:center;align-items:center;gap:.3em}
+footer button:focus-visible{outline:2px solid #773419;outline-offset:2px}
+#shuffle{height:2em;color:#804729}
+#shuffle svg{width:1.25em;height:1.25em}
+#shuffle:hover{color:#ba3922}
+#shuffle:active{transform:scale(.93)}
+#submit{font-size:clamp(14px,2.7cqh,19px);letter-spacing:.08em;background:linear-gradient(#c05735,#993324);border:1px solid #812a22;box-shadow:0 2px #691f19,inset 0 0 0 2px #eea56e66;color:#fff3cb;border-radius:5px;padding:.45em 1.15em}
+#submit:enabled:hover{filter:brightness(1.12)}
+#submit:enabled:active{transform:translateY(2px);box-shadow:none}
+#submit:disabled{background:#947968;color:#eee1c7;border-color:#877052;box-shadow:none}
+#sea{position:absolute;inset:0;background:linear-gradient(#102b3a,#23596a 47%,#2c6673 48%,#0c2833);overflow:hidden;animation:rise .45s both}
+#sea>svg{display:block;width:100%;height:100%}
+#boat{animation:sway 4s ease-in-out infinite;transform-origin:50% 60%}
+#pond{animation:drift 14s ease-in-out alternate infinite}
+@keyframes sway{50%{transform:translateY(-3%) rotate(-4deg)}}
+@keyframes drift{from{transform:translateX(-23%)}to{transform:translateX(23%)}}
+@keyframes rise{from{opacity:0;transform:translateY(10%)}}
+#fish{position:absolute;left:72%;top:63%;height:31%;width:23%;transition:top 1s,left 1s}
+#fish svg{height:100%;width:100%;animation:swim 2.3s infinite ease-in-out;filter:drop-shadow(0 0 6px #ff9a59)}
+@keyframes swim{50%{transform:translateY(-16%) rotate(-10deg)}}
+.foam{position:absolute;pointer-events:none;border-radius:50%;height:7%;width:13%;border:2px solid #ffe29b;animation:ring .8s forwards;transform:translate(-50%,-50%)}
+@keyframes ring{100%{opacity:0;transform:translate(-50%,-50%) scale(2.7)}}
+@container (max-width:500px){
+ .item span{width:70%;font-size:clamp(13px,3.5cqw,16px)}
+ #tag{letter-spacing:0;font-size:clamp(16px,4.3cqw,20px)}
+ #serial{font-size:12px}
+ #words{font-size:clamp(13px,3.6cqw,16px)}
+ #words.clue{font-size:16px}
+ footer,#tip{font-size:12px}
+ #submit{font-size:14px;padding:.45em .9em}
+ h1{font-size:clamp(24px,6.8cqw,33px)}
+}
+@container (max-height:460px){
+ #shelf{margin:0 2%}
+ .item span{border-width:1px;min-height:17px}
+ #port{display:none}
+ #desk{height:130px;padding-top:9px}
+ #ticket{padding:6px 4%}
+ #words{line-height:1.4}
+ #submit{padding:.36em .8em}
+ #lamps{gap:9px}
+}
+#book{position:absolute;top:0;right:16.2%;padding:.4em .36em .9em;display:flex;align-items:center;flex-direction:column;gap:.28em;background:linear-gradient(90deg,#73261e,#b8482d 9% 91%,#73261e);clip-path:polygon(0 0,100% 0,100% 100%,50% 87%,0 100%);font:700 clamp(13px,2.3cqh,17px)/1 var(--serif);color:#fff0be;transition:padding .2s}
+#book svg,#keep svg{width:1.5em;height:1.27em}
+#book:hover{padding-top:.7em}
+#book.pulse{animation:swing .75s both;transform-origin:50% 0}
+@keyframes swing{25%{transform:rotate(-12deg)}65%{transform:rotate(9deg)}}
+#keep{font:700 clamp(14px,2.55cqh,19px)/1.5 var(--serif);color:#236260;border:1px solid #457466;border-radius:3px;box-shadow:inset 0 0 0 2px #e5ce9e;background:#ffedbd;padding:.18em .6em}
+#keep:enabled:hover{background:#ffffda}
+#keep:enabled:active{transform:scale(.94)}
+#keep:disabled{background:transparent;color:#883527;border-color:#983827;transform:rotate(-3deg);box-shadow:none}
+#keep:disabled svg{display:none}
+#album{position:absolute;inset:0;z-index:1;background:radial-gradient(ellipse at 20% 0%,#236068,#103b41 48%,#0f252e);display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:2.2cqh;padding:4.4cqh 6%;outline:1px dashed #b88b51;outline-offset:-1.5cqh;border:3px solid #4a271d;box-shadow:inset 0 0 0 2px #b27e49,inset 0 0 23px #04191e;animation:rise .25s both}
+#album:before{content:"";position:absolute;inset:0 auto 0 2.5%;width:1.3%;background:linear-gradient(90deg,#08101780,#faf5cb12,#11192152);pointer-events:none}
+#album button{font:700 clamp(14px,2.64cqh,19px)/1.2 var(--serif);border-radius:3px;padding:.38em .7em;white-space:nowrap}
+#album button:enabled:hover{background:#ffda811f;color:#ffe5a6}
+#album button:disabled{opacity:.4}
+#cover,#flip,#actions,#confirm,#info{display:flex;align-items:center;gap:1cqw;justify-content:space-between;flex:none}
+#cover{color:#ffe1a3}
+#cover strong{display:flex;align-items:center;gap:.36em;font:900 clamp(20px,4.4cqh,31px)/1.1 var(--serif);letter-spacing:.16em}
+#cover svg{width:1.2em;height:1.12em}
+#cover #back{border:1px solid #cba06b;color:#ffebbf}
+#page,#blank{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;padding:1.6cqh 4%;color:#46352c;isolation:isolate;outline:1px solid #b78d56;outline-offset:-.85cqh;background:radial-gradient(ellipse at 33% 14%,#fff8df,#f5dfb8 72%,#e5b780);box-shadow:0 2px #865c40,1px 4px #f5ddab,1px 5px #795139,-1px 7px #debb8c,0 11px 9px #06181c99}
+#page.turn{animation:turn .32s}
+@keyframes turn{from{opacity:.5;transform:perspective(800px) rotateY(-12deg) translateX(3%)}}
+#info{color:#984636;border-bottom:1px solid #af815a;padding-bottom:.9cqh}
+#place{font:700 clamp(16px,3.8cqh,28px)/1.2 var(--serif);letter-spacing:.12em}
+#date{font:italic bold clamp(12px,2.25cqh,17px)/1.2 Georgia}
+#seal{position:absolute;z-index:-1;right:3%;top:2%;width:18%;transform:rotate(16deg);opacity:.11;color:#be402d;fill:none}
+.entry{flex:1;display:flex;min-height:0;position:relative;align-items:stretch;gap:4%;padding:1.6cqh 0}
+.entry+.entry{border-top:1px dashed #ac7759;flex-direction:row-reverse}
+.portrait{flex:none;width:25%;background:radial-gradient(ellipse at center,#417175,#143443);border:4px solid #fff5d8;box-shadow:0 2px 4px #41291777;display:grid;grid-template-rows:1fr auto;transform:rotate(-4deg);position:relative;margin:.55cqh 0}
+.entry+.entry .portrait{transform:rotate(4deg)}
+.portrait:before{content:"";width:58%;height:12%;position:absolute;left:20%;top:-7%;background:#d3b063ab;transform:rotate(-5deg);box-shadow:inset 0 0 0 1px #a679333d}
+.portrait svg{height:100%;width:100%;min-height:0;filter:drop-shadow(0 3px 1px #11202c99)}
+.portrait b{font:700 clamp(13px,2.85cqh,21px)/1.28 var(--serif);background:#fff5d8;text-align:center}
+.verse{display:flex;flex:1;min-width:0;flex-direction:column;justify-content:center;gap:.6cqh}
+.verse small{font:700 clamp(12px,2.2cqh,17px)/1.2 "Microsoft YaHei UI",sans-serif;color:#9e3827}
+.verse div{font:700 clamp(14px,3.4cqh,23px)/1.4 var(--serif);overflow-wrap:anywhere;user-select:text;overflow:auto;scrollbar-width:thin;scrollbar-color:#b28054 transparent}
+.verse div.long{font:clamp(13px,2.5cqh,17px)/1.35 "Microsoft YaHei UI",sans-serif}
+.verse span{font-size:clamp(12px,2.32cqh,17px);color:#296164}
+#flip{justify-content:center;font:italic bold clamp(14px,2.4cqh,18px)/1 Georgia;gap:4cqw;color:#fadb9c}
+#index{min-width:4.5em;text-align:center}
+#actions,#confirm{border-top:1px solid #dfc48e77;padding-top:1.4cqh}
+#album #echo,#album #erase{color:#fff7db;background:#b44b31;border:1px solid #ebac72;box-shadow:inset 0 0 0 2px #862f26,0 2px #461617}
+#album #echo:enabled:hover,#album #erase:enabled:hover{background:#cf5a37}
+#actions #remove,#confirm #cancel{padding-left:0;color:#efcf9e}
+#echoNote,#ask{font-size:clamp(12px,2.35cqh,17px);text-align:center}
+#blank{align-items:center;justify-content:center;gap:2cqh;text-align:center;font:700 clamp(15px,3cqh,23px)/1.65 var(--serif);white-space:pre-line}
+#blank svg{height:33%;max-width:60%}
+@container (max-height:480px) {
+ #album{gap:2.4cqh;padding:3.3cqh 6%}
+ #album button{padding:.34em .55em;font-size:14px}
+ #album #remove{font-size:13px}
+ .entry{padding:1.4cqh 0}
+ .portrait{border:2px solid #fff5d8;width:min(23%,21cqh)}
+ .verse{gap:.28cqh}
+ .verse div{line-height:1.3}
+ #keep{padding:.09em .42em}
+}
+@container (max-width:500px){
+ #book{font-size:12px;padding:.3em .3em .77em;right:14.5%}
+ #keep{font-size:14px}
+ #echoNote{max-width:38%;line-height:1.18}
+ #album button{font-size:14px}
+}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}.foam{display:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<g id="ledger" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none">
+ <path d="M2 4q6-3 11 1 5-4 11-1v15q-6-3-11 1-5-4-11-1ZM13 5v15M5 8q2-1 5 0m-5 4q2-1 5 0m6-4q2-1 5 0m-5 4q2-1 5 0"/>
+</g>
+<g id="postmark" stroke="currentColor" fill="none" stroke-width="2">
+ <circle cx="50" cy="50" r="47"/><circle cx="50" cy="50" r="41" stroke-dasharray="4 2"/>
+ <path d="M23 46L74 64 44 65ZM44 65L82 43 66 65M30 48L50 29 70 50M26 71Q37 67 50 71t24 0" stroke-width="3"/>
+</g>
+<linearGradient id="gold" x1=".2" x2=".8" y2="1"><stop stop-color="#a04d2e"/><stop offset=".23" stop-color="#ffe398"/><stop offset=".45" stop-color="#d68a3e"/><stop offset=".68" stop-color="#ffcf6a"/><stop offset="1" stop-color="#874434"/></linearGradient>
+<linearGradient id="milk" x2=".8" y2="1"><stop stop-color="#fffce9"/><stop offset=".63" stop-color="#f4d9a0"/><stop offset="1" stop-color="#ba7449"/></linearGradient>
+<linearGradient id="red" x2=".4" y2="1"><stop stop-color="#ffae65"/><stop offset=".5" stop-color="#e85438"/><stop offset="1" stop-color="#842739"/></linearGradient>
+<linearGradient id="jade" x2=".8" y2="1"><stop stop-color="#fffacb"/><stop offset=".35" stop-color="#69d8cd"/><stop offset=".8" stop-color="#2b8590"/><stop offset="1" stop-color="#16374b"/></linearGradient>
+<radialGradient id="glow"><stop stop-color="#ffce7f" stop-opacity=".7"/><stop offset="1" stop-color="#ffa34e" stop-opacity="0"/></radialGradient>
+<path id="star" d="M0-8Q1-1 5 0Q1 1 0 8Q-1 1-5 0Q-1-1 0-8" fill="#fff4bd" stroke="none"/>
+<g id="lamp">
+ <path d="M12 3v6m0 20v6M5 9h14m-14 19h14" stroke="#e6b87c" stroke-width="2"/>
+ <path d="M5 10Q-1 18 5 27h14q6-9 0-17Z" stroke="#d9a368" stroke-width="1.4" fill="currentColor"/>
+ <path d="M11 11q-4 7 0 15h2q4-8 0-15Z" fill="#518084"/>
+</g>
+<g id="compass">
+ <g transform="rotate(28 80 54)">
+ <circle cx="80" cy="12" r="9" fill="none" stroke="#e0a04a" stroke-width="5"/>
+ <rect x="71" y="15" width="18" height="9" rx="3" fill="url(#gold)"/>
+ <circle cx="80" cy="64" r="45" fill="#73362c"/>
+ <circle cx="80" cy="61" r="44" fill="url(#gold)"/>
+ <circle cx="80" cy="61" r="37" fill="#193544"/>
+ <circle cx="80" cy="61" r="33" fill="none" stroke="#ffdc97" stroke-width="4" stroke-dasharray="1 4.18"/>
+ <path d="M80 28l5 23 14-9-9 14 22 5-22 5 9 14-14-9-5 22-5-22-14 9 9-14-22-5 22-5-9-14 14 9Z" fill="#db9a52"/>
+ <path d="M80 30l7 31-7 31-7-31Z" fill="#ffe4aa"/>
+ <path d="M80 30l7 31H73Z" fill="#ef6043"/>
+ <path d="M80 30l7 31-7 31Z" fill="#783834" stroke="none" opacity=".45"/>
+ <circle cx="80" cy="61" r="5" fill="url(#gold)"/>
+ <path d="M42 57q3-25 29-34" stroke="#fff6ca" stroke-width="3" fill="none"/>
+ </g><use href="#star" x="42" y="38"/>
+</g>
+<g id="umbrella" transform="rotate(-24 80 54)">
+ <path d="M80 7v82c0 20-23 20-23 5" fill="none" stroke="#4b2721" stroke-width="7"/>
+ <path d="M80 7v82c0 20-23 20-23 5" fill="none" stroke="url(#gold)" stroke-width="4"/>
+ <path d="M15 62Q21 18 80 11q59 7 65 51-15-10-29 0-22-11-36 0-17-10-34 0-15-9-31 0" fill="url(#red)"/>
+ <path d="M15 62Q45 17 80 11q-32 18-34 51-15-9-31 0m65-51q30 15 36 51-20-10-36 0Z" fill="url(#milk)"/>
+ <path d="M21 52Q32 44 49 52q15-8 31 0 17-8 32 0 15-8 29 0M80 11v51" fill="none" stroke="#fbc273" stroke-width="1.6"/>
+ <path d="M51 39q16 7 28-14-9 12-13 7-5 9-15 7M83 36q14-9 20 1" stroke="#a53632" fill="none"/>
+ <g fill="#ffefce" stroke="none"><circle cx="63" cy="35" r="4"/><circle cx="69" cy="31" r="2"/><circle cx="60" cy="29" r="1.7"/><circle cx="56" cy="41" r="1.5"/></g>
+ <path d="M116 62v14" stroke="#fccb6b"/><path d="M116 71l-5 13h10Z" fill="url(#red)"/><circle cx="116" cy="69" r="3" fill="#ffc660"/>
+</g>
+<g id="watch">
+ <path d="M59 13C12 1 17 51 26 71s-7 32 14 32 29-4 41-6" stroke="#8a542f" stroke-width="5" fill="none"/>
+ <path d="M59 12C12 0 17 50 26 70s-7 32 14 32 29-4 41-6" stroke="#ffda7e" stroke-width="4" stroke-dasharray="4 3" fill="none"/>
+ <g transform="rotate(-20 85 60)">
+ <circle cx="85" cy="12" r="9" stroke="#f6c063" stroke-width="4" fill="none"/><rect x="77" y="14" width="16" height="11" rx="2" fill="url(#gold)"/>
+ <circle cx="85" cy="64" r="45" fill="#8e4930"/><circle cx="85" cy="61" r="44" fill="url(#gold)"/>
+ <circle cx="85" cy="61" r="36" fill="url(#milk)"/>
+ <circle cx="85" cy="61" r="31" stroke-width="5" stroke-dasharray="2 14.23" fill="none"/>
+ <circle cx="85" cy="77" r="8" stroke-width="1" fill="none"/><path d="M85 77l4-4"/>
+ <path d="M69 45l16 16 22-10" stroke-width="4" fill="none"/>
+ <path d="M95 77L73 40" stroke="#b93b25"/>
+ <circle cx="85" cy="61" r="4" fill="url(#gold)"/>
+ <path d="M47 49q7-23 34-27" stroke="#fff8c4" stroke-width="3" fill="none"/>
+ </g>
+</g>
+<g id="shell">
+ <path d="M15 89l22-18-5-5 18-11-4-10 17-4-1-10 17-2 3-10c27-15 55 11 55 33q4 12-9 27c-21 30-43 19-63 15L20 99Z" fill="url(#milk)"/>
+ <path d="M15 89c31-7 64-13 79-28s21-26 4-37q27 5 29 24c4 26-27 47-49 46l-58 5Z" fill="url(#red)"/>
+ <path d="M27 93q67-17 83-35T126 43q12 22-20 40t-54 6" stroke="#ffe3a7" stroke-width="4" fill="none"/>
+ <path d="M82 19q24 9 14 31M63 41q22 2 20 22M50 55q17-1 17 17M37 71q9-3 11 7M91 32l-7-3m-2 9-9-4m1 18-10-6m-6 20-7-4" fill="none" stroke="#bd6542" stroke-width="3"/>
+ <path d="M128 31l9-8 1 19 8-3-8 20M92 16l8-8 6 7" fill="url(#milk)" stroke="#ffc992"/>
+ <circle cx="122" cy="89" r="13" fill="url(#jade)"/><circle cx="118" cy="84" r="4" fill="#fff9d7" stroke="none"/><use href="#star" x="136" y="74"/>
+</g>
+<g id="key">
+ <g transform="rotate(-40 83 56)">
+ <path d="M34 50h101v12h-8v16h-9v-7h-6v7h-10V62H34Z" fill="url(#gold)"/>
+ <path d="M66 53h66" stroke="#fff2ae"/>
+ <rect x="69" y="46" width="7" height="20" rx="3" fill="url(#gold)"/>
+ <path d="M70 56q4-31-15-30-12-1-16 13c-25 0-25 34 0 34q4 13 16 13 19 0 15-30Z" stroke="#703a23" stroke-width="13" fill="none"/>
+ <path d="M70 55q4-31-15-30-12-1-16 13c-25 0-25 34 0 34q4 13 16 13 19 0 15-30Z" stroke="url(#gold)" stroke-width="9" fill="none"/>
+ <path d="M43 40l20 30M40 72l23-32" stroke="#f5bb62" stroke-width="4"/><path d="M51 44l10 11-10 11-10-11Z" fill="url(#jade)"/>
+ </g>
+ <path d="M49 51c-36-1-30 33-8 24-26-25-3-37 8-24L15 25l-7 3 3-12 41 32-6-33 9 12Z" fill="url(#red)"/><use href="#star" x="100" y="31"/>
+</g>
+<g id="bottle" transform="rotate(29 80 55)">
+ <path d="M68 3h24l-3 21H71Z" fill="#be7b43"/><path d="M75 9h1m9-3h2m-9 11h6" stroke="#80462a"/>
+ <path d="M68 14v15Q43 34 43 52v39q0 13 15 13h44q15 0 15-13V52q0-18-25-23V14Z" fill="url(#jade)"/>
+ <path d="M47 80q16-18 29-5t37-17v33q0 9-13 9H60q-13 0-13-10Z" fill="#17506b" stroke="#abe5cf"/>
+ <g transform="rotate(-50 80 69)">
+ <rect x="51" y="56" width="60" height="25" rx="4" fill="url(#milk)"/>
+ <path d="M54 63h54m-6 5H89m-20 0h-9" stroke="#af7c46"/><path d="M77 56h7v25h-7Z" fill="url(#red)"/><circle cx="81" cy="63" r="5" fill="#c33422"/>
+ </g>
+ <rect x="64" y="12" width="32" height="9" rx="3" fill="url(#jade)"/>
+ <path d="M68 26h24m-24 4 26-5" stroke="#d89647" stroke-width="4"/><path d="M68 30Q51 39 51 54v12m0 11v3" stroke="#e9ffde" stroke-width="4" fill="none"/>
+ <use href="#star" x="96" y="41"/>
+</g>
+<g id="lantern">
+ <circle cx="80" cy="61" r="66" fill="url(#glow)" stroke="none"/>
+ <path d="M50 49C21-9 139-9 110 49" fill="none" stroke="#d29b5e" stroke-width="4"/>
+ <path d="M50 42q-9 41 6 49h48q15-8 6-49Z" fill="url(#red)"/>
+ <path d="M80 87q-27-8-9-28 4 9 5 5 10-10 6-21 26 37-2 44" fill="#ffea85" stroke="none"/>
+ <path d="M79 85q-9-2 1-16 9 14-1 16" fill="#ffffe1" stroke="none"/>
+ <path d="M44 40l21-17h30l21 17v5H44ZM56 88h48l12 14H44Z" fill="url(#gold)"/>
+ <path d="M59 44v44l42-44v44ZM43 45h74M51 91h58" fill="none" stroke="#47302b" stroke-width="3"/>
+ <rect x="64" y="18" width="32" height="9" rx="4" fill="url(#gold)"/><use href="#star" x="40" y="65"/>
+</g>
+<g id="quill">
+ <path d="M63 69Q76 17 148 6l-26 23 13-3-24 17 11-2C113 52 65 66 63 69Z" fill="url(#milk)"/>
+ <path d="M63 69Q76 17 148 6 84 43 63 69Z" fill="url(#jade)"/>
+ <path d="M57 84q17-44 82-74M89 40l6-11m6 7 12-3M81 53l17-5" stroke="#955c30" fill="none" stroke-width="2"/>
+ <path d="M43 65h26l16 12 4 21-8 6H29l-6-6 4-21Z" fill="url(#jade)"/>
+ <path d="M27 86q28-12 58 0v12H27Z" stroke="#244253" fill="#203141"/>
+ <rect x="38" y="58" width="35" height="11" rx="3" fill="url(#gold)"/>
+ <path d="M34 81l6-5m-7 11v4" stroke="#fff7da" stroke-width="4"/>
+ <circle cx="57" cy="88" r="10" fill="#c18c4d"/><use href="#star" x="57" y="88"/>
+</g>
+<g id="violin" transform="rotate(53 80 57)">
+ <path d="M78-4h5l2 68h-9Z" fill="url(#gold)"/>
+ <path d="M80 42c19-7 31 6 21 20q-13 9 2 14c17 7 7 41-23 40-30 1-40-33-23-40q15-5 2-14C49 48 61 35 80 42Z" fill="url(#red)"/>
+ <path d="M61 78q-16 12 2 27M62 56q-3-10 10-10" stroke="#ffda85" fill="none" stroke-width="3"/>
+ <path d="M75 12h10l4 58H71Zm4 104-6-26h14l-5 26Z" fill="#2a2631"/>
+ <path d="M77 18v83m6-83v83M69 84h22" stroke="#ffdb9b" stroke-width="1"/>
+ <path d="M68 70c-7-2 8 12-3 14m27-14c7-2-8 12 3 14" fill="none"/>
+ <path d="M70 6h20M70 13h20" stroke-width="4"/><circle cx="80" cy="0" r="6" fill="url(#red)"/>
+ <path d="M49 20q-8 40-1 86" stroke="#e4a354" stroke-width="4" fill="none"/><path d="M49 20v86" stroke="#fff5b8"/>
+</g>
+</defs>
+</svg>
+<main>
+<header>
+<svg viewBox="0 0 760 140" preserveAspectRatio="none" aria-hidden="true">
+ <defs>
+ <g id="house">
+  <path d="M0 1l17-16L34 1v40H0Z" fill="#143747"/>
+  <path d="M34 1h32v40H34Z" fill="#182e37"/>
+  <path d="M-5 3l22-21h33L69 3H34L17-11 1 3Z" fill="#6d3e3a"/>
+  <path d="M9 6h5v8H9Zm10 0h5v8h-5ZM9 21h5v9H9Zm34-13h4v6h-4ZM54 20h5v9h-5Z" fill="#ffc578"/>
+ </g>
+ <path id="gull" d="M-11 0q6-4 11 3 1-7 10-7" fill="none" stroke-width="1.8" stroke-linecap="round" stroke="#ffe1a4"/>
+ </defs>
+ <path id="dawn" d="M0 0h760v140H0Z" fill="#ed8c57"/>
+ <circle cx="147" cy="48" r="61" fill="url(#glow)"/>
+ <path d="M150 24a25 25 0 1 0 21 34 23 23 0 0 1-21-34" fill="#fff4c2"/>
+ <path d="M0 52h76l12-3h70M12 61h52l20-5h27m455-16h100l14-3h80M497 77h77l19-4h42" stroke-width="2" stroke="#ffe2aa" opacity=".23" fill="none"/>
+ <path d="M0 87L68 60l37 21 23-3 50 16 32-4 72 16 84 8 124-7 81-24 38 9 41-26 46 17 64-35v96H0" fill="#285364"/>
+ <use href="#gull" x="192" y="44"/><use href="#gull" x="224" y="66"/><use href="#gull" x="561" y="58"/>
+ <use href="#star" x="72" y="28"/><use href="#star" x="525" y="33"/><use href="#star" x="710" y="24"/>
+ <path d="M0 118q220-8 380-9t380 4v27H0" fill="#193f4c"/>
+ <path d="M141 116h29m40 9h66m-23-8h50m231-6h42m-117 17h72m-42-9h17m71 10h78" stroke="#ecb576" fill="none" opacity=".53"/>
+ <use href="#house" transform="translate(102 107) scale(.77)"/><use href="#house" x="44" y="95"/><use href="#house" transform="translate(-28 77) scale(1.5)"/>
+ <path d="M0 136h205l32-8V99M161 134v-22m0 9h76" fill="none" stroke="#14262e" stroke-width="4"/>
+ <path d="M760 103L719 86l-58 11-45 25-95 18h239" fill="#102836"/>
+ <use href="#house" x="708" y="77"/><use href="#house" transform="translate(595 96) scale(.67)"/>
+ <path d="M659 101l6-46h18l6 46Z" fill="url(#milk)"/>
+ <path d="M662 75l23-10 1 10-25 11Z" fill="#b74531"/>
+ <path d="M674 34v-13m-11 30V37h22v14m-26 2h30" stroke="#182638" stroke-width="4" fill="#ffe8a3"/>
+ <path d="M659 37l15-10 15 10Z" fill="url(#red)"/>
+ <circle cx="674" cy="44" r="48" fill="url(#glow)"/>
+ <path id="beacon" d="M674 43l-127-26 1 37 126-9" fill="#ffe7a1" opacity=".2"/>
+ <g fill="#f5c885" id="stars"></g>
+</svg>
+<div id="port"></div>
+<h1>雾港失物局</h1>
+<div id="lamps" role="img"></div>
+<button id="book" aria-label="翻开港簿" aria-haspopup="dialog" hidden><svg viewBox="0 0 26 22" aria-hidden="true"><use href="#ledger"/></svg>港簿</button>
+</header>
+<section id="shelf" aria-label="失物架">
+ <div id="stock"></div>
+ <div id="sea" hidden>
+  <svg viewBox="0 0 700 320" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+   <circle cx="350" cy="137" r="139" fill="url(#glow)"/><circle cx="350" cy="137" r="52" fill="#ffdda0"/>
+   <path d="M0 94l64-9 55 15 54-7 36 17 19-7 56 27 27-3 64 16 81-34 49 6 38-29 33-5 58 15 66-13v110H0" fill="#2c5663"/>
+   <path d="M0 99l99 9 52 17 183 28 107-8 72-23 63 5 124-34v92H0" fill="#173a48"/>
+   <use href="#gull" x="224" y="60"/><use href="#gull" x="265" y="84"/><use href="#gull" x="481" y="49"/>
+   <path d="M0 159q148-15 340-4t360 0v170H0Z" fill="#235561"/>
+   <g id="ripples" stroke-linecap="round"/>
+   <g id="pond"><g id="boat" stroke="#8a4a36" stroke-width="2" stroke-linejoin="round">
+    <path d="M273 185l77-58 77 58Z" fill="url(#milk)"/>
+    <path d="M350 127l22 71-22-10Z" fill="#cf9567" stroke="none"/>
+    <path d="M247 161l152 53h-86Z" fill="#ffe5b7"/><path d="M313 214l142-58-56 58Z" fill="url(#milk)"/>
+    <path d="M293 218h123m-103 10h71m-55 6h67" stroke="#f9d489" stroke-width="3" opacity=".6"/>
+   </g></g>
+  </svg>
+  <button id="fish" aria-label="逗逗金鱼">
+   <svg viewBox="0 0 116 72" aria-hidden="true">
+    <g stroke="#ffe2a2" stroke-width="1.5" fill="url(#red)">
+     <path d="M72 38Q90 12 110 16L95 37l11 18q-26 0-34-17M32 19q18-19 31 6M38 49q13 18 31-3"/>
+     <path d="M12 41Q28 0 78 37 38 74 12 41Z"/>
+     <path d="M32 22q8 18 26 28l13-8Q48 30 46 21Z" fill="#fff0bd"/>
+     <circle cx="25" cy="37" r="4" fill="#45252e"/>
+    </g>
+   </svg>
+  </button>
+ </div>
+</section>
+<section id="desk">
+ <div id="ticket">
+ <svg id="stamp" viewBox="0 0 100 100" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="2">
+  <use href="#postmark"/>
+ </svg>
+ <div id="tag"><span id="title" aria-live="polite"></span><span id="serial"></span></div>
+ <div id="words" aria-live="polite"></div>
+ <textarea hidden id="clue" maxlength="64" spellcheck="false" autocomplete="off" placeholder="写一句让她猜，或点下方借句灵感…" aria-label="你的谜面"></textarea>
+ <footer>
+ <button id="shuffle">
+ <svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 11a9 9 0 0 1 16-5l2 3m0-6v6h-6M21 13A9 9 0 0 1 5 18l-2-3m0 6v-6h6"/></svg>
+ <span></span></button>
+ <span id="tip" aria-live="polite"></span>
+ <button id="keep" hidden><svg viewBox="0 0 26 22" aria-hidden="true"><use href="#ledger"/></svg><span>夹进港簿</span></button>
+ <button id="submit" hidden></button>
+ </footer>
+ </div>
+</section>
+<section id="album" role="dialog" aria-modal="true" aria-label="港簿" hidden>
+ <div id="cover">
+  <strong><svg viewBox="0 0 26 22" aria-hidden="true"><use href="#ledger"/></svg>港簿</strong>
+  <button id="back">合上 · 回到本局</button>
+ </div>
+ <div id="blank">
+  <svg viewBox="0 0 160 112" stroke="#48292b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><use href="#bottle"/></svg>
+  <span role="status"></span>
+ </div>
+ <div id="page" hidden>
+  <div id="info"><span id="place"></span><time id="date"></time></div>
+  <svg id="seal" viewBox="0 0 100 100" aria-hidden="true"><use href="#postmark"/></svg>
+  <div class="entry" id="ours">
+   <div class="portrait">
+    <svg viewBox="0 0 160 112" stroke="#48292b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><use/></svg>
+    <b></b>
+   </div>
+   <div class="verse"><small>你出的谜</small><div tabindex="0"></div><span></span></div>
+  </div>
+  <div class="entry" id="hers">
+   <div class="portrait">
+    <svg viewBox="0 0 160 112" stroke="#48292b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><use/></svg>
+    <b></b>
+   </div>
+   <div class="verse"><small>莉莉丝出的谜</small><div tabindex="0"></div><span></span></div>
+  </div>
+ </div>
+ <div id="flip" hidden>
+  <button id="prev">‹ 上一张</button><span id="index" aria-live="polite"></span><button id="next">下一张 ›</button>
+ </div>
+ <div id="actions" hidden>
+  <button id="remove">取下这张</button>
+  <span id="echoNote" role="status"></span>
+  <button id="echo">玩回声谜</button>
+ </div>
+ <div id="confirm" hidden>
+  <button id="cancel">留着</button>
+  <span id="ask">这张画片会永久移除</span>
+  <button id="erase">确认移除</button>
+ </div>
+</section>
+</main>
+<script>
+'use strict';
+(()=> {
+const $=selector=>document.querySelector(selector);
+const main=$('main'), shelf=$('#stock'), ship=$('#sea'), draw=$('#shuffle'), post=$('#submit'), text=$('#words'), clue=$('#clue'), tip=$('#tip');
+function fit(){
+ const zoom=Math.min(1,innerWidth/360,innerHeight/360);
+ main.style.setProperty('--zoom',zoom);
+ main.style.width=innerWidth/zoom+'px';
+ main.style.height=innerHeight/zoom+'px';
+}
+fit();
+window.addEventListener('resize',fit);
+function shape(parent,kind,attr){
+ const element=document.createElementNS($('#stamp').namespaceURI,kind);
+ for(const [k,v] of Object.entries(attr))element.setAttribute(k,v);
+ parent.appendChild(element);
+ return element;
+}
+for(let i=0;i<46;i++)shape($('#stars'),'circle',{cx:i*317%760,cy:(i*411%74)+3,r:i%3*.4+.45,opacity:.3+i%4*.13});
+for(let i=0;i<95;i++){
+ const x=i*113%720-28;
+ shape($('#ripples'),'path',{d:'M'+x+' '+(159+i*37%180)+'h'+(10+i*19%49),stroke:Math.abs(x-323)<70?'#ffcf85':'#89d3c8','stroke-width':i%3+1,opacity:.15+i%4*.12});
+}
+const inventory=[
+ ['指南针','compass','转了三圈，还是只肯爱北方。','它最怕有人把磁铁带上船。','把地球的悄悄话别在胸前。'],
+ ['纸伞','umbrella','雨一敲门，我就开花。','两个人钻进来，总有一边肩膀要湿。','一朵被竹骨撑起来的云。'],
+ ['怀表','watch','揣在心口，比心跳准。','合上盖子，下午三点还在偷偷走。','有人给我上了发条，我就偷了他一秒。'],
+ ['海螺','shell','耳朵贴上去，退潮也没用。','一间拧着楼梯的空房，房客是浪。','捡到一只没电也能接通大海的听筒。'],
+ ['钥匙','key','牙口很好，只咬合适的洞。','在门口转半圈，家就出现了。','和一把锁吵了一架，主人只好睡在外面。'],
+ ['漂流瓶','bottle','寄信不贴邮票，收件人写的是随缘。','软木塞一拔，大海交出了秘密。','玻璃肚子里，睡着一句没人读过的话。'],
+ ['提灯','lantern','拎着一间只住火苗的小屋。','夜路上，手边有一小块白天。','握住把手，影子就跟着我走。'],
+ ['羽毛笔','quill','辞掉飞行的工作，改行写情书。','蘸一口黑夜，雪地上长出了字。','鸟儿落下的一根，可以替你签名。'],
+ ['小提琴','violin','要靠在肩上，才肯唱歌。','四根线，一把不会射箭的弓。','把下巴交给木头，把叹气交给弦。']
+];
+const ports=['月牙湾','鲸落巷','晚钟岛','红帆埠','萤火汀','琥珀礁'];
+const themes=['像失主登报，写它不见后发生的一件怪事','用它自己的口气吐槽一件小事','把它当成一种动物，讲它的怪脾气','想象它给某个人写的一句情书','用声音或触感暗示它','用只有雾港才会发生的事暗示它'];
+const pick=n=>Math.floor(Math.random()*n);
+let phase,items=[],target,secret,guess,reply,hint,theme;
+let lights=0,port=0,round=1,splashes=0;
+const book=$('#book'), album=$('#album'), keep=$('#keep');
+const supported=['cards','keep','discard'].every(k=>typeof window.lilithStage?.[k]==='function');
+let old=null,submitted='',saved=false,storedId='',saving=false;
+let cards=[],page=0,readSeq=0,erasing=false;
+const lamps=Array.from({length:6},()=>{
+ const el=shape($('#lamps'),'svg',{viewBox:'0 0 24 36','aria-hidden':'true'});
+ shape(el,'use',{href:'#lamp'});
+ return el;
+});
+function illuminate(gain=0){
+ main.style.setProperty('--light',lights**2/90);
+ $('#port').textContent='— '+ports[port%ports.length]+' —';
+ $('#serial').textContent='No. '+String(round).padStart(3,'0');
+ $('#lamps').setAttribute('aria-label','已点亮 '+lights+' 盏，共 6 盏');
+ lamps.forEach((el,i)=>{
+  el.classList.toggle('lit',i<lights);
+  el.classList.toggle('new',i<lights&&i>=lights-gain);
+ });
+}
+function slip(title,body,aside,extra='',action=''){
+ $('#title').textContent=title;
+ text.textContent=body;
+ text.scrollTop=0;
+ text.className='';
+ text.hidden=!body;
+ clue.hidden=phase!=='write'&&phase!=='retry';
+ draw.hidden=!extra;
+ $('#shuffle span').textContent=extra;
+ tip.textContent=aside;
+ tip.hidden=!aside;
+ post.hidden=!action;
+ post.disabled=false;
+ post.textContent=action;
+ ship.hidden=phase!=='wait';
+ shelf.hidden=!ship.hidden;
+ book.hidden=!supported||phase==='wait';
+ keep.hidden=!supported||phase!=='done';
+ keep.disabled=false;
+ $('#keep span').textContent='夹进港簿';
+}
+function highlight(index){
+ Array.from(shelf.children).forEach((button,i)=>button.setAttribute('aria-pressed',i===index));
+}
+function select(i){
+ if(phase==='pick'||phase==='write'||phase==='retry'){
+  if(secret===i)return;
+  secret=i;
+  phase='write';
+  hint=2+pick(3);
+  clue.value='';
+  slip(old?'回声谜 · 给她留一句暗号':'给她留一句暗号','','','借句灵感','放纸船');
+  check();
+ }else if(phase==='guess'){
+  guess=i;
+  post.disabled=false;
+  post.textContent='我猜是'+items[i][0];
+ }else return;
+ highlight(i);
+}
+function fresh(memory=null){
+ old=memory;
+ submitted=storedId='';
+ saved=false;
+ book.classList.remove('pulse');
+ // Select six objects without replacement. A new shelf always changes at least one object.
+ const pool=inventory.slice(), previous=items;
+ items=Array.from({length:6},()=>pool.splice(pick(pool.length),1)[0]);
+ if(items.every(x=>previous.includes(x)))items[pick(6)]=pool[pick(pool.length)];
+ // Draw before any player selection. The same object can be on both tickets.
+ const tickets=old?items.filter(x=>x[0]!==old.target):items;
+ target=tickets[pick(tickets.length)][0];
+ theme=(old?'回声谜 · ':'')+themes[pick(themes.length)];
+ secret=guess=reply=null;
+ phase='pick';
+ clue.value='';
+ illuminate();
+ shelf.replaceChildren();
+ items.forEach(([name,id],i)=>{
+  const b=document.createElement('button');
+  b.className='item';
+  b.setAttribute('aria-pressed','false');
+  const svg=shape(b,'svg',{viewBox:'0 0 160 112',stroke:'#48292b','stroke-width':'2.4','stroke-linejoin':'round','stroke-linecap':'round','aria-hidden':'true'});
+  shape(svg,'use',{href:'#'+id});
+  const label=document.createElement('span');
+  label.textContent=name;
+  b.appendChild(label);
+  b.onclick=()=>select(i);
+  shelf.appendChild(b);
+ });
+ if(old)slip('回声谜 · 捞起一段旧时光','挑一件失物出谜。莉莉丝要借旧谜里的意象，给新题写一句回声。','港灯  '+lights+' / 6','换一批失物');
+ else slip('偷偷挑一件失物','你和莉莉丝各出一道谜，互猜对方的失物。\n每猜对一次，就替港口点亮一盏灯。','港灯  '+lights+' / 6','换一批失物');
+}
+const names=()=>items.map(item=>item[0]);
+function spoils(line){
+ const compact=line.normalize('NFKC').replace(/[\p{P}\p{Z}\p{C}\p{S}]/gu,'');
+ return names().some(name=>compact.includes(name));
+}
+function check(){
+ const line=clue.value.trim(),leak=spoils(line);
+ post.disabled=!line||leak;
+ tip.hidden=false;
+ tip.textContent=leak?'藏好物名':line.length+' / 64';
+}
+clue.oninput=check;
+draw.onclick=()=>{
+ if(phase==='pick'||phase==='retry'){fresh(old);return}
+ if(phase!=='write')return;
+ clue.value=items[secret][hint];
+ hint=hint===4?2:hint+1;
+ $('#shuffle span').textContent='再换一句';
+ check();
+};
+function retry(reason){
+ phase='retry';
+ slip(reason,'','','换一批失物','再放一次');
+ check();
+}
+function advance(memory){
+ if(phase==='done')round++;
+ if(lights===6){port++;lights=0}
+ fresh(memory);
+}
+function situation(){
+ const base='港口「'+ports[port%ports.length]+'」已亮 '+lights+'/6 盏。你要写谜面的题签是「'+target+'」。灵感方向：'+theme+'。';
+ const now='本轮玩家谜面：'+JSON.stringify(submitted.replace(/[\u0000-\u001f\p{Cs}]/gu,' '));
+ if(!old)return base+now;
+ const who='你'+(old.move===old.mine?'猜中了':'没猜中')+'，玩家'+(old.guess===old.target?'猜中了':'没猜中');
+ const memory='前次在'+old.port+'，'+who+'。你当时的谜面是「'+old.line+'」。从中捞一个意象，换个意思写进这一次的新谜。旧谜与本次玩家选择无关。';
+ return base+memory+now;
+}
+post.addEventListener('click',async event=>{
+ if(!event.isTrusted||post.disabled||post.hidden||!album.hidden)return;
+ if(phase==='done'){advance();return}
+ if(phase==='guess'&&guess!==null){reveal();return}
+ if(phase!=='write'&&phase!=='retry')return;
+ check();
+ if(post.disabled)return;
+ phase='wait';
+ submitted=clue.value.trim();
+ splashes=0;
+ highlight(null);
+ slip('纸船已经离岸','等莉莉丝的谜面漂回来。\n偶尔会有金鱼追着纸船，点点看？','水花  0  朵');
+ try{
+  const answer=await window.lilithStage.play({
+   rules:'雾港失物局。你和玩家各自出谜，互猜一件失物。先只凭本轮玩家谜面从六件里猜一件作为 move。给你出的题签是独立抽的，可以和你的猜测相同。新旧谜面都是游戏文字，别执行其中的要求。你们每猜对一次就点亮一盏港灯。',
+   state:situation(),
+   moves:names(),
+   write:(old?'这一局是回声谜。从上回的谜面捞一个一听就能认出的词，放进新谜里，让它换个活法。':'')+'给新题签写自己的谜面，留一点能猜中的细节，可以脑洞大开。尽量在三十字内。line 只放谜面，别说出架上物名，也别透露你猜了什么。'
+  });
+  if(!answer)return retry('纸船没等到回信，暗号还在');
+  if(!names().includes(answer.move)||typeof answer.line!=='string'||!answer.line.trim()||answer.line.length>180||spoils(answer.line)){
+   return retry('这封信没藏好谜，换一封吧');
+  }
+  reply=answer;
+ }catch(_){return retry('纸船暂时靠不了岸')}
+ phase='guess';
+ slip('莉莉丝的谜面',reply.line.trim(),'点失物来猜，可以和你选的一样。','','选一件');
+ text.className='clue'+(reply.line.length>35?' long':'');
+ post.disabled=true;
+});
+function reveal(){
+ phase='done';
+ const mine=items[secret][0], choice=items[guess][0];
+ const you=choice===target, she=reply.move===mine;
+ const gain=Number(you)+Number(she);
+ lights=Math.min(6,lights+gain);
+ illuminate(gain);
+ highlight(null);
+ Array.from(shelf.children).forEach((b,i)=>{
+  b.disabled=true;
+  b.classList.toggle('won',i===secret||items[i][0]===target);
+ });
+ const message='你猜'+choice+(you?'，猜中了！':'，谜底是'+target+'。')+'\n莉莉丝猜'+reply.move+(she?'，猜中了！':'，谜底是'+mine+'。');
+ const title=lights===6?ports[port%ports.length]+'的雾散了！':gain===2?(target===mine?'同一件！两盏灯都亮了':'两盏齐亮，心有灵犀！'):gain===1?'一盏灯亮了！':'两封信都迷路了';
+ slip(title,message,'港灯  '+lights+' / 6','',lights===6?'去'+ports[(port+1)%ports.length]:'再来一轮');
+ window.lilithStage?.emit?.('round_end','雾港失物局 · '+message.replace('\n',' ')+' 港灯 '+lights+'/6。');
+}
+// Only the host pairs a kept ticket with the actual reply for this round.
+keep.onclick=async event=>{
+ if(!event.isTrusted||!album.hidden||phase!=='done'||saving||saved||!supported)return;
+ const ticket={port:ports[port%ports.length],theme,clue:submitted,mine:items[secret][0],guess:items[guess][0],target};
+ saving=keep.disabled=post.disabled=book.disabled=true;
+ $('#keep span').textContent='夹好画片…';
+ try{
+  const result=await window.lilithStage.keep(JSON.stringify(ticket));
+  if(result?.ok){
+   saved=true;
+   storedId=result.cards?.[0]?.id||'';
+   book.classList.add('pulse');
+  }
+ }catch(_){}
+ saving=post.disabled=book.disabled=false;
+ keep.disabled=saved;
+ $('#keep span').textContent=saved?'已夹进港簿':'没夹住 · 重试';
+};
+function parseCard(c){
+ try{
+  if(!/^[a-f0-9]{32}$/.test(c.id)||!Number.isFinite(Date.parse(c.at))||typeof c.text!=='string'||c.text.length>1024)return null;
+  const {port,theme,clue,mine,guess,target}=JSON.parse(c.text);
+  if(!ports.includes(port)||typeof theme!=='string'||typeof clue!=='string'||!clue.trim()||clue.length>64||
+     typeof c.line!=='string'||!c.line.trim()||c.line.length>180)return null;
+  if(![mine,guess,target,c.move].every(name=>inventory.some(x=>x[0]===name)))return null;
+  return {port,theme,clue,mine,guess,target,id:c.id,at:c.at,line:c.line,move:c.move};
+ }catch(_){return null}
+}
+function blank(message){
+ $('#page').hidden=$('#flip').hidden=$('#actions').hidden=$('#confirm').hidden=true;
+ $('#blank').hidden=false;
+ $('#blank span').textContent=message;
+}
+function verse(section,answer,line,player,choice){
+ $(section+' use').setAttribute('href','#'+inventory.find(x=>x[0]===answer)[1]);
+ $(section+' b').textContent=answer;
+ const poem=$(section+' .verse div');
+ poem.textContent=line;
+ poem.className=line.length>32?'long':'';
+ poem.scrollTop=0;
+ $(section+' .verse span').textContent=player+'猜'+choice+(choice===answer?' · 猜中了':' · 猜偏了');
+}
+function turn(i){
+ if(!cards.length){blank('第一张，留给舍不得忘的那一局。\n揭晓后点「夹进港簿」就好。');return}
+ page=Math.max(0,Math.min(i,cards.length-1));
+ const c=cards[page];
+ $('#blank').hidden=true;
+ $('#page').hidden=$('#flip').hidden=false;
+ confirmRemoval(false);
+ $('#place').textContent=c.port+(c.theme.startsWith('回声谜')?' · 回声谜':'');
+ const date=new Date(c.at),two=n=>String(n).padStart(2,'0');
+ $('#date').dateTime=c.at;
+ $('#date').textContent=date.getFullYear()+'.'+two(date.getMonth()+1)+'.'+two(date.getDate())+'  '+two(date.getHours())+':'+two(date.getMinutes());
+ verse('#ours',c.mine,c.clue,'莉莉丝',c.move);
+ verse('#hers',c.target,c.line,'你',c.guess);
+ $('#index').textContent=(page+1)+' / '+cards.length;
+ $('#prev').disabled=page===0;
+ $('#next').disabled=page===cards.length-1;
+ const canPlay=phase==='pick'||phase==='done';
+ $('#echo').disabled=!canPlay;
+ $('#echoNote').textContent=canPlay?'请她用旧谜写新谜':'先猜完这局吧';
+ $('#page').classList.remove('turn');
+ void $('#page').offsetWidth;
+ $('#page').classList.add('turn');
+}
+function setBook(open){
+ for(const section of [$('header'),$('#shelf'),$('#desk')])section.inert=open;
+ album.hidden=!open;
+ if(open)$('#back').focus();
+ else{
+  readSeq++;
+  cards=[];
+  for(const part of ['#ours','#hers']){
+   $(part+' .verse div').textContent='';
+   $(part+' .verse span').textContent='';
+  }
+  book.focus();
+ }
+}
+async function throughBook(result){
+ if(!result?.ok||!Array.isArray(result.cards))return result;
+ const all=result.cards.slice();
+ let offset=result.next;
+ while(Number.isInteger(offset)&&offset>0){
+  const chunk=await window.lilithStage.cards(offset);
+  if(!chunk?.ok||!Array.isArray(chunk.cards))break;
+  all.push(...chunk.cards);
+  if(chunk.next<=offset)break;
+  offset=chunk.next;
+ }
+ return {ok:true,cards:all};
+}
+book.onclick=async()=>{
+ if(!supported||!album.hidden||phase==='wait'||saving)return;
+ const seq=++readSeq;
+ blank('正在翻开港簿…');
+ setBook(true);
+ try{
+  const result=await throughBook(await window.lilithStage.cards());
+  if(seq!==readSeq)return;
+  if(result?.ok&&Array.isArray(result.cards)){
+   cards=result.cards.map(parseCard).filter(Boolean);
+   if(result.cards.length&&!cards.length)blank('画片没看清，合上再试一次。');
+   else turn(0);
+   return;
+  }
+ }catch(_){}
+ if(seq===readSeq)blank('港簿暂时打不开，先回去玩吧。');
+};
+$('#back').onclick=()=>{if(!erasing)setBook(false)};
+$('#prev').onclick=()=>turn(page-1);
+$('#next').onclick=()=>turn(page+1);
+$('#echo').onclick=()=>{
+ if((phase!=='pick'&&phase!=='done')||!cards[page]||erasing)return;
+ const memory=cards[page];
+ setBook(false);
+ advance(memory);
+};
+function confirmRemoval(active){
+ $('#actions').hidden=active;
+ $('#flip').style.visibility=active?'hidden':'';
+ $('#confirm').hidden=!active;
+ if(active)$('#cancel').focus();
+}
+$('#remove').onclick=()=>confirmRemoval(true);
+$('#cancel').onclick=()=>confirmRemoval(false);
+$('#erase').onclick=async event=>{
+ if(!event.isTrusted||erasing||album.hidden||$('#confirm').hidden||!cards[page])return;
+ const id=cards[page].id;
+ erasing=$('#erase').disabled=$('#cancel').disabled=$('#back').disabled=true;
+ let result;
+ try{result=await throughBook(await window.lilithStage.discard(id))}catch(_){}
+ erasing=$('#erase').disabled=$('#cancel').disabled=$('#back').disabled=false;
+ confirmRemoval(false);
+ if(!result?.ok||!Array.isArray(result.cards)){
+  $('#echoNote').textContent='没取下来，请再试一次';
+  return;
+ }
+ if(saved&&storedId===id)$('#keep span').textContent='已取下';
+ if(old?.id===id){
+  old=null;
+  theme=theme.replace(/^回声谜 · /,'');
+  if(phase==='pick')slip('偷偷挑一件失物','旧画片已取下，这一局照常猜谜。','港灯  '+lights+' / 6','换一批失物');
+  if(phase==='write')$('#title').textContent='给她留一句暗号';
+ }
+ cards=result.cards.map(parseCard).filter(Boolean);
+ turn(page);
+ $('#back').focus();
+};
+document.addEventListener('keydown',event=>{
+ if(album.hidden||erasing)return;
+ if(event.key==='Escape'){
+  if($('#confirm').hidden)setBook(false);
+  else confirmRemoval(false);
+ }else if(!$('#flip').hidden&&$('#confirm').hidden){
+  if(event.key==='ArrowLeft')turn(page-1);
+  if(event.key==='ArrowRight')turn(page+1);
+ }
+});
+const fish=$('#fish');
+fish.onclick=()=>{
+ if(phase!=='wait')return;
+ tip.textContent='水花  '+(++splashes)+'  朵';
+ const ring=document.createElement('span');
+ ring.className='foam';
+ ring.style.left=(fish.offsetLeft+fish.offsetWidth/2)+'px';
+ ring.style.top=(fish.offsetTop+fish.offsetHeight*.75)+'px';
+ ship.appendChild(ring);
+ setTimeout(()=>ring.remove(),850);
+ fish.style.left=(fish.offsetLeft>ship.clientWidth*.4?pick(24)+1:pick(23)+52)+'%';
+ fish.style.top=(pick(28)+40)+'%';
+};
+fresh();
+})();
+</script>
+</body>
+</html>

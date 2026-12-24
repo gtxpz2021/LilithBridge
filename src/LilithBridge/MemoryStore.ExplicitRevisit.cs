@@ -19,7 +19,8 @@ internal sealed partial class MemoryStore
 
     private static bool ValidRevisitInvocation(ReflectionRevisitInvocation r) => r != null
         && (r.EntryPoint == ExplicitRevisitEntry && r.Main == null
-            || r.EntryPoint == MainRevisitEntry && r.Main != null && ValidMainRevisitOrigin(r.Main) && r.CauseId == r.Main.RequestId)
+            || r.Main != null && r.EntryPoint == (r.Main.OwnTime ? OwnTimeRevisitEntry : MainRevisitEntry)
+                && ValidMainRevisitOrigin(r.Main) && r.CauseId == r.Main.RequestId)
         && !string.IsNullOrWhiteSpace(r.CauseId) && r.CauseId.Length <= 256
         && r.RequestedAt != default && !string.IsNullOrWhiteSpace(r.DataRoot) && !string.IsNullOrWhiteSpace(r.SessionId)
         && r.Target is { Kind: "note" } && !string.IsNullOrWhiteSpace(r.Target.EventId) && r.Target.EventId.Length <= 256
@@ -76,6 +77,10 @@ internal sealed partial class MemoryStore
                     || !request.ShortAliases.TryGetValue(reference.GetString() ?? "", out var id)
                     || id != current.EventId) return false;
             }
+            if (r.Main?.ExchangeIds is { } ids && (!MatchOpenedSpeech(r.Main, request.Evidence)
+                || !doc.RootElement.TryGetProperty("opened_exchange", out var keys) || keys.ValueKind != JsonValueKind.Array
+                || request.ShortAliases == null || !keys.EnumerateArray().Select(k => k.ValueKind == JsonValueKind.String
+                    && request.ShortAliases.TryGetValue(k.GetString()!, out var id) ? id : "").SequenceEqual(ids))) return false;
             return doc.RootElement.TryGetProperty("explicit_revisit", out var projection)
                 && projection.GetRawText() == JsonSerializer.SerializeToElement(RevisitProjection(r), DialogueMaterialEnvelope.DataJson).GetRawText();
         }
@@ -87,6 +92,13 @@ internal sealed partial class MemoryStore
         && turn.EventId == main.UserEventId && turn.SessionId == sessionId
         && main.Basis?.Dependencies.Any(d => d.Kind == "utterance" && d.Id == turn.EventId
             && d.Fingerprint == SourceVersion("utterance", turn).Fingerprint) == true;
+
+    // Only source-bound displayed records from the exact read may join
+    // the old note. The caller's reason never becomes an utterance.
+    private bool MatchOpenedSpeech(MainRevisitOrigin main, IReadOnlyList<MemoryTurn> evidence) =>
+        main.ExchangeIds != null && main.ExchangeIds.All(id => evidence.Any(t => t.EventId == id
+            && IsConversationRecord(t) && main.Basis?.Dependencies.Any(d => d.Kind == "utterance" && d.Id == id
+                && d.Fingerprint == SourceVersion("utterance", t).Fingerprint) == true));
 
     private MemoryTurn? ReadExplicitRevisitNote(string id)
     {
@@ -129,14 +141,17 @@ internal sealed partial class MemoryStore
             reason = "target_unavailable"; if (target == null) return null;
             reason = "target_version_changed"; if (SourceVersion("note", target) != invocation.Target) return null;
             var ids = target.SourceEventIds.ToHashSet(StringComparer.Ordinal);
-            // The optional comparison may add only this owner's exact, received
-            // player utterance. Never treat a tool reason as a player quotation.
+            // A conversation can include the current message. In her own
+            // time there is no current player turn, only explicitly read speech.
             var current = invocation.Main is { IncludeCurrentMessage: true } ? invocation.Main : null;
             if (current != null) ids.Add(current.UserEventId);
+            var opened = invocation.Main?.ExchangeIds;
+            if (opened != null) ids.UnionWith(opened);
             var evidence = GetExperienceValidationTurns().Where(t => ids.Contains(t.EventId)
                 && IsMentionAllowed(t) && IsNativeSupplyAllowed(t)).Select(t => t.Copy()).ToArray();
             reason = "source_unavailable";
-            if (ids.Count == 0 || evidence.Length != ids.Count) return null;
+            if (ids.Count == 0 || evidence.Length != ids.Count
+                || opened != null && !MatchOpenedSpeech(invocation.Main!, evidence)) return null;
             if (current != null)
             {
                 reason = "current_message_unavailable";
@@ -167,13 +182,15 @@ internal sealed partial class MemoryStore
             string source = JsonSerializer.Serialize(new {
                 work_kind = "explicit_thought_revisit", explicit_revisit = RevisitProjection(invocation),
                 current_message_ref = current == null ? null : aliases.AliasOrId(current.UserEventId),
-                context = current == null
-                    ? "重看指定旧想法及当时的依据。本次没有附上新的交流原话。"
+                opened_exchange = opened == null ? null : aliases.AliasOrIds(opened),
+                context = opened != null
+                    ? "独处时选了这页笔记，也带来了自己刚翻过的交谈原话（opened_exchange）。没有新消息。笔记原有依据见 source_event_ids。reason 是重看的缘由。"
+                    : current == null ? "重看指定旧想法及当时的依据。本次没有附上新的交流原话。"
                     : "current_message_ref 指向玩家本次发来的原话，尚无本轮答复。旧想法原有的依据见它的 source_event_ids。reason 仅说明重看的缘由。",
                 now = DateTimeOffset.UtcNow, window_event_ids = Array.Empty<string>(),
                 window_start = (DateTimeOffset?)null, window_end = (DateTimeOffset?)null, turn_count = evidence.Length,
                 utterances = evidence.Select(t => new { event_id = aliases.AliasOrId(t.EventId), speaker = t.Role, origin = t.Origin,
-                    text = t.Text, at = t.Timestamp, source_revision_context = NaturalMemoryContext(t),
+                    text = t.Text, at = t.Timestamp, source_label = UtteranceAttribution.InputSource(t), source_revision_context = NaturalMemoryContext(t),
                     reported_speech = UtteranceAttribution.Reported(t.Role, t.Text) }),
                 previous_notes = notes.Select(Note), settled_notes = settled.Select(Note), note_history = history.Projection,
                 day_artifacts = days.Select(t => new { day_id = aliases.AliasOrId(t.EventId), kind = t.Kind, at = t.Timestamp,

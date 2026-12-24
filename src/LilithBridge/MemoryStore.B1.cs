@@ -283,7 +283,8 @@ internal sealed partial class MemoryStore
                     doc.Deliveries.Where(d => d.StepId == e.StepId && d.Text.Length > 0
                         && ResolveB1(new("utterance", d.EventId, B1Hash(d.Text), "permission"), doc, visiting, needMaterial: false).Found).ToList(),
                     Relation: e.Relation, Target: e.Target, LogicalId: e.LogicalId, Revision: e.Revision,
-                    Nature: e.Nature, Conditions: e.Conditions, AnchorStatus: e.AnchorStatus));
+                    Nature: e.Nature, Conditions: e.Conditions, AnchorStatus: e.AnchorStatus)
+                    { OriginKeys = B1Origins(doc, e) });
             }
             MemoryTurn? t = B1Turn(reference.Kind, reference.Version);
             if (t == null || t.SchemaVersion != 1) return new(false, "version_missing");
@@ -309,7 +310,8 @@ internal sealed partial class MemoryStore
             if (!needMaterial) return new(true, "current");
             return new(true, isCurrent ? "current" : "historical", new(reference with { Sha256 = B1Hash(t.Text) }, t.Text,
                 "source_kind=" + t.Kind + ";role=" + t.Role + ";delivery=" + t.DeliveryState + ";" + NaturalMemoryContext(t),
-                t.Timestamp, t.Origin, isCurrent ? "current" : "historical", SourceVersion(reference.Kind, t).Fingerprint));
+                t.Timestamp, t.Origin, isCurrent ? "current" : "historical", SourceVersion(reference.Kind, t).Fingerprint,
+                InputSource: UtteranceAttribution.InputSource(t)));
         }
         finally { visiting.Remove(reference.Key); }
     }
@@ -473,7 +475,7 @@ internal sealed partial class MemoryStore
                         && sr[0].Offset >= 0 && sr[0].Chars == material.Text.Length
                         && sr[0].Offset <= current.Text.Length - sr[0].Chars
                         && string.CompareOrdinal(current.Text, sr[0].Offset, material.Text, 0, sr[0].Chars) == 0);
-                if (!bodyMatches || current.Scope != material.Scope || current.At != material.At
+                if (!bodyMatches || current.InputSource != material.InputSource || current.Scope != material.Scope || current.At != material.At
                     || current.Origin != material.Origin || current.State != material.State
                     || current.Nature != material.Nature || current.Conditions != material.Conditions
                     || current.AnchorStatus != material.AnchorStatus) return false;

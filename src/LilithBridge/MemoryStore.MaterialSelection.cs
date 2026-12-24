@@ -107,7 +107,7 @@ internal sealed partial class MemoryStore
         var semanticEventScores = new Dictionary<string, double>(StringComparer.Ordinal);
         bool canUseSemantic = candidates.Count > 0
             && semantic is { Unavailable.Length: 0 }
-            && !MemorySemantics.DeclinesArchiveRecall(text)
+            && !MemorySemantics.SkipAutomaticRecall(text)
             && (explicitRelationship || (!semantic.SalienceGated && !MemorySemantics.IsLowInfoGreetingOrFiller(text)));
         if (canUseSemantic && SemanticResultMatches(text, semantic!, SemanticDomain.Thoughts))
         {

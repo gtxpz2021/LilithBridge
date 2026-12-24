@@ -156,7 +156,7 @@ internal static class NativeHooks
 #else
                 if (__instance != null && (__instance._isPressed || __instance._pressHit))
 #endif
-                    BridgeController.Instance?.NotifyDirectCharacterInteraction();
+                    BridgeController.Instance?.NotifyCharacterPress();
             }
             catch
             {

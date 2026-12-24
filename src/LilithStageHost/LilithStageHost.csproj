@@ -18,6 +18,16 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.Web.Extensions" />
+    <Compile Include="..\LilithBridge\GameCardBook.cs" Link="GameCardBook.cs" />
+    <EmbeddedResource Include="..\LilithBridge\NightTrain.html" LogicalName="LilithStageHost.NightTrain.html" />
+    <EmbeddedResource Include="..\LilithBridge\WindPost.html" LogicalName="LilithStageHost.WindPost.html" />
+    <EmbeddedResource Include="..\LilithBridge\CloudTug.html" LogicalName="LilithStageHost.CloudTug.html" />
+    <EmbeddedResource Include="..\LilithBridge\LastFerry.html" LogicalName="LilithStageHost.LastFerry.html" />
+    <EmbeddedResource Include="..\LilithBridge\PictureHunt.html" LogicalName="LilithStageHost.PictureHunt.html" />
+    <EmbeddedResource Include="..\LilithBridge\SunWindow.html" LogicalName="LilithStageHost.SunWindow.html" />
+    <EmbeddedResource Include="..\LilithBridge\SportsDay.html" LogicalName="LilithStageHost.SportsDay.html" />
+    <EmbeddedResource Include="..\LilithBridge\MistHarbor.html" LogicalName="LilithStageHost.MistHarbor.html" />
+    <EmbeddedResource Include="..\LilithBridge\SharedAtelier.html" LogicalName="LilithStageHost.SharedAtelier.html" />
     <Compile Include="..\LilithBridge\StageAirlockPolicy.cs" Link="StageAirlockPolicy.cs" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>

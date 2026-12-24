@@ -227,13 +227,20 @@ internal sealed partial class MemoryStore
     {
         if (string.IsNullOrWhiteSpace(eventId) || string.IsNullOrWhiteSpace(quote))
             return false;
-        return ReadExperiences().Any(turn => turn.EventId == eventId
-            && turn.Role == "user" && turn.Origin == "user" && turn.DeliveryState == "received"
-            // Preserve the existing whole-quote normalization policy now that
-            // stored player text can retain formatting. Exact body/version
-            // permissions still use the original text and its fingerprint.
-            && string.Equals(Clean(turn.Text), Clean(quote), StringComparison.Ordinal));
+        lock (_experienceLock)
+        {
+            // Avoid copying the entire archive to test one user event. Keep
+            // the old Any semantics for duplicate ids in legacy imports.
+            if (IsExperienceSuppressed(eventId)) return false;
+            var view = GetExperienceValidationView();
+            return view.TryGetUnique(eventId, out var turn) ? MatchesUserEvidence(turn, quote)
+                : view.HasAmbiguousEventIds && view.Turns.Any(t => t.EventId == eventId && MatchesUserEvidence(t, quote));
+        }
     }
+
+    private static bool MatchesUserEvidence(MemoryTurn turn, string quote) =>
+        turn.Role == "user" && turn.Origin == "user" && turn.DeliveryState == "received"
+        && string.Equals(Clean(turn.Text), Clean(quote), StringComparison.Ordinal);
 
     public IReadOnlyList<MemoryTurn> GetExperienceCandidates(string? query, int max, IEnumerable<string>? excludedIds = null, bool previousSession = false, string requestedRole = "", string? acceptedBridgeAnchorId = null, string? scoringQueryOverride = null, Action<IReadOnlyList<MemoryTurn>>? onAnchorSelection = null, Action<IReadOnlyList<MemoryTurn>>? onDirectSelection = null)
     {
@@ -395,7 +402,7 @@ internal sealed partial class MemoryStore
         var deduped = needDedup ? new List<LogicalDialogueUnit>(Math.Min(rawCandidates.Count, 32)) : rawCandidates;
         var dedupedKeys = new HashSet<string>(StringComparer.Ordinal);
         // The exact-match shortcut must agree with AreNearDuplicateUnits.
-        var dedupedComparable = new HashSet<(string Role, string Origin, string Text)>();
+        var dedupedComparable = new HashSet<(string Role, string Origin, string? Input, string Text)>();
         int dedupCursor = 0;
         bool IsNearDupInList(List<LogicalDialogueUnit> list, LogicalDialogueUnit candidate)
         {
@@ -408,7 +415,7 @@ internal sealed partial class MemoryStore
         {
             if (mentionRecallPolicyActive && unit.Members.Any(IsExplicitMentionRecall)) return false;
             string text = unit.ComparableText;
-            return text.Length > 0 && (dedupedComparable.Contains((unit.Role, unit.Origin, text))
+            return text.Length > 0 && (dedupedComparable.Contains((unit.Role, unit.Origin, UtteranceAttribution.SingleInputEvidence(unit.Members), text))
                 || IsNearDupInList(deduped, unit));
         }
         bool PullNextDeduped()
@@ -420,7 +427,7 @@ internal sealed partial class MemoryStore
                 if (AlreadyRepresented(unit)) continue;
                 deduped.Add(unit);
                 dedupedKeys.Add(unit.Key);
-                if (unit.ComparableText.Length > 0) dedupedComparable.Add((unit.Role, unit.Origin, unit.ComparableText));
+                if (unit.ComparableText.Length > 0) dedupedComparable.Add((unit.Role, unit.Origin, UtteranceAttribution.SingleInputEvidence(unit.Members), unit.ComparableText));
                 return true;
             }
             return false;

@@ -52,7 +52,7 @@ internal sealed partial class DeepSeekClient
                     read_sources_with=i.SourceKind=="day"?new{mode="artifact",root_version=dayRootAlias,history_scope="sources"}:null
                 };
             }),omissions=p.Omissions,
-            used_calls=request.ReviewCalls,remaining_calls=Math.Max(0,ReviewContext.MaxCallsPerTurn-request.ReviewCalls),
+            used_calls=request.ReviewCalls,remaining_calls=Math.Max(0,request.ReadLimit - request.ReviewCalls),
             write_references_added=false,can_continue=request.CanStartReviewRead
         });
     }

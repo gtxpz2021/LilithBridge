@@ -22,8 +22,10 @@ internal sealed partial class MemoryStore
         AtomicGeneratedWrite(PublicExpressionRecoveryIndexPath,GeneratedUtf8.GetBytes(JsonSerializer.Serialize(keys)),true);
     }
     internal static string PublicExpressionImmutableIdentity(GeneratedReplySnapshot source)
+        => source.PublicExpressionIdentity;
+    internal static string ComputePublicExpressionIdentity(GeneratedReplySnapshot source)
     {
-        var m=source.Metadata;
+        var m=source.ReadMetadata;
         if(m.PublicExpression?.FinalProgress is {} progress)
             return SemanticTextHash(JsonSerializer.Serialize(new {m.SchemaVersion,m.Key,m.SessionId,m.RequestId,m.AttemptId,
                 m.SourceUserEventId,m.SourceUserFingerprint,m.BodyHash,m.Origin,segment=m.PublicExpression.SegmentId,
@@ -77,7 +79,7 @@ internal sealed partial class MemoryStore
                 if(File.Exists(GeneratedPath(key,".json")))
                 {
                     var old=LoadGenerated(key);
-                    if(old?.Metadata.PublicExpression?.SegmentId!=expression.Id||old.BodyText!=expression.ReceivedPublicText)
+                    if(old?.ReadMetadata.PublicExpression?.SegmentId!=expression.Id||old.BodyText!=expression.ReceivedPublicText)
                         return new(false,"immutable_expression_conflict",key);
                     var receipt=RecordPublicExpressionState(key,expression,outcome);
                     if(receipt.Succeeded)IndexPublicExpression(key,progress);
@@ -195,7 +197,7 @@ internal sealed partial class MemoryStore
 
     private bool PublicExpressionSourcesPermitted(GeneratedReplySnapshot saved)
     {
-        var metadata=saved.Metadata;
+        var metadata=saved.ReadMetadata;
         var source=metadata.PublicExpression?.Sources??metadata.PublicExpressionFinalSources!.Sources;
         string root=metadata.PublicExpression?.SourceScopeRoot??metadata.PublicExpressionFinalSources!.SourceScopeRoot;
         var config=ConfigStore.PublishedForInitialExperience;
@@ -230,28 +232,54 @@ internal sealed partial class MemoryStore
             &&(!source.Complete||source.Sources.Any(s=>s.Kind=="utterance"&&s.Id==metadata.SourceUserEventId));
     }
 
-    internal TemporaryWorkCarry RecoverPublicExpressionCarry(BridgeConfig config,string query,IReadOnlyList<string>? excludedOperations=null)
+    internal TemporaryWorkCarry RecoverPublicExpressionCarry(BridgeConfig config,string query,IReadOnlyList<string>? excludedOperations=null,
+        IReadOnlyDictionary<string,string>? settled=null,System.Threading.CancellationToken token=default)
     {
-        if(!PublicExpressionScopeCurrent(config)||MemorySemantics.DeclinesArchiveRecall(query))return new("",()=>true);
+        if(!PublicExpressionScopeCurrent(config)||MemorySemantics.SkipAutomaticRecall(query))return new("",()=>true);
         GeneratedReplySnapshot[] sources;
         try
         {
             // Bounded locators only; no new per-turn full archive/body scan.
-            sources=PublicExpressionRecoveryKeys().Select(k=>GetExactGeneratedReply(k,query,config)).Where(s=>s!=null&&s.Metadata.PublicExpression!=null
-                &&excludedOperations?.Contains(s.RequestId)!=true).Select(s=>s!)
-                .GroupBy(s=>s.Metadata.PublicExpression?.FinalProgress?.GenerationId??s.Key)
-                .Select(g=>g.OrderByDescending(s=>s.Metadata.PublicExpression?.FinalProgress?.Revision??0).First())
-                .Where(s=>!HasPublicFinalCanonical(s)).OrderByDescending(s=>s.Metadata.CapturedAtUtc).ToArray();
+            // A single synchronous read of the bounded recovery index. Checking a
+            // canonical also checks its exact checkpoint and full source closure.
+            // Release both locks and the read memo before projection or delivery.
+            lock(_experienceLock)
+            lock(_generatedRepliesLock)
+            {
+                token.ThrowIfCancellationRequested();
+                using var validation=BeginSourceValidation();
+                if (!GeneratedConfigAllows(config) || MemorySemantics.DeclinesArchiveRecall(query)) return new("",()=>true);
+                GeneratedReplySnapshot? ReadKey(string key)
+                {
+                    token.ThrowIfCancellationRequested();
+                    return TryLoadGenerated(key);
+                }
+                using (BeginMentionRequest(query))
+                    sources=PublicExpressionRecoveryKeys().Select(ReadKey)
+                        .Where(s=>s?.ReadMetadata.PublicExpression!=null&&excludedOperations?.Contains(s.RequestId)!=true)
+                        .Select(s=>s!)
+                        .GroupBy(s=>s.ReadMetadata.PublicExpression!.FinalProgress?.GenerationId??s.Key)
+                        .Select(g=>g.OrderByDescending(s=>s.ReadMetadata.PublicExpression!.FinalProgress?.Revision??0)
+                            .Select(s=>{token.ThrowIfCancellationRequested();return ReadGeneratedReply(s.Key);}).FirstOrDefault(s=>s!=null))
+                        .Where(s=>s!=null).Select(s=>s!).ToArray();
+                // Preserve the original neutral mention scope for the canonical.
+                sources=sources.Where(s=>!HasPublicFinalCanonical(s)).OrderByDescending(s=>s.ReadMetadata.CapturedAtUtc).ToArray();
+            }
         }
+        catch(OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch(Exception error)
         { NativeEventLog.Trace("work.expression.recovery_unavailable","mod","system","Expression recovery index unavailable",error.GetType().Name);return new("",()=>true); }
         var operations=sources.Select(s=>s.RequestId).Distinct(StringComparer.Ordinal).Take(4).ToHashSet(StringComparer.Ordinal);
         var selected=new List<GeneratedReplySnapshot>();var records=new List<object>();var omitted=new List<object>();
         foreach(var source in sources.Where(s=>operations.Contains(s.RequestId)).Reverse())
         {
+            // Apply after bounding the window so settling a draft cannot
+            // pull a fifth, older operation back into automatic recovery.
+            token.ThrowIfCancellationRequested();
+            if(settled!=null && settled.TryGetValue(source.Key,out var version) && version==source.VersionFingerprint)continue;
             var record=GeneratedReplyProjection.Record(source);records.Add(record);
             if(System.Text.Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(records,DialogueMaterialEnvelope.DataJson))>49152)
-            { records.RemoveAt(records.Count-1);omitted.Add(new{key=source.Key,reason="carry_capacity_not_irrelevant",source.Metadata.BodyChars});continue; }
+            { records.RemoveAt(records.Count-1);omitted.Add(new{key=source.Key,reason="carry_capacity_not_irrelevant",source.ReadMetadata.BodyChars});continue; }
             selected.Add(source);
         }
         if(records.Count==0)return new("",()=>true);

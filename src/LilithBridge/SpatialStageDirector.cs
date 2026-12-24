@@ -196,11 +196,11 @@ internal static class SpatialStageDirector
             double overlapRatio = character.Area > 0 ? (double)character.OverlapArea(fg) / character.Area : 0.0;
             if (overlapRatio >= 0.45)
             {
-                line = $"屏幕位置：你在{region}，被他的{app}盖住了一大半";
+                line = $"屏幕位置：你在{region}，位置和{app}大幅重叠，遮挡未确认";
             }
             else if (overlapRatio >= 0.15)
             {
-                line = $"屏幕位置：你在{region}，有一边被他的{app}挡着";
+                line = $"屏幕位置：你在{region}，位置和{app}部分重叠，遮挡未确认";
             }
             else
             {
@@ -209,7 +209,7 @@ internal static class SpatialStageDirector
                 string dir = Math.Abs(dx) >= Math.Abs(dy)
                     ? (dx < 0 ? "左边" : "右边")
                     : (dy < 0 ? "上方" : "下方");
-                line = $"屏幕位置：你在{region}，{dir}挨着他的{app}（未被遮挡）";
+                line = $"屏幕位置：你在{region}，{dir}有{app}窗口";
             }
         }
         else
@@ -308,7 +308,8 @@ internal static class SpatialStageDirector
             if (fgApp != null && !string.Equals(fgApp.Category, "desktop", StringComparison.OrdinalIgnoreCase))
             {
                 IntPtr fgHwnd = GetForegroundWindow();
-                if (fgHwnd != IntPtr.Zero && GetWindowRect(fgHwnd, out WinRect fwr))
+                if (fgHwnd != IntPtr.Zero && fgHwnd == fgApp.ObservedWindow
+                    && GetWindowRect(fgHwnd, out WinRect fwr) && GetForegroundWindow() == fgHwnd)
                 {
                     var candidate = new DesktopRect(fwr.Left, fwr.Top, fwr.Right, fwr.Bottom);
                     if (candidate.IsValid)

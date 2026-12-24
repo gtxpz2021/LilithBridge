@@ -136,6 +136,19 @@ internal sealed class LogicalDialogueUnit
     public IReadOnlyList<LogicalDialogueSourceSpan> SourceSpans { get; }
     public IReadOnlyList<LogicalDialogueGap> Gaps { get; }
     public bool ContainsExact(string text) => Runs.Any(r => r.Text.Contains(text, StringComparison.Ordinal));
+    // The single-record unit already knows the hash of this exact raw text.
+    // Inspect the owned immutable snapshot without allocating a new MemoryTurn
+    // (with all of its source arrays) for every archive candidate on every read.
+    internal bool MatchesRaw(SemanticRecallCandidate hit)
+    {
+        if (hit.Kind != "utterance") return false;
+        if (_members.Length == 1 && _members[0].Text == Text)
+            return hit.EventId == _members[0].EventId && hit.TextHash == TextHash
+                && (hit.Version.Length == 0 || hit.Version == MemoryStore.SemanticSourceVersion(_members[0]));
+        foreach (var member in _members)
+            if (member.EventId == hit.EventId) return MemoryStore.SemanticCandidateMatches(hit, member);
+        return false;
+    }
     private HashSet<string>? _matchingTokens;
     private bool? _isLowInfoFiller;
     private string? _comparableText;
@@ -147,11 +160,88 @@ internal sealed class LogicalDialogueUnit
     internal string ComparableText => _comparableText ??= MemorySemantics.NormalizeComparableText(Text);
 }
 
+// A posting only says where a token occurs in an already-qualified catalog.
+// Reuse an immutable block only if every logical unit survived at the very
+// same position. A suffix append, a re-grouped reply, a hidden utterance
+// or an out-of-order import therefore cannot shift an old posting.
+internal sealed class LogicalTokenIndex
+{
+    private const int BlockSize = 256;
+    private readonly Block[] _blocks;
+    private sealed class Block
+    {
+        private readonly LogicalDialogueUnit[] _units;
+        internal readonly Dictionary<string, int[]> Postings;
+        internal Block(IReadOnlyList<LogicalDialogueUnit> units, int start, int count)
+        {
+            _units = new LogicalDialogueUnit[count];
+            var postings = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            for (int j = 0; j < count; j++)
+            {
+                var unit = _units[j] = units[start + j];
+                foreach (string token in unit.MatchingTokens)
+                {
+                    if (!postings.TryGetValue(token, out var list))
+                        postings[token] = list = new List<int>(2);
+                    list.Add(start + j);
+                }
+            }
+            Postings = new Dictionary<string, int[]>(postings.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in postings) Postings.Add(kv.Key, kv.Value.ToArray());
+        }
+        internal bool Matches(IReadOnlyList<LogicalDialogueUnit> units, int start, int count)
+        {
+            if (count != _units.Length) return false;
+            for (int j = 0; j < count; j++)
+                if (!ReferenceEquals(_units[j], units[start + j])) return false;
+            return true;
+        }
+    }
+
+    internal LogicalTokenIndex(IReadOnlyList<LogicalDialogueUnit> units, LogicalTokenIndex? prior)
+    {
+        _blocks = new Block[(units.Count + BlockSize - 1) / BlockSize];
+        for (int i = 0; i < _blocks.Length; i++)
+        {
+            int start = i * BlockSize, count = Math.Min(BlockSize, units.Count - start);
+            var old = prior != null && i < prior._blocks.Length ? prior._blocks[i] : null;
+            _blocks[i] = old != null && old.Matches(units, start, count)
+                ? old : new Block(units, start, count);
+        }
+    }
+
+    // Consumers only read postings. Preserve the old ascending order and
+    // multiplicity, including case-insensitive lookups.
+    internal bool TryGetValue(string token, out int[] indices)
+    {
+        int length = 0;
+        indices = Array.Empty<int>();
+        foreach (var block in _blocks)
+            if (block.Postings.TryGetValue(token, out var part))
+            {
+                length += part.Length;
+                indices = part;
+            }
+        if (length == indices.Length) return length > 0;
+        indices = new int[length];
+        int offset = 0;
+        foreach (var block in _blocks)
+            if (block.Postings.TryGetValue(token, out var part))
+            {
+                Array.Copy(part, 0, indices, offset, part.Length);
+                offset += part.Length;
+            }
+        return true;
+    }
+}
+
 internal sealed class LogicalDialogueCatalog
 {
     private readonly Dictionary<string, LogicalDialogueUnit> _events;
     private readonly Dictionary<string, LogicalDialogueUnit> _keys;
-    private Dictionary<string, int[]>? _tokenIndex;
+    private LogicalTokenIndex? _tokenIndex, _priorTokens;
+    internal LogicalTokenIndex? ExistingTokens => System.Threading.Volatile.Read(ref _tokenIndex) ?? _priorTokens;
+    internal void SeedTokens(LogicalTokenIndex? prior) => _priorTokens = prior;
     private LogicalDialogueCatalog(IReadOnlyList<LogicalDialogueUnit> units, IReadOnlyList<string> omissions)
     {
         Units = Array.AsReadOnly(units.ToArray()); Omissions = Array.AsReadOnly(omissions.ToArray());
@@ -159,22 +249,17 @@ internal sealed class LogicalDialogueCatalog
         _events = new(StringComparer.Ordinal);
         foreach (var unit in Units) foreach (var span in unit.SourceSpans) _events.Add(span.EventId, unit);
     }
-    internal Dictionary<string, int[]> TokenIndex => _tokenIndex ??= BuildTokenIndex();
-    private Dictionary<string, int[]> BuildTokenIndex()
+    internal LogicalTokenIndex TokenIndex
     {
-        var map = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < Units.Count; i++)
+        get
         {
-            foreach (string token in Units[i].MatchingTokens)
-            {
-                if (!map.TryGetValue(token, out var list))
-                    map[token] = list = new List<int>(4);
-                list.Add(i);
-            }
+            var published = System.Threading.Volatile.Read(ref _tokenIndex);
+            if (published != null) return published;
+            var built = new LogicalTokenIndex(Units, _priorTokens);
+            published = System.Threading.Interlocked.CompareExchange(ref _tokenIndex, built, null);
+            _priorTokens = null;
+            return published ?? built;
         }
-        var result = new Dictionary<string, int[]>(map.Count, StringComparer.OrdinalIgnoreCase);
-        foreach (var kv in map) result[kv.Key] = kv.Value.ToArray();
-        return result;
     }
     public IReadOnlyList<LogicalDialogueUnit> Units { get; }
     public IReadOnlyList<string> Omissions { get; }
@@ -206,56 +291,80 @@ internal sealed class LogicalDialogueCatalog
                 if (originals != null) originals[item] = row;
             }
             else omissions.Add("invalid_source_record");
-        var accepted = new List<MemoryTurn>();
         Dictionary<MemoryTurn, string>? duplicateFingerprints = null;
         string Fingerprint(MemoryTurn turn) => duplicateFingerprints != null && duplicateFingerprints.TryGetValue(turn, out var known)
             ? known
             : !ownAtInput && knownFingerprint != null ? knownFingerprint(turn)
             : originals != null && originals.TryGetValue(turn, out var orig) ? knownFingerprint!(orig) : RawFingerprint(turn);
+        Func<MemoryTurn, string> fingerprint = Fingerprint;
         LogicalDialogueUnit BuildUnit(IReadOnlyList<MemoryTurn> members, bool isMessage, string? coverage)
             => getOrCreateUnit != null
-                ? getOrCreateUnit(members, isMessage, coverage, Fingerprint)
-                : LogicalDialogueUnit.FromOwnedSnapshots(members, isMessage, coverage, Fingerprint);
-        foreach (var group in source.GroupBy(t => t.EventId, StringComparer.Ordinal))
+                ? getOrCreateUnit(members, isMessage, coverage, fingerprint)
+                : LogicalDialogueUnit.FromOwnedSnapshots(members, isMessage, coverage, fingerprint);
+
+        // Avoid allocating a grouping for every singleton in the ordinary
+        // archive. On duplicate IDs retain the original exact conflict check,
+        // including first-occurrence ordering of omissions.
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var accepted = source;
+        if (source.Any(t => !seen.Add(t.EventId)))
         {
-            var first = group.First();
-            // A singleton cannot have conflicting copies. Its one fingerprint
-            // is computed by the unit; duplicate groups keep the exact check.
-            if (group.Skip(1).Any())
+            accepted = new List<MemoryTurn>(source.Count);
+            foreach (var group in source.GroupBy(t => t.EventId, StringComparer.Ordinal))
             {
-                var versions = group.Select(Fingerprint).Distinct(StringComparer.Ordinal).Take(2).ToArray();
-                if (versions.Length > 1) { omissions.Add("conflicting_source_identity:" + group.Key); continue; }
-                (duplicateFingerprints ??= new())[first] = versions[0];
+                var first = group.First();
+                if (group.Count() > 1)
+                {
+                    var versions = group.Select(fingerprint).Distinct(StringComparer.Ordinal).Take(2).ToArray();
+                    if (versions.Length > 1) { omissions.Add("conflicting_source_identity:" + group.Key); continue; }
+                    (duplicateFingerprints ??= new())[first] = versions[0];
+                }
+                accepted.Add(first);
             }
-            accepted.Add(first);
         }
-        var positions = accepted.Select((t, i) => (t.EventId, i)).ToDictionary(x => x.EventId, x => x.i, StringComparer.Ordinal);
-        var ambiguousSequence = accepted.Where(t => t.SessionId.Length > 0 && t.Sequence > 0)
-            .GroupBy(t => (t.SessionId, t.Sequence)).Where(g => g.Count() > 1)
-            .SelectMany(g => g.Select(t => t.EventId)).ToHashSet(StringComparer.Ordinal);
-        var units = new List<LogicalDialogueUnit>(); var strict = new List<(MemoryTurn Turn, string Request)>();
-        foreach (var row in accepted)
+        var positions = new Dictionary<(string, long), int>(accepted.Count);
+        var ambiguousSequence = new bool[accepted.Count];
+        for (int i = 0; i < accepted.Count; i++)
         {
-            if (!ambiguousSequence.Contains(row.EventId) && HistoryBoundary.TryReplyBubble(row, out string request, out _))
-                strict.Add((row, request));
-            else units.Add(BuildUnit(new[] { row }, false,
-                ambiguousSequence.Contains(row.EventId) ? "ambiguous_sequence;independent_record_only" : null));
+            var row = accepted[i];
+            if (row.SessionId.Length == 0 || row.Sequence <= 0) continue;
+            var key = (row.SessionId, row.Sequence);
+            if (positions.TryGetValue(key, out int prior)) ambiguousSequence[i] = ambiguousSequence[prior] = true;
+            else positions.Add(key, i);
         }
-        foreach (var group in strict.GroupBy(x => (x.Turn.SessionId, x.Request, x.Turn.Origin, x.Turn.SourceEventId)))
+
+        // Place each logical unit at its first input position, even if the
+        // bubbles themselves arrive out of sequence. Each source belongs
+        // to exactly one unit, so no second catalog-wide sort is necessary.
+        var units = new LogicalDialogueUnit[accepted.Count];
+        var groups = new Dictionary<(string, string, string, string), List<(MemoryTurn Turn, int Slot, int Chunk)>>();
+        for (int i = 0; i < accepted.Count; i++)
         {
-            var members = group.Select(x => x.Turn).OrderBy(t => t.Sequence).ToArray();
-            int previous = -1; bool ambiguous = false;
-            foreach (var row in members)
+            var row = accepted[i];
+            if (ambiguousSequence[i] || !HistoryBoundary.TryReplyBubble(row, out string request, out int chunk))
             {
-                HistoryBoundary.TryReplyBubble(row, out _, out int index);
-                if (index <= previous) ambiguous = true; previous = index;
+                units[i] = BuildUnit(new[] { row }, false,
+                    ambiguousSequence[i] ? "ambiguous_sequence;independent_record_only" : null);
+                continue;
             }
+            var key = (row.SessionId, request, row.Origin, row.SourceEventId);
+            if (!groups.TryGetValue(key, out var group)) groups[key] = group = new();
+            group.Add((row, i, chunk));
+        }
+        foreach (var group in groups.Values)
+        {
+            int slot = group[0].Slot;
+            // Equal session sequences have already been removed above.
+            group.Sort((a,b) => a.Turn.Sequence.CompareTo(b.Turn.Sequence));
+            bool ambiguous = false;
+            for (int i = 1; i < group.Count; i++)
+                if (group[i].Chunk <= group[i-1].Chunk) { ambiguous = true; break; }
             if (ambiguous)
-                foreach (var row in members) units.Add(BuildUnit(new[] { row }, false,
-                    "ambiguous_chunk_order;independent_record_only"));
-            else units.Add(BuildUnit(members, true, null));
+                foreach (var entry in group) units[entry.Slot] = BuildUnit(new[] { entry.Turn }, false,
+                    "ambiguous_chunk_order;independent_record_only");
+            else units[slot] = BuildUnit(group.Select(t => t.Turn).ToArray(), true, null);
         }
-        return new(units.OrderBy(u => u.SourceSpans.Min(s => positions[s.EventId])).ToArray(), omissions.AsReadOnly());
+        return new(units.Where(unit => unit != null).ToArray(), omissions.AsReadOnly());
     }
     public LogicalDialogueUnit? ResolveCandidate(SemanticRecallCandidate candidate)
     {
@@ -266,8 +375,7 @@ internal sealed class LogicalDialogueCatalog
         }
         if (candidate.Kind != "utterance") return null;
         var rawUnit = FindByEvent(candidate.EventId);
-        var row = rawUnit?.Members.FirstOrDefault(t => t.EventId == candidate.EventId);
-        return row != null && MemoryStore.SemanticCandidateMatches(candidate, row) ? rawUnit : null;
+        return rawUnit?.MatchesRaw(candidate) == true ? rawUnit : null;
     }
 }
 

@@ -14,7 +14,9 @@ namespace LilithBridge;
 internal enum ChatAttachmentKind
 {
     Image,
-    TextFile
+    TextFile,
+    Manuscript,
+    Delivered
 }
 
 internal enum DropHandlingKind
@@ -27,6 +29,10 @@ internal enum DropHandlingKind
 internal sealed class PendingChatAttachment
 {
     public ChatAttachmentKind Kind { get; init; }
+    internal DeliveryReference? Delivery { get; init; }
+    internal ManuscriptReference? PageReference { get; init; }
+    internal int PageRevision { get; init; }
+    internal bool WholePage { get; init; }
     public string DisplayName { get; init; } = "";
     public string FilePath { get; init; } = "";
     public long ByteSize { get; init; }
@@ -37,6 +43,9 @@ internal sealed class PendingChatAttachment
     {
         get
         {
+            if (Kind == ChatAttachmentKind.Delivered) return "[指向] " + DisplayName;
+            if (Kind == ChatAttachmentKind.Manuscript)
+                return (WholePage ? "[整篇] " : "[选段] ") + DisplayName + " · 第 " + PageRevision + " 版";
             if (Kind == ChatAttachmentKind.Image)
             {
                 string dims = Image is { Width: > 0, Height: > 0 } ? $" {Image.Width}×{Image.Height}" : "";

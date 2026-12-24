@@ -332,11 +332,12 @@ internal sealed partial class BridgeController
         // to the same interruption. Close its delivery record before display so
         // the unseen tail can never arrive late.
         CancelQueuedReply(reason);
-        if (_config.TtsInterruptOnPlayerInput || !string.Equals(reason, "input_submit", StringComparison.OrdinalIgnoreCase))
+        // Shutdown disposes audio and clears actions once, after closing the receipts.
+        if (!_endingSession && (_config.TtsInterruptOnPlayerInput || !string.Equals(reason, "input_submit", StringComparison.OrdinalIgnoreCase)))
             CancelTtsSpeech(reason);
         if (!_aiSpeechActive && !NativeBubblePresenter.HasPendingReply && !_temporaryNativeEntry)
             return;
-        if (_config.SensoryEnabled && (_aiSpeechActive || NativeBubblePresenter.HasPendingReply)
+        if (!_endingSession && _config.SensoryEnabled && (_aiSpeechActive || NativeBubblePresenter.HasPendingReply)
             && !string.Equals(reason, "sleep", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(reason, "input_submit", StringComparison.OrdinalIgnoreCase))
         {
@@ -344,10 +345,14 @@ internal sealed partial class BridgeController
         }
         _aiSpeechActive = false;
         NativeBubblePresenter.ClearPending("cancelled", reason);
-        try { DialogueManager.instance?.ForceEndDialogue(); }
-        catch { /* The native bubble may already be gone. */ }
-        ActionExecutor.Clear();
-        NativeEventLog.Trace("ai.speech_cancelled", "mod", reason == "sleep" ? "system" : "player",
+        if (!_endingSession)
+        {
+            try { DialogueManager.instance?.ForceEndDialogue(); }
+            catch { /* The native bubble may already be gone. */ }
+            ActionExecutor.Clear();
+        }
+        NativeEventLog.Trace("ai.speech_cancelled", "mod", reason is "sleep" or "session_end" ? "system" : "player",
+            reason == "session_end" ? "AI delivery stopped at session end" :
             reason == "sleep" ? "AI delivery stopped for sleep" : "AI bubble interrupted by player",
             "reason=" + reason);
     }
@@ -406,7 +411,7 @@ internal sealed partial class BridgeController
         if (reply?.NativeLinkage is { } native)
         {
             native.Shown = true;
-            if (!native.EffectsApplied && !reply.IsLocalFallback && NativeLinkageAllows(reply)
+            if (!_endingSession && !native.EffectsApplied && !reply.IsLocalFallback && NativeLinkageAllows(reply)
                 && reply.TryMarkDisplayEffectsApplied())
             {
                 reply.TryUseSelection(() =>
@@ -422,7 +427,7 @@ internal sealed partial class BridgeController
         else if (reply != null)
         {
             CancelNativeLinkage("other_speech_shown");
-            if (!reply.IsAfterbeat && !reply.IsLocalFallback && reply.Error.Length == 0
+            if (!_endingSession && !reply.IsAfterbeat && !reply.IsLocalFallback && reply.Error.Length == 0
                 && NativeLinkageAllows(reply) && reply.TryMarkDisplayEffectsApplied())
             {
                 reply.TryUseSelection(() =>
@@ -443,8 +448,7 @@ internal sealed partial class BridgeController
             int rawChunkIndex = reply.IsAfterbeat ? reply.AfterbeatChunkOffset + chunkIndex : chunkIndex;
             MemoryTurn? turn = reply.DialogueRequest?.WorkPrototype != null
                 ? TemporaryExpressionMemoryPolicy.ArchiveFinalBubble(_memory, reply, text, chunkIndex)
-                : _memory.AddHistory("assistant", text, rawRequestId + ":" + rawChunkIndex,
-                    sourceEventId: reply.SourceUserEventId, isLocalFallback: reply.IsLocalFallback,
+                : _memory.AddDisplayedReply(reply, text, rawRequestId + ":" + rawChunkIndex,
                     preserveDisplayedText: reply.PreservePublicLineBreaks);
             RecordGeneratedPublicDisplay(reply, turn, chunkIndex, text);
             if (turn != null)
@@ -471,7 +475,7 @@ internal sealed partial class BridgeController
         NativeEventLog.Trace("ai.speech_start", "mod", "lilith", "AI bubble speaking",
             "request_id=" + reply?.RequestId + ";attempt_id=" + reply?.Response.AttemptId
             + ";chunk=" + chunkIndex + ";last_chunk=" + lastChunk);
-        SpeakTtsForBubble(text, reply, chunkIndex);
+        if (!_endingSession) SpeakTtsForBubble(text, reply, chunkIndex);
     }
 
     [HideFromIl2Cpp]
@@ -486,7 +490,7 @@ internal sealed partial class BridgeController
         {
             _aiSpeechActive = false;
             _lastAiSpeechEndAt = RuntimeClock();
-            CancelTtsSpeech("delivery_" + outcome);
+            if (!_endingSession) CancelTtsSpeech("delivery_" + outcome);
         }
         if (outcome == "completed" && reply.DialogueRequest != null)
         {
@@ -507,11 +511,14 @@ internal sealed partial class BridgeController
             if (!reply.IsAfterbeat)
             {
                 _memory.ThoughtLedger.Record(reply);
+                if (outcome == "completed" && !reply.IsProactiveTurn && reply.Error.Length == 0
+                    && reply.DialogueRequest is { PublicExpressionCarrySources.Length: > 0 } owner)
+                    _temporaryExpressions.SettleRecoveredDrafts(owner.PublicExpressionCarrySources);
                 if (reply.DialogueRequest is { CarriedTemporaryOperationIds.Length: > 0 } deliveredReq)
                     _temporaryExpressions.RetireDeliveredCarry(deliveredReq.CarriedTemporaryOperationIds);
-                if (outcome == "completed" && reply.Afterbeat is { Text.Length: > 0 } afterbeatPlan)
+                if (!_endingSession && outcome == "completed" && reply.Afterbeat is { Text.Length: > 0 } afterbeatPlan)
                     TryStageAfterbeat(reply, afterbeatPlan, reply.Delivery.ShownChunks.Count);
-                if (outcome == "completed" && reply.DialogueRequest?.StagedChoicePlan != null)
+                if (!_endingSession && outcome == "completed" && reply.DialogueRequest?.StagedChoicePlan != null)
                     TryPresentStagedChoices(reply, waitForLineDone: _aiSpeechActive || NativeBubblePresenter.HasPendingReply);
             }
         }
@@ -568,7 +575,7 @@ internal sealed partial class BridgeController
             + ";delivered_chars=" + reply.DeliveredText.Length
             + ";shown_chunks=" + (delivery?.ShownChunks.Count ?? 0)
             + ";abandoned_chunks=" + (delivery?.AbandonedChunks ?? 0));
-        if (!reply.IsMemoryOperation && !reply.SkipNaturalMemory && !reply.IsLocalFallback)
+        if (!_endingSession && !reply.IsMemoryOperation && !reply.SkipNaturalMemory && !reply.IsLocalFallback)
             TryScheduleAutonomousMemoryExtraction(reply);
         if (!reply.IsMemoryOperation && !reply.IsLocalFallback && reply.Error.Length == 0
             && reply.DialogueRequest is { } deliveredRequest)

@@ -159,7 +159,7 @@ def main() -> int:
     p.add_argument(
         "--data-root",
         type=Path,
-        default=Path(r"C:\Users\gtxpz\Desktop\PrjL\The NOexistenceN of Lilith\LilithBridgeData"),
+        default=Path(r".\example-game\LilithBridgeData"),
     )
     p.add_argument("--tts-model-name", type=str, default="qwen3-tts-12hz-1.7b-lilith-e6-s07-q8_0.gguf")
     p.add_argument("--out-dir", type=Path, required=True)

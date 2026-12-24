@@ -1,0 +1,370 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>末班船 · 失物招领处</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101821;color:#ffedc7;font:15px "Microsoft YaHei",sans-serif;user-select:none}button{font:inherit;color:inherit;border:none;background:none;cursor:pointer;transition:filter .2s,translate .2s}button:hover:enabled{filter:brightness(1.2);translate:0 -2px}button:focus-visible{outline:2px solid #fc9}button:disabled{cursor:default}
+main{position:relative;isolation:isolate;overflow:hidden;margin:auto;width:min(100%,960px);min-height:max(660px,100vh);background:repeating-linear-gradient(177deg,#421e1900 1px,#ffcc870a 2px,transparent 4px),linear-gradient(#3a2626 275px,#965132 280px,#5c3226 460px,#26191d 510px)}
+canvas{width:100%;height:308px;position:absolute;z-index:-2}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:6px}header{padding:15px 4% 0 18%;text-shadow:0 2px 3px #152335}h1{font:700 23px KaiTi,serif;letter-spacing:.12em;margin:0}small{font:12px "Microsoft YaHei";letter-spacing:1px;color:#fed28f}header button,footer button,.action{background:#19212be6;border:1px solid #ce9e61;padding:8px 14px;border-radius:3px;color:#ffdea2}
+#board{margin:218px 5% 0;display:flex;align-items:center;min-height:154px;gap:3%}
+.paper{color:#392421;background:repeating-linear-gradient(#0000 0 26px,#9a612425 26px 27px),linear-gradient(115deg,#f6ddae,#fff0cc 70%,#deb57e);box-shadow:0 6px 7px #1e0e0eb0,0 0 20px #b9763166 inset;padding:16px 24px;overflow-wrap:anywhere;white-space:pre-line;line-height:1.8}
+#note{width:68%;transform:rotate(-1.5deg);position:relative;font:600 18px/27px KaiTi,serif;min-height:142px}#note:before{content:"";position:absolute;width:72px;height:22px;background:#e8b85c99;top:-10px;left:40%;transform:rotate(5deg)}
+.cap{font:700 13px/27px "Microsoft YaHei";color:#954121;letter-spacing:2px;margin-bottom:4px}
+#tray{flex:1;text-align:center}#item{width:130px;height:104px;touch-action:none;cursor:grab;position:relative;z-index:3;filter:drop-shadow(2px 7px 4px #210d0dbb)}#item svg,.mini svg{width:100%;height:100%;overflow:visible}#item.grab{cursor:grabbing;transition:none;translate:none;filter:drop-shadow(6px 16px 5px #210d0d77);pointer-events:auto}
+#hint{font-size:13px;text-shadow:0 1px 3px #220e0a}
+#slots{display:flex;gap:8px;padding:11px 3% 15px;background:linear-gradient(#48201d,#28181b);border-top:6px ridge #9f6142;border-bottom:6px groove #6d3a2a;margin-top:12px}
+.slot{flex:1;position:relative;padding:12px 4px;min-height:101px;box-shadow:0 0 0 3px #241214,0 5px 5px #170f10, inset 0 1px #ffdb97,inset 0 -5px #331912;background:repeating-linear-gradient(2deg,transparent 2px,#3d171724 3px,transparent 5px),linear-gradient(#a25b38,#613325);border:2px solid #633326}
+.slot b{display:inline-block;color:#41251b;font:700 17px KaiTi,serif;background:#f4d799;box-shadow:0 0 0 3px #ab7236,0 0 0 5px #46261d;padding:3px 10px;margin-bottom:10px}.slot:after{content:"";display:block;background:linear-gradient(#ffda90,#a56c36 40%,#5c341c 70%,#c99759);margin:8px auto 0;width:53px;height:11px;box-shadow:0 4px 4px #291510;border-radius:9px 9px 3px 3px}
+.slot.hot,.slot:hover:enabled{translate:0 6px;box-shadow:0 -10px 0 #1d1011,0 0 0 2px #ffc673}.slot span{display:block;font-size:13px}.slot.chosen{border-color:#f6cc76}
+footer{padding:13px 4%;font:16px KaiTi;color:#e7bd84}footer button{font:14px "Microsoft YaHei"}#rule{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1;text-align:left}
+dialog{position:fixed;width:min(91%,510px);max-height:86vh;overflow:auto;border:5px double #88502f}dialog::backdrop{background:#0b1018aa}dialog h2{font:700 23px KaiTi;margin:8px 0}.entry{border-top:1px dashed #95512b;padding:12px 0;white-space:pre-line}.mini{width:66px;height:48px;float:right}.action{margin:3px;background:#64351f}.green{background:#224340}#quote{font:16px/1.6 KaiTi;padding:9px 5%;white-space:pre-line;overflow-wrap:anywhere;background:#201c23;color:#ffe1a7;border-top:1px solid #9d6241}#quote:empty{display:none}#quote button{font:14px "Microsoft YaHei"}#sign{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;padding:8px 3%}#sign:empty{display:none}
+@media(max-width:580px){h1{font-size:17px;letter-spacing:0}header{padding-left:15%;padding-right:2%}header button{padding:6px}small{font-size:11px;letter-spacing:0}#board{margin:211px 3% 0;gap:1%}#note{font-size:16px;padding:12px}#item{width:94px;height:88px}.slot b{font-size:15px;padding:3px}.slot span,#hint{font-size:12px}#slots{padding:10px 2%}.paper{padding:12px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+#quote .cap{color:#dfbe90;font-size:12px;letter-spacing:0;line-height:17px;margin:0}
+#slots:empty{display:none}
+main.settled{background-position:0 -125px}
+main.settled canvas{top:-125px}
+main.done{background-position:0 -75px}
+main.settled .slot span:first-child{margin-bottom:8px;color:#ffecbd;font-size:12px}
+main.settled .slot{padding-top:6px}
+main.done #sign{padding:16px 3%}
+#rule.replaced{background:#e9cea1;color:#4e261b;font-weight:bold;box-shadow:inset 0 0 0 3px #9b663e}
+#rule.replaced:before{content:"✎  "}
+main.settled header{height:53px;padding:4px 4%;background:linear-gradient(#0c192dec,#0e1b30a8);position:relative}
+main.settled #board{margin-top:101px}
+main.settled #quote{padding:7px 4%;font-size:16px;line-height:23px}
+main.done canvas{top:-75px}
+main.done #board{margin-top:151px}
+main.done #item{transform:rotate(5deg)}
+main.done #item:after{content:"已 结";position:absolute;bottom:6px;right:10px;font:700 18px KaiTi;color:#b83f29;border:3px double currentColor;padding:3px;transform:rotate(-18deg);background:#f6d999e6}
+main.done #sign{border-top:4px ridge #9f6142;background:#472723}
+@media(max-width:580px){
+ header{padding-left:13%;height:68px}h1{font-size:16px}
+ header button{font-size:13px;flex-shrink:0}
+ #quote{padding:8px 3%}.slot{padding:9px 2px}
+ .cap{letter-spacing:0;line-height:1.45}#note{line-height:1.55}
+ main.settled header{height:60px}
+ main.settled #board{margin-top:95px}
+ main.done #board{margin-top:145px}
+ #tray{max-width:34%}
+}
+</style>
+<main><canvas width="1520" height="616"></canvas><header><div><h1>末班船 · 失物招领处</h1><small id="clock"></small></div><button id="book">翻收据</button></header>
+<section id="board"><div id="note" class="paper"><div class="cap" id="who"></div><div id="story"></div></div><div id="tray"><button id="item" aria-label="查看失物"></button><div id="hint"></div></div></section>
+<div id="quote" aria-live="polite"></div><div id="slots"></div><div id="sign"></div>
+<footer><button id="rule"></button><button id="sound">听雨 ♫</button></footer>
+<dialog class="paper"><div class="row"><h2 id="title"></h2><button class="action" id="close">合上</button></div><div id="inside"></div></dialog>
+</main>
+<script>
+'use strict';
+const demo=false;
+const $=id=>document.getElementById(id), q=$('quote'),slots=$('slots'),sign=$('sign'),item=$('item'),modal=document.querySelector('dialog');
+const limit=(s,n)=>String(s||'').slice(0,n).replace(/[\uD800-\uDBFF]$/,'').trim();
+let rule='只收丢了的，不收不要的。\n不问你丢了多久，也不问是不是你自己弄丢的。\n来取的时候凭你记得的样子来拿，不凭编号。';
+const motion=!matchMedia('(prefers-reduced-motion:reduce)').matches;
+const canvas=document.querySelector('canvas'),c=canvas.getContext('2d'),bg=document.createElement('canvas');bg.width=1520;bg.height=616;
+let g=bg.getContext('2d'),seed=92;
+function rnd(){seed=(seed*16807)%2147483647;return seed/2147483647}
+function box(x,y,w,h,f){g.fillStyle=f;g.fillRect(x,y,w,h)}
+function disc(x,y,r,f){g.fillStyle=f;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+function glow(x,y,r,f){let k=g.createRadialGradient(x,y,0,x,y,r);k.addColorStop(0,f);k.addColorStop(1,'transparent');disc(x,y,r,k)}
+function shape(f,...p){g.fillStyle=f;g.beginPath();for(let i=0;i<p.length;i+=2)g.lineTo(p[i],p[i+1]);g.closePath();g.fill()}
+function line(x,y,u,v,f,w=1){g.strokeStyle=f;g.lineWidth=w;g.beginPath();g.moveTo(x,y);g.lineTo(u,v);g.stroke()}
+function grad(y,h,a,b){let k=g.createLinearGradient(0,y,0,h);k.addColorStop(0,a);k.addColorStop(1,b);return k}
+g.scale(2,2);
+box(0,0,760,183,grad(0,180,'#0d192e','#66979d'));
+for(let n=0;n<3;n++){
+ for(let i=0;i<760;i+=2){let h=95+n*26+14*Math.sin(i/49+n)+16*Math.sin(i/81)+rnd()*6;box(i,h,2,180-h,['#45647a','#38596a','#244655'][n])}
+}
+for(let x=0;x<760;){let w=10+rnd()*22,y=126+rnd()*42,f=rnd()<.4?'#163142':'#1c3849';if(x<348||x>605){box(x,y,w,180-y,f);shape(f,x-3,y,x+w*.65,y-rnd()*17,x+w+2,y);for(let k=x+3;k<x+w-3;k+=6)for(let j=y+5;j<175;j+=8)if(rnd()<.32){box(k,j,3,4,'#efb46b');glow(k,j,10,'#ffbb6444')}}x+=w}
+box(0,180,760,110,grad(180,278,'#43717a','#102537'));
+for(let i=0;i<1200;i++)box(rnd()*760,180+rnd()*104,rnd()*31,.2+rnd()*1.3,rnd()<.4?'#c1edef33':'#05162455');
+for(let x of [92,310,437,490,670])for(let i=0;i<54;i++){let y=rnd()*90;box(x+(rnd()-.5)*(18+y*.5),180+y,rnd()*14,1,'#ffbd795f')}
+shape('#cfbf99',655,161,664,90,677,90,686,161);shape('#904536',660,127,662,111,680,111,682,127);
+box(659,84,23,8,'#152b3b');box(663,73,15,11,'#ffdb8e');shape('#182a36',658,73,670,63,684,73);line(670,64,670,52,'#152a33',2);glow(670,78,45,'#ffe48dbc');
+shape('#ffe7aa30',665,75,364,117,355,161,665,81);
+shape('#112b37',586,182,626,159,649,158,680,145,709,160,760,142,760,182);
+for(let i=0;i<23000;i++)box(rnd()*760,rnd()*280,1.1,1.1,rnd()<.5?'#1538491f':'#fff4bf19');
+g=c;g.scale(2,2);
+function ferry(t){
+ const drift=leaving?Math.min(1,Math.max(0,(t-leaving)/10)):0;
+ g.save();g.translate(361+Math.sin(t*.19)*16+drift*drift*420,148+Math.sin(t)*2-drift*12);g.scale(1+(ratio-1)*.32,1-(ratio-1)*.18);g.rotate(Math.sin(t*.6)*.017);
+ shape('#101e2c',-27,26,167,26,147,49,-5,49);shape('#b15137',-10,43,151,43,146,48,-6,48);
+ box(9,1,136,28,'#bac3af');box(1,-4,149,6,'#18283a');box(36,-24,69,20,'#8babab');box(32,-28,80,5,'#1a3041');
+ box(115,-39,16,35,'#243342');box(115,-34,16,9,'#b44b35');
+ for(let i=0;i<9;i++){box(15+14*i,6,10,13,i==3?'#274559':'#ffd086');glow(21+14*i,13,20,'#ffbf6c44')}
+ for(let i=0;i<4;i++)box(41+i*16,-20,11,12,'#ffcc78');
+ line(62,-27,62,-61,'#182131',2);shape('#c64f32',62,-60,40,-55+Math.sin(t*2)*3,62,-49);line(62,-54,145,-4,'#243544');line(62,-54,0,-4,'#243544');
+ for(let i=0;i<4;i++){disc(13+i*39,31,6,'#080e18');disc(13+i*39,31,3,'#50444a')}
+ box(-11,49,157,1,'#d5e5db');g.restore()
+}
+function lamp(){
+ g.save();g.translate(81,0);g.scale(1+(ratio-1)*.7,1);g.translate(-81,0);line(81,0,81,79,'#191a22',5);disc(81,78,11,'#281c19');glow(81,136,118,'#ffaf52aa');
+ shape('#2b1c1b',45,110,66,80,95,80,119,110,114,118,109,172,53,172,49,115);
+ shape('#ffb240',54,112,108,112,103,161,60,161);box(71,114,20,46,'#fff8b7');glow(80,138,60,'#fff396c9');
+ for(let x of [65,95])line(x,112,x,165,'#643826',3);line(45,109,119,109,'#c17e43',3);box(48,167,67,7,'#1d191c');g.restore();
+}
+
+function guest(t){
+ const coat=['#d5853a','#4d8084','#bc5340','#796392','#447889','#ab5b47'][guestId],light=['#ffd178','#8dbfb4','#ff9167','#c19fd1','#81b3cc','#ea9674'][guestId];
+ const zoom=stage.classList.contains('done') ? .90 : stage.classList.contains('settled') ? .66 : 1;
+ g.save();g.translate(233-30*(ratio-1),274-82*zoom+Math.sin(t*1.5)*2);g.scale(ratio*zoom,zoom);
+ shape('#121d2a',-82,88,-71,41,-39,18,-46,-40,-32,-67,3,-79,39,-56,51,-1,47,21,77,39,89,88);
+ shape(coat,-80,88,-68,45,-28,19,30,21,69,43,85,87);
+ shape(light,-80,88,-67,45,-28,22,-46,48,-52,85);
+ shape(light,-39,21,-48,-31,-38,-62,-14,-79,15,-79,38,-60,48,-30,42,22,13,43,-12,44);
+ shape(coat,-35,23,-41,-26,-32,-59,-9,-74,13,-76,36,-59,46,-27,41,22,13,43,-12,44);
+ disc(1,-16,36,'#162131');box(-35,-15,72,35,'#162131');
+ shape('#e2aa7a',-23,-14,-6,-33,-3,-14,10,-26,28,-13,22,10,5,21,-13,13);
+ shape('#152231',-35,-10,-19,-31,2,-44,29,-27,34,-11,11,-23,3,-10,-7,-27,-22,-6);
+ for(let x of [-10,12]){disc(x,-3,2.5,'#282029');line(x-6,4,x+6,5,'#c77259',3)}
+ shape('#422a2c',-42,21,-9,17,9,25,43,14,34,40,11,47,30,83,6,87,-5,48,-33,39);
+ shape('#974134',-40,20,8,28,40,15,33,29,4,40,-32,35);
+ if(guestId%3==1){box(-53,-46,106,11,'#142637');shape('#172938',-39,-44,-50,-71,3,-83,48,-70,37,-44);disc(2,-60,6,'#ce9b58')}
+ if(guestId%3==2){disc(0,-79,12,light);box(-47,-55,92,19,light);for(let x of [-10,12]){disc(x,-3,10,'#523831');disc(x,-3,8,'#e6b282');disc(x,-3,2,'#1b2130')}}
+ for(let x of [-47,50]){disc(x,76,13,'#efb780');line(x-6,73,x-5,81,'#ad7350',1.5);line(x,73,x+1,81,'#ad7350',1.5)}
+ g.restore()
+}
+let guestId=0,marks=[],last=-90,ratio=1,leaving=0;
+new ResizeObserver(()=>{ratio=Math.min(1.8,760/canvas.clientWidth);if(!motion){last=-90;draw()}}).observe(canvas);
+function draw(ms=0){
+ if(motion)requestAnimationFrame(draw);
+ if(ms-last<49)return;last=ms;let t=ms/1000;
+ g.drawImage(bg,0,0,760,308);ferry(t);
+ for(let i=0;i<100;i++){let x=(i*131)%760;box(x+Math.sin(t+i)*6,194+i*37%82,6+i%17,1,'#a7dde74a')}
+ for(let i=0;i<150;i++){let y=(i*173+t*(186+i%5*40))%290,x=(i*43-y*.22+760)%760;line(x,y,x-3,y+13,'#d5f1fc44',.8)}
+ box(0,0,760,73,grad(0,73,'#0d1626af','#0d162600'));
+ for(let x of [0,741]){box(x,0,19,288,'#231e26');box(x+4,0,3,288,'#684437')}
+ box(0,249,760,14,'#27202a');box(0,248,760,3,'#ae7244');lamp();guest(t);
+ box(0,274,760,34,grad(274,308,'#cc8150','#8c4a30'));box(0,281,760,3,'#643421');
+ marks.slice(-5).forEach(({end,id},i)=>{let x=425+i*59;g.save();g.translate(x,270);g.rotate(-.11+i*.04);if(end==0){box(-14,-34,29,37,'#edcf98');box(-12,-31,25,4,'#ac4c33');disc(3,-14,5,'#c56841')}else if(end==1){shape('#ffebb9',-25,-15,-10,2,12,2,23,-15);shape('#ffe7b0',-12,-16,3,-31,10,-16);line(-25,-15,10,1,'#ae8152')}else{box(-13,-25,26,27,'#78a7a3');box(-7,-34,14,10,'#719898');box(-8,-36,16,4,'#c6945c');glow(0,-13,19,'#ffda77');disc(0,-12,4,'#fff3bc')}g.restore()})
+}
+const art=[
+'<path fill="#ffefcb" d="M11 13L105 6 111 74 97 88 17 94Z"/><path fill="#d8b98b" d="M111 74L96 75 97 88Z"/><path d="M59 10L63 90M14 52L108 46" stroke="#d8b98b"/>',
+'<path fill="#af7136" d="M20 69Q37 63 35 38Q36 13 60 13Q85 13 86 40Q86 62 101 69Z"/><circle cx="60" cy="74" r="9" fill="#ebb95c"/><ellipse cx="60" cy="68" rx="41" ry="6" fill="#583429"/><path d="M43 50Q43 23 56 22" stroke="#ffe6a1" stroke-width="7" fill="none"/>',
+'<path fill="#b6dfcf" d="M13 22H92V34Q127 29 110 59L84 70Q66 92 29 77Q13 66 13 22"/><ellipse cx="53" cy="23" rx="40" ry="10" fill="#51352f"/><path stroke="#4e898d" d="M19 51H90M22 58H88" stroke-width="5"/>',
+'<path fill="#d76043" d="M6 35L93 10 110 66 23 89Z"/><path fill="#ffe4a8" d="M9 36L60 56 92 12Z"/><circle cx="61" cy="53" r="10" fill="#a63729"/>',
+'<g stroke="#fdcf77" stroke-width="9" fill="none"><circle cx="33" cy="35" r="20"/><path d="M48 48L105 79M77 65L69 81M91 72L84 88"/></g>',
+'<circle cx="60" cy="50" r="43" fill="#c0864c"/><circle cx="60" cy="50" r="37" fill="#ffe6ab"/><path d="M60 16V50L82 58" stroke="#5e3724" stroke-width="5" fill="none"/>'
+];
+function icon(node,id){const pic=new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 100">'+art[id]+'</svg>','image/svg+xml');node.replaceChildren(document.importNode(pic.documentElement,true))}
+const cases=[
+['黄雨衣','以前的名字','她往桌上搁了一张白纸，说，我丢了我以前的名字。好不容易才丢掉的。有人来找，千万别还。','白纸透着灯光。背面有一行用指甲压出来的小字。\n\n「我自己来找也一样。」',
+['压进木箱','只收下白纸','木箱里多了一页空白。她走到跳板上，试着喊了一声自己的新名字。'],
+['折成船','让旧名字漂远','小船下水的那一刻，岸上有人叫她。她没回头。'],
+['封进瓶','等她亲自改口','瓶塞上留了半个指印。她问，明天的我算别人吗？']],
+['引水员','一声晚安','他解下船铃。海雾吞掉了女儿昨晚的那声晚安。他想在出海的时候听，又怕用过一回就没了。','铃舌裹着一层毛线，绕了七圈。\n\n松开一点就听得见小小的呼吸。',
+['锁进箱','留给靠岸那天','他在木箱外敲了两下。里面也响了两下。'],
+['放出海','今晚就听','船灯一盏接一盏地灭了。整条河睡得很香。'],
+['收回声','每夜分一点','第一晚分给他的是「晚」。他笑着说，那我明天再来。']],
+['茶摊婆婆','空出来的座位','她端着两人份的热茶。老搭档走后，座位也跟着不见了。今天有人想坐，她还没想好。','杯底刻着两道短线。茶水早就过了第二道。\n\n一个湿漉漉的旅客正站在棚外。',
+['摆回去','替老搭档留座','雨停之前，她和那个旅客站着分完了茶。'],
+['拆了椅','让旅客坐木板','木板够两个人坐。她又给自己添了半杯。'],
+['收一角','留半边给新人','旅客只敢坐一半。直到婆婆把糖罐放在空着的另一半。']],
+['邮差','没寄出的道歉','信封里装着一句迟了十年的对不起。收信人上船前，特地嘱咐别再给他送信。','邮票没贴牢，下面还藏着一枚。\n\n原来连回信的邮资也付了。',
+['退回去','让写信人收着','信封回到邮差手里。他说，那我就拆了。'],
+['折成船','送到船边就停','收信人看着小船撞了三下舷，伸手推开了它。'],
+['只封信','把邮票送出去','邮票第二天就用掉了。寄回来的是一张空白明信片。']],
+['锁匠','回家的路','钥匙还在，老街却拆了。他说哪扇门都能开也行，先让我闻一闻家里的饭香。','钥匙柄上有一颗干了的米粒。\n\n有人在背面刻了「后厨」。',
+['挂上墙','等原来的门','锁匠每天傍晚都来等门。今天他带了碗筷。'],
+['借给船','开渡轮的厨房','船上的厨子把他留下来削土豆。他一口气削了两筐。'],
+['装一瓶','带走一口热气','瓶口凝了一滴水。他蘸了一点尝，说，少放了盐。']],
+['钟表匠','多出来的一分钟','她从坏掉的表里抖出一分钟。她想送给昨天差一步没赶上船的人，可那两个人已经在码头聊了一夜。','秒针在往回走。\n\n码头只剩两只并排放着的空茶杯。',
+['留给明天','等下个迟到的人','明天迟到的人是船长。谁都没发现。'],
+['拨回去','让他们赶上船','两人各上了一条船。隔着水面，他们同时朝对方挥手。'],
+['封起来','让这一夜长一点','码头上多出一分钟安静。有人轻轻碰了一下杯。']]
+];
+const again=[
+['她回来了。木箱里那一页空白，能借她画张新名片吗？','纸船绕了港口一圈又回来。她说，能把它改成一张新名片吗？','她带着另一半指印来了。她想把瓶里的名字取出来，改成一张名片。'],
+['他来开木箱，里面多了一声早安。女儿已经出海，该留哪一声？','整条河都听过那声晚安了。今天他带着一声早安，说想交换。','他来拿剩下的「安」。瓶里却传出一声早安。要换吗？']
+];
+const returns=[
+[['压回箱','仍照昨天的约定','她把柜台的地址印在了手上。明天我还来。'],['借张纸','让她写新名片','名片上只画了一只黄鸟。她递过来，说，这是我。'],['封旧名','另给一张新纸','她把新名片贴在瓶子外面。第一次，两个名字挨得这么近。']],
+[['留晚安','把早安还给他','他把早安喊给了海上的女儿。'],['换早安','送晚安出海','铃声追着女儿的船跑了好远。'],['装一起','让它们作伴','瓶子里有了白天和黑夜。']]
+];
+
+const stage=document.querySelector('main');
+let phase='start',ticket,who,story,detail,opts,night=1,turn=0,sequence=[0,1,2,3,6,4,7,5],deal=0;
+let partner=demo?'轮班纸偶':'莉莉丝',received=false;
+window.addEventListener('ferry-open',ev=>{
+ if(!received&&!turn&&phase==='start'&&typeof ev.detail==='string'&&limit(ev.detail,240)){
+ received=true;rule=limit(ev.detail,240);boardRule()}
+});
+function add(el,txt,fn,id,cls='action'){
+ const n=document.createElement(fn?'button':'div');n.textContent=txt;if(fn)n.onclick=fn;if(id)n.id=id;n.className=cls;el.append(n);return n
+}
+const inside=$('inside');
+function popup(title,txt){
+ $('title').textContent=title;inside.textContent=txt;modal.showModal();modal.scrollTop=0
+}
+$('close').onclick=()=>modal.close();
+function boardRule(){$('rule').classList.toggle('replaced',marks.some(m=>m.posted));$('rule').textContent='门上写着　'+rule.split('\n')[0]+'　›'}
+$('rule').onclick=()=>popup('门上的店规',rule);
+function receipt(r){
+ return '末班船 · 第'+r.night+'夜 第'+r.seat+'客　'+r.who+'\n进门时的店规\n'+r.before+'\n'+r.story+'\n玩家先选了'+r.mine+'\n'+partner+(r.theirs?'选了'+r.theirs:'没有落笔')+(r.line?'\n'+r.line:'')+'\n最后'+r.result+'\n'+r.outcome+'\n'+(r.posted?'送客时换了店规':'送客时沿用原店规')+'\n下回开门\n'+r.after
+}
+function seal(r,b){
+ if(r.saving||r.saved)return;
+ r.saving=true;b.disabled=true;b.textContent='封口中…';
+ if(ticket===r&&$('post'))$('post').disabled=true;
+ Promise.resolve().then(()=>window.lilithStage.keep(receipt(r))).then(v=>{r.saved=!!v?.ok}).catch(()=>{}).finally(()=>{
+ r.saving=false;
+ if(ticket===r&&$('post'))$('post').disabled=!!r.saved;
+ b.textContent=r.saved?'已收进信封':'未存下 · 再试';b.disabled=!!r.saved;if(r.saved&&ticket===r&&$('keep')){$('keep').disabled=true;$('keep').textContent='已收进信封'}
+ })
+}
+function keep(el,r,id){
+ if(demo)return;
+ const b=add(el,r.saved?'已收进信封':'收进信封',()=>seal(r,b),id);b.disabled=!!r.saved
+}
+$('book').onclick=()=>{
+ popup('值夜收据',marks.length?'':'柜台还空着。');
+ if(!demo&&window.lilithStage?.cards)add(inside,'翻旧票',async()=>{
+ popup('以前封存的收据','翻找中…');
+ try{
+ const old=await window.lilithStage.cards();if($('title').textContent!=='以前封存的收据')return;
+ const records=Array.isArray(old)?old:old?.cards||[];inside.textContent=records.length?'':'没有旧票。';
+ for(const card of records){
+ const e=add(inside,card.text,null,null,'entry');
+ const parts=String(card.text).split('\n下回开门\n');
+ if(!turn&&phase==='start'&&parts.length>1&&limit(parts.at(-1),240))add(e,'挂上这张店规',()=>{received=true;rule=limit(parts.at(-1),240);boardRule();modal.close()});
+ if(window.lilithStage.discard){const b=add(e,'移除',async()=>{
+ if(b.textContent==='移除'){b.textContent='确认移除这张票';return}
+ try{const v=await window.lilithStage.discard(card.id);if(v===true||v?.ok||Array.isArray(v?.cards))e.remove();else b.textContent='未移除，重试'}catch{b.textContent='未移除，重试'}
+ })}
+ }
+ }catch{inside.textContent='暂时取不到旧票。'}
+ });
+ for(const r of [...marks].reverse()){
+ const e=add(inside,'',null,null,'entry');icon(add(e,'',null,null,'mini'),r.id);add(e,receipt(r),null,null,'');if(r!==ticket||phase!=='done')keep(e,r)
+ }
+};
+let audio,rain;
+$('sound').onclick=()=>{
+ if(!audio){
+ audio=new AudioContext();const b=audio.createBuffer(1,audio.sampleRate*4,audio.sampleRate),d=b.getChannelData(0);let h=0;
+ for(let i=0;i<d.length;i++)d[i]=h=.92*h+.08*(Math.random()*2-1);
+ const src=audio.createBufferSource();src.buffer=b;src.loop=true;rain=audio.createGain();rain.gain.value=.32;src.connect(rain).connect(audio.destination);src.start()
+ }else if(audio.state==='running')audio.suspend();else audio.resume();
+ $('sound').textContent=$('sound').textContent==='听雨 ♫'?'静音 ×':'听雨 ♫'
+};
+function chime(k){
+ if(audio?.state!=='running')return;
+ const o=audio.createOscillator(),vol=audio.createGain();o.frequency.value=[392,494,587][k];vol.gain.value=.07;vol.gain.exponentialRampToValueAtTime(.0001,audio.currentTime+.7);o.connect(vol).connect(audio.destination);o.start();o.stop(audio.currentTime+.7)
+}
+function tag(i){return opts[i][0]+'，'+opts[i][1]}
+function drawers(final=false){
+ slots.replaceChildren();opts.forEach(([a,b],i)=>{
+ const button=add(slots,'',()=>final?finish(i):pick(i),null,'slot');const main=document.createElement('b');main.textContent=a;button.append(main);
+ const sub=document.createElement('span');sub.textContent=b;button.append(sub);
+ if(final){
+ const label=[ticket.a===i?'你':'',ticket.b===i?partner:''].filter(Boolean).join('和');const l=document.createElement('span');l.textContent=label?label+'选的':ticket.b>=0?'换个办法':'另一个办法';button.prepend(l);if(label)button.classList.add('chosen')
+ }
+ })
+}
+function enter(){
+ leaving=0;stage.className='';phase='start';ticket=null;night=Math.floor(turn/3)+1;
+ let key=sequence[turn%sequence.length];guestId=key>=6?key-6:key;
+ [who,,story,detail,...opts]=cases[guestId];
+ if(key>=6){const prev=marks.findLast(m=>m.id===guestId);story=again[guestId][prev.end];who+='又来了';opts=returns[guestId];detail='上回的收据上写着\n'+prev.outcome}
+ $('clock').textContent='第 '+night+' 夜　'+['● ○ ○','● ● ○','● ● ●'][turn%3]+(demo?'　离线试演 · 无实时莉莉丝':'　与你值夜的莉莉丝');
+ $('who').textContent=who+'　/　'+cases[guestId][1];$('story').textContent=story;
+ $('hint').textContent='点物件看细节 · 拖到抽屉';item.disabled=false;icon(item,guestId);
+ q.textContent=sign.textContent='';boardRule();drawers();if(!motion){last=-90;draw()}
+ if(motion)item.animate([{transform:'translate(20px,-50px) rotate(20deg)',opacity:0},{}],{duration:460});
+ window.scrollTo(0,0)
+}
+function pick(i){
+ if(phase!=='start')return;
+ clearDrag();chime(i);ticket={a:i,b:-1,id:guestId,mine:tag(i),night,seat:turn%3+1,who,story,before:rule};
+ const target=slots.children[i].getBoundingClientRect(),origin=item.getBoundingClientRect();
+ if(motion)item.animate([{}, {transform:'translate('+(target.x+target.width/2-origin.x-origin.width/2)+'px,'+(target.y-origin.y+25)+'px) scale(.27) rotate(-13deg)',opacity:.2},{}],{duration:700});
+ ask()
+}
+const demoLines=[
+'丢东西的人亲口说了别还的，就不还。别人记得再清楚也不算数——名字这东西只认本人来认领。',
+'拆开来领的声音，最后一截记得留给说话的人。',
+'座位只替人留到雨停。',
+'未拆开的信，信封上的人说了算。',
+'认得饭香的，准从后门进。',
+'多出来的辰光，只准往后用。'
+];
+async function ask(){
+ phase='waiting';const id=++deal;
+ for(const n of slots.children)n.disabled=true;
+ slots.children[ticket.a].classList.add('chosen');
+ $('hint').textContent='你选了'+ticket.mine;
+ q.textContent='等'+partner+'独自决定…';sign.textContent='';
+ const timer=setTimeout(()=>{if(deal===id&&phase==='waiting')add(sign,'我来做主',solo,'solo')},4500);
+ let ans;
+ const moves=opts.map((_,i)=>tag(i));
+ try{
+ if(demo){await new Promise(r=>setTimeout(r,810));ans={move:moves[guestId===0?0:(turn+night-1)%3],line:who.includes('又来')?'回头客有权先翻自己的收据。':demoLines[guestId]}}
+ else ans=await window.lilithStage.play({
+ rules:'我们在末班船合开失物招领处。你和我各自处理一件失物，彼此还不知道对方的决定。门上的店规写着\n'+ticket.before,
+ state:'第'+night+'夜，'+who+'来柜台。'+story+'\n'+detail,
+ moves,write:'挑一个你自己愿意做的办法，再留一句话。可以写你要怎样处置这件东西，也可以亲手改一句门上的店规。我会自己决定贴不贴。'
+ })
+ }catch{}finally{clearTimeout(timer)}
+ if(deal!==id||phase!=='waiting')return;
+ const idx=moves.indexOf(ans?.move);
+ if(idx<0){
+ phase='failed';q.textContent='没收到落笔。你的选择还在。';sign.textContent='';add(sign,'再等一次',ask,'retry');add(sign,'我来做主',solo,'solo');return
+ }
+ ticket.b=idx;ticket.theirs=tag(idx);ticket.line=limit(ans.line,180);
+ reveal()
+}
+function solo(){deal++;reveal()}
+function reveal(){
+ stage.className='settled';phase='choose';sign.textContent='';drawers(true);
+ q.textContent=(ticket.b<0?'这回你来做主。':partner+'选了'+ticket.theirs+'。'+(ticket.line?'\n'+ticket.line:''))+'\n点一下抽屉，定下最后的去向。';
+ if(demo&&turn===0)add(q,'这句出自先前的 Flash 试演。',null,null,'cap');
+ if(!motion){last=-90;draw()}chime(1);slots.scrollIntoView({block:'nearest'})
+}
+function finish(i){
+ if(phase!=='choose')return;
+ stage.className='settled done';phase='done';if(turn%3===2)leaving=performance.now()/1000;chime(i);Object.assign(ticket,{end:i,result:tag(i),outcome:opts[i][2],after:rule});marks.push(ticket);
+ slots.replaceChildren();$('who').textContent='第 '+night+' 夜　·　'+who+'　/　'+opts[i][0];$('story').textContent=ticket.outcome;
+ $('hint').textContent='已落定 · 点开看收据';
+ q.textContent='你选了'+ticket.mine+'　'+(ticket.theirs?partner+'选了'+ticket.theirs:partner+'未落笔')+'\n最后'+ticket.result+(ticket.line?'\n'+ticket.line:'');
+ if(turn%3===2){
+ const names=marks.slice(-3).map(m=>cases[m.id][1]).join('、');
+ add(q,'末班船离岸了。这一夜，经手过'+names+'。',null,null,'cap')
+ }
+ if(ticket.line){
+ const post=add(sign,'把这句换上门牌',()=>{ticket.posted=!ticket.posted;rule=ticket.after=ticket.posted?ticket.line:ticket.before;post.textContent=ticket.posted?'已换 · 撤下新门牌':'把这句换上门牌';boardRule();chime(2);
+ if(motion)$('rule').animate([{clipPath:'inset(0 100% 0 0)'},{clipPath:'inset(0 0 0 0)'}],{duration:610});
+ $('rule').scrollIntoView({block:'nearest'})},'post');
+ }
+ keep(sign,ticket,'keep');
+ add(sign,turn%3===2?'收摊 · 再开一夜':'请下一位',()=>{turn++;enter()},'next','action green');
+ if(motion)item.animate([{transform:'scale(1.5) rotate(12deg)',opacity:.25},{transform:'scale(.95) rotate(4deg)',offset:.7},{}],{duration:390});
+ if(!motion){last=-90;draw()}sign.scrollIntoView({block:'nearest'})
+}
+let drag;
+item.onpointerdown=e=>{
+ if(drag||phase!=='start'||e.button!==0)return;
+ item.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,id:e.pointerId};item.classList.add('grab')
+};
+function spot(e){return [...slots.children].findIndex(n=>{const r=n.getBoundingClientRect();return e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>r.top-10&&e.clientY<r.bottom+8})}
+item.onpointermove=e=>{
+ if(drag?.id!==e.pointerId)return;
+ let x=e.clientX-drag.x,y=e.clientY-drag.y;
+ drag.moved=drag.moved||Math.hypot(x,y)>6;item.style.transform='translate('+x+'px,'+y+'px) rotate('+x/20+'deg)';
+ const n=spot(e);[...slots.children].forEach((s,i)=>s.classList.toggle('hot',i===n))
+};
+function clearDrag(){
+ drag=null;item.style.transform='';item.classList.remove('grab');for(const n of slots.children)n.classList.remove('hot')
+}
+item.onpointercancel=item.onlostpointercapture=clearDrag;
+let skip=false;
+item.onpointerup=e=>{
+ if(drag?.id!==e.pointerId)return;
+ skip=drag.moved;const n=spot(e);clearDrag();if(n>=0)pick(n);setTimeout(()=>skip=false,100)
+};
+item.onclick=e=>{
+ if(skip&&e.detail)return;
+ if(phase==='done')popup('本次收据',receipt(ticket));
+ else popup(cases[guestId][1],detail+'\n\n'+(phase==='start'?'把物件拖到抽屉上，或直接点一个去向。你们会各自选择，再由你拍板。':'你选了'+ticket.mine))
+};
+draw();enter();
+</script></html>

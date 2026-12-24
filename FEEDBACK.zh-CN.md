@@ -7,7 +7,7 @@
 
 ## 提交前请带上这几项信息
 
-1. **版本身份**：在 Release 页面下载的 EXE/DLL 版本（例如 `v0.5.2-beta · 5703512a`，Mono 运行时；旧 IL2CPP 游戏为 `v0.5.1-beta · 3cc476c9`），可通过 `BepInEx\LogOutput.log` 开头确认（Mono 版应看到 BepInEx 5.4.23.6、`publicized types=1 fields=0 methods=15` 与 `Lilith Native Bridge 0.5.2-beta`）。
+1. **版本身份**：在 Release 页面下载的 EXE/DLL 版本（例如 `v0.5.3-beta · c07095aa`，Mono 运行时；旧 IL2CPP 游戏为 `v0.5.1-beta · 3cc476c9`），可通过 `BepInEx\LogOutput.log` 开头确认（Mono 版应看到 BepInEx 5.4.23.6、`publicized types=1 fields=0 methods=15` 与 `Lilith Native Bridge 0.5.2-beta`）。
 2. **发生时间与最短复现步骤**：例如“Steam 更新后运行 Setup 迁移旧加载器”“刚升级后首次启动”“连续聊天几轮后无回复”“语音播报或勾选本地召回时某一步卡住”。
 3. **按需挑选的脱敏日志**（请先打开看一眼，确认无私密信息再传）：
    - 运行与插件加载日志：游戏目录下的 `BepInEx\LogOutput.log`（Mono 迁移问题请附带；若涉及旧加载器，可核对 `.LilithBridge-installer\loader-migrations\<id>\report.md`）

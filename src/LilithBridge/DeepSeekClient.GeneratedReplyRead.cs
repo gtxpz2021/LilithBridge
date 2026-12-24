@@ -15,7 +15,8 @@ internal sealed partial class DeepSeekClient
             .TrimEnd('=').Replace('+','-').Replace('/','_');
 
     private static ReviewToolOutcome ExecuteGeneratedReplyRead(BridgeConfig config, DialogueRequest request,
-        ReviewToolArgs args, MemoryStore owner, CancellationToken token, MethodSource[] derived, MethodOffer? offer)
+        ReviewToolArgs args, MemoryStore owner, CancellationToken token, MethodSource[] derived, MethodOffer? offer,
+        string? expectedVersion = null)
     {
         token.ThrowIfCancellationRequested();
         if (!request.ReviewToolEnabled || !ReferenceEquals(request.ReviewStore,owner)
@@ -25,7 +26,8 @@ internal sealed partial class DeepSeekClient
             return ReviewProcess.Empty("unavailable","generated_reply_owner_mismatch");
         var options = args.Message;
         var source = owner.GetExactGeneratedReply(options.Reference["generated/".Length..],request.ReviewCurrentText,config);
-        if (source == null) return ReviewProcess.Empty("unavailable","generated_reply_source_unavailable");
+        if (source == null || expectedVersion != null && source.VersionFingerprint != expectedVersion)
+            return ReviewProcess.Empty("unavailable","generated_reply_source_unavailable");
         if (options.Offset > source.BodyText.Length || options.Offset > 0
             && (options.Cursor != GeneratedReplyCursor(source,options.Offset)
                 || options.Offset < source.BodyText.Length && char.IsLowSurrogate(source.BodyText[options.Offset]))
@@ -89,7 +91,7 @@ internal sealed partial class DeepSeekClient
             message_ref="generated/"+source.Key,source.VersionFingerprint,source.BodyHash,
             next_offset=offset,next_cursor=GeneratedReplyCursor(source,offset),
             note="No body was supplied. The existing history budget is active; this is not source absence. A permitted message read can request an explicit page."});
-        return outcome with {Json=json,ReadDataVersion=MemoryStore.SemanticTextHash(json)};
+        return outcome with {Json=json,InspectionBodiesOmitted=true,ReadDataVersion=MemoryStore.SemanticTextHash(json)};
     }
 
     private static ReviewToolOutcome ReadableGeneratedReplyOutcome(BridgeConfig config,ReviewToolOutcome outcome)

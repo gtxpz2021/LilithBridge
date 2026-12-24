@@ -66,7 +66,14 @@ internal static class HistoryBoundary
             || (turn.Origin != "model" && turn.Origin != MemoryStore.LocalFallbackOrigin)
             || turn.DeliveryState != "delivered" || turn.SessionId.Length == 0 || turn.Sequence <= 0)
             return false;
-        string id = turn.EventId;
+        return TryReplyId(turn.EventId, out requestId, out chunkIndex);
+    }
+
+    // Budget identity only. A syntactically valid id never proves a bubble was shown.
+    internal static bool TryReplyId(string id, out string requestId, out int chunkIndex)
+    {
+        requestId = "";
+        chunkIndex = -1;
         int separator = id.LastIndexOf(':');
         if (separator != 32 || id.Length <= separator + 1) return false;
         for (int i = 0; i < separator; i++) if (!Uri.IsHexDigit(id[i])) return false;

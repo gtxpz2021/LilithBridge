@@ -332,7 +332,7 @@ class SemanticGeometryEngine:
 
     def query(self, rows: dict, q_doc_raw: np.ndarray, recent_event_ids: List[str],
               scene_raw: np.ndarray = None, probe_event_ids: List[str] = None,
-              query_event_id: str = '', explicit_lookup: bool = False) -> dict:
+              query_event_id: str = '', explicit_lookup: bool = False, reading: bool = False) -> dict:
         iso = self.ensure(rows)
         exp_ids = iso['wire_ids']
         x_iso = iso['x_iso']
@@ -487,7 +487,7 @@ class SemanticGeometryEngine:
                 value = float(sims[idx])
                 doc_sims[eid] = round(value, 6)
                 doc_quantiles[eid] = round(float(np.searchsorted(ordered, value, side='right') / total_n), 6)
-        return dict(salience_gated=salience_gated, salience_z=round(float(salience_z), 5),
+        result = dict(salience_gated=salience_gated, salience_z=round(float(salience_z), 5),
                     geometry=dict(novelty_eta=round(eta, 5), tortuosity=round(float(tortuosity), 5),
                                   net_displacement_rad=round(displacement, 5),
                                   arc_length_rad=round(arc_length, 5), step_jump_ratio=round(jump_ratio, 5),
@@ -495,6 +495,208 @@ class SemanticGeometryEngine:
                                   orth_sins=orth_sins),
                     orthogonal_sparks=orthogonal, wormhole_sparks=wormhole, bridge_sparks=bridges,
                     scene_sparks=scene_sparks, doc_sims=doc_sims, doc_quantiles=doc_quantiles)
+        if reading:
+            users = [i for i, eid in enumerate(exp_ids)
+                     if rows[eid].get('role') == 'user' and _infer_kind(eid, rows[eid]) == 'utterance']
+            if len(users) >= 16:
+                # The geometry above has already corrected for how dense
+                # each neighbourhood is. Compare its direct scores within
+                # the player's own register; these are not new embeddings.
+                scores = csls[users]
+                z = (scores - scores.mean()) / max(.04, float(scores.std()))
+                result['reading_matches'] = {exp_ids[users[i]]: round(float(z[i]), 4)
+                                             for i in np.argsort(-scores)[:16] if z[i] >= 1.5}
+        return result
+
+
+def _rank_candidates(rows, q_query):
+    # Keep the original matmul shapes inside each batch. Flattening events
+    # into a single GEMM can change float32 rounding and near-tie rankings.
+    groups = {}
+    for position, (event, row) in enumerate(rows.items()):
+        groups.setdefault(len(row['vectors']), []).append((position, event, row))
+
+    candidates = [None] * len(rows)
+    for width, group in groups.items():
+        # Bound temporary embedding storage to ~1 MiB or one long event.
+        batch_size = max(1, 512 // max(1, width))
+        for start in range(0, len(group), batch_size):
+            batch = group[start:start + batch_size]
+            vectors = np.asarray([row['vectors'] for _, _, row in batch])
+            scores = np.max(q_query @ vectors.swapaxes(1, 2), axis=1)
+            best = scores.argmax(axis=1)
+            values = scores[np.arange(len(batch)), best].tolist()
+            for (position, event, row), index, value in zip(batch, best.tolist(), values):
+                candidates[position] = dict(event_id=event, text_hash=row['text_hash'],
+                                            kind=_infer_kind(event, row),
+                                            score=value, **row['windows'][index])
+    return candidates
+
+
+def _companions(rows, ranked, iso, current, reading=None):
+    """Propose one hop between utterances by the player. No summaries,
+    assistant turns, inferred topics, or earlier retrievals can vote."""
+    keys = iso['id_to_idx']
+    eligible = [e for e in ranked if e['event_id'] != current and e['kind']=='utterance'
+                and e['event_id'] in keys and rows[e['event_id']].get('role')=='user']
+    if len(eligible)<6 or eligible[0]['score']<.415:
+        return []
+    pivots = [e for e in eligible[:7] if e['score']>=max(.415,eligible[0]['score']-.115)]
+    count=len(pivots)
+    if not count:
+        return []
+    vectors = iso['x_iso'][[keys[e['event_id']] for e in eligible]]
+    if iso['d']==0:
+        vectors = _norm_rows(vectors-vectors.mean(axis=0))
+    if reading and len(eligible) >= 16:
+        # Deliberate reading may start with a paraphrase. Also let distinctive
+        # matches to the unprefixed question supply one-hop neighbours. No
+        # change to automatic recall or to either underlying cosine ranking.
+        extra = [i for i, row in enumerate(eligible) if row['event_id'] in reading
+                 and i >= count and row['score'] >= .32]
+        extra.sort(key=lambda i: -reading[eligible[i]['event_id']])
+        indices = list(range(count)) + extra[:7]
+        pivots = [eligible[i] for i in indices]
+        affinities = vectors[indices] @ vectors.T
+        affinities[np.arange(len(indices)), indices] = -2.
+    else:
+        affinities = vectors[:count] @ vectors.T
+        np.fill_diagonal(affinities,-2.)
+    out=[]
+    for a, v in zip(pivots, affinities):
+        rest = v[v>-1.5]
+        mu=float(rest.mean())
+        sigma=max(.02,float(rest.std()))
+        k = 2 if reading else 4
+        top = np.argpartition(-v,k-1)[:k]
+        for i in top[np.argsort(-v[top])]:
+            b=eligible[i]
+            sim=float(v[i])
+            z=(sim-mu)/sigma
+            if (a['text_hash']!=b['text_hash'] and b['score']>=.29 and
+                    z>=1.35 and sim>=.11 and sim<.985):
+                out.append([a['event_id'], b['event_id'], round(sim,5), round(z,3)])
+    return out
+
+
+def _answer_links(rows, candidates, links):
+    # Contrast with the speaker's other utterances, not just the similarity
+    # to today's words. Only an exact, host-supplied adjacent question/reply
+    # pair can contribute. No new embedding, hidden text or persisted label.
+    if not links:
+        return []
+    hits = {e['event_id'] for e in candidates[:64] if e['score'] >= 0.45}
+    triples = [(p, q, a) for p, q, a in links
+               if p in hits and q in rows and a in rows]
+    if not triples:
+        return []
+    users = [(k, r) for k, r in rows.items()
+             if r.get('role') == 'user' and _infer_kind(k, r) == 'utterance']
+    # A deterministic spread over the existing library. This is a small
+    # retrieval comparison, never a profile or an independent source.
+    users = users[::max(1, (len(users) + 255) // 256)]
+    if len(users) < 6:
+        return []
+    index = {k: i for i, (k, _) in enumerate(users)}
+    matrix = np.asarray([row['vectors'][0] for _, row in users])
+    found = []
+    for pivot, prompt, answer in triples:
+        q = rows[prompt]['vectors'][0]
+        fit = float(rows[answer]['vectors'][0] @ q)
+        if fit < 0.33:
+            continue
+        sims = matrix @ q
+        nearby = [index[k] for k in (pivot, answer) if k in index]
+        if nearby:
+            sims = np.delete(sims, nearby)
+        if fit > float(sims.mean()) + 1.5 * float(sims.std()):
+            found.append(pivot)
+    return found
+
+
+def _compare_phrases(text, phrases, encode):
+    # One batch including the query. Never consult or populate the event cache.
+    if not isinstance(phrases, list) or not 1 <= len(phrases) <= 15:
+        raise ValueError
+    if any(not isinstance(s, str) or len(s) > 128 or not s.strip() for s in [text, *phrases]):
+        raise ValueError
+    vectors = encode([text, *phrases])
+    scores = vectors[1:] @ vectors[0]
+    if not np.isfinite(scores).all():
+        raise ValueError
+    return sorted([dict(index=i, score=float(score)) for i, score in enumerate(scores)],
+                  key=lambda item: -item['score'])
+
+
+class PassageReader:
+    """Only for deliberate searches. Candidate features never join the event index.
+
+    Contextual token alignment complements the sentence embedding: a very good
+    match on only one part of a question should not win by itself. Use the same
+    local encoder, without loading a second model. No model state is updated.
+    """
+    def __init__(self, model, torch):
+        from collections import OrderedDict
+        self.model = model
+        self.torch = torch
+        self.cache = OrderedDict()
+        self.bytes = 0
+
+    def _vectors(self, texts):
+        torch = self.torch
+        with torch.inference_mode():
+            feed = self.model.tokenize(texts)
+            rows = self.model[0].auto_model(**feed).last_hidden_state
+            lengths = feed['attention_mask'].sum(dim=1).tolist()
+            rows = torch.nn.functional.normalize(rows, p=2, dim=-1).float().cpu().numpy()
+            # Keep [CLS] and content tokens. No SEP, padding or view into the
+            # rest of the batch, which includes the transient search string.
+            return [r[:max(1, n-1)].copy() for r, n in zip(rows, lengths)]
+
+    def compare(self, query, parts):
+        if (not isinstance(parts, list) or not 1 <= len(parts) <= 48 or
+                any(not isinstance(x, str) or not x.strip() or len(x)>128 for x in [query, *parts])):
+            raise ValueError
+        now = time.monotonic()
+        keys = [hashlib.sha256(p.encode('utf-8')).digest() for p in parts]
+        if self.cache:
+            for k in [k for k, (t, _) in self.cache.items() if now - t > 120]:
+                self.bytes -= self.cache.pop(k)[1].nbytes
+        seen = {}
+        pending = []
+        for k, p in zip(keys, parts):
+            if k in seen:
+                continue
+            if k in self.cache:
+                self.cache.move_to_end(k)
+                seen[k] = self.cache[k][1]
+            else:
+                seen[k] = None
+                pending.append((k, p))
+        # Similar lengths together to avoid padding an entire batch to the
+        # longest ticket. Never keep a vector for the query.
+        pending.extend([(None, query), (False, QUERY_PREFIX+query)])
+        pending.sort(key=lambda pair: len(pair[1]))
+        for i in range(0,len(pending),12):
+            chunk = pending[i:i+12]
+            for (k, _), v in zip(chunk, self._vectors([s for _, s in chunk])):
+                seen[k] = v
+                if isinstance(k, bytes):
+                    self.cache[k] = (now, v)
+                    self.bytes += v.nbytes
+        while self.bytes > 16*1024*1024 or len(self.cache)>384:
+            self.bytes -= self.cache.popitem(last=False)[1][1].nbytes
+        q, summary = seen[None][1:], seen[False][0]
+        result = []
+        for i, key in enumerate(keys):
+            v = seen[key]
+            whole = float(summary @ v[0])
+            pieces = float((q @ v[1:].T).max(axis=1).mean()) if len(q) and len(v)>1 else whole
+            score = .5 * (whole + pieces)
+            if not np.isfinite(score):
+                raise ValueError
+            result.append(dict(index=i, score=score))
+        return sorted(result, key=lambda row: -row['score'])
 
 
 def main() -> None:
@@ -541,6 +743,7 @@ def main() -> None:
     rows = {}
     generation = encoded = queries = 0
     geometry_engine = SemanticGeometryEngine()
+    passage_reader = PassageReader(model, torch)
 
     def windows(text, query=False):
         offsets = model.tokenizer(text, add_special_tokens=False, return_offsets_mapping=True,
@@ -618,6 +821,18 @@ def main() -> None:
                 os._exit(19)
             if request.get('delay_ms') and args.test_mode:
                 time.sleep(min(request['delay_ms'], 1000) / 1000)
+            if op in ('compare_phrases', 'compare_passages'):
+                try:
+                    if op == 'compare_passages':
+                        matches = passage_reader.compare(request.get('text'), request.get('phrases'))
+                    else:
+                        matches = _compare_phrases(request.get('text'), request.get('phrases'), encode)
+                except Exception as exc:
+                    emit(dict(reply, status='error', error=type(exc).__name__))
+                else:
+                    emit(dict(reply, status='ok', matches=matches,
+                              elapsed_ms=(time.perf_counter() - started_request) * 1000))
+                continue
             if op == 'upsert':
                 if len(request['records']) > 16:
                     raise ValueError('bounded upsert batch exceeded')
@@ -747,14 +962,8 @@ def main() -> None:
                     q_query = encode([c['text'] for c in windows(text, True)])
                 encode_ms = (time.perf_counter() - encode_started) * 1000
                 geometry_started = time.perf_counter()
-                query_rows = []
                 # Full EventId ranking, no pre-mask top24 and no similarity floor.
-                for event, row in rows.items():
-                    score = np.max(q_query @ row['vectors'].T, axis=0)
-                    best = int(np.argmax(score))
-                    query_rows.append(dict(event_id=event, text_hash=row['text_hash'],
-                                           kind=_infer_kind(event, row),
-                                           score=float(score[best]), **row['windows'][best]))
+                query_rows = _rank_candidates(rows, q_query)
                 query_rows.sort(key=lambda r: -r['score'])
                 domain_counts = {}
                 for r_item in query_rows:
@@ -770,7 +979,13 @@ def main() -> None:
                     extra = geometry_engine.query(
                         rows, q_doc_raw, recent, scene_raw=scene_raw, probe_event_ids=probes,
                         query_event_id=str(request.get('query_event_id') or ''),
-                        explicit_lookup=request.get('explicit_lookup', False) is True)
+                        explicit_lookup=request.get('explicit_lookup', False) is True,
+                        reading=request.get('reading') is True)
+                    if request.get('companion_turns'):
+                        extra['companion_turns'] = _companions(rows, query_rows, geometry_engine.iso,
+                                                              request.get('query_event_id') or '', extra.get('reading_matches'))
+                    if request.get('answer_links'):
+                        extra['answers'] = _answer_links(rows, query_rows, request['answer_links'])
                     extra['encode_ms'] = encode_ms
                     extra['geometry_ms'] = (time.perf_counter() - geometry_started) * 1000
                 emit(dict(reply, status='ok', query_hash=query_hash,

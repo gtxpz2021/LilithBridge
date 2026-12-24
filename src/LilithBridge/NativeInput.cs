@@ -22,9 +22,9 @@ internal static class NativeInput
     private static bool _hookAttempted;
     private static int _claimEnterActive;
     private static IntPtr _noActivateOwner;
-    private static bool OwnsEnterNow()
+    private static bool OwnsEnterNow() => !HasSystemBypassModifier() && OwnsEnterWindow();
+    private static bool OwnsEnterWindow()
     {
-        if (HasSystemBypassModifier()) return false;
         var window = GetForegroundWindowHandle();
         if (window == IntPtr.Zero) return false;
         GetWindowThreadProcessId(window, out uint owner);
@@ -33,6 +33,15 @@ internal static class NativeInput
     private static long _claimHeartbeatTicks;
     private static int _swallowedEnterHeld;
     private static long _swallowedEnterAtTicks;
+    // A complete down/up pair can arrive between Unity updates. Only a press
+    // already claimed for opening chat may survive to the next frame.
+    private static int _openingAllowed;
+    private static long _openingTapAt;
+    internal static bool TakeOpeningTap(long now)
+    {
+        long at = Interlocked.Exchange(ref _openingTapAt, 0);
+        return at > 0 && now >= at && now - at <= Stopwatch.Frequency / 4;
+    }
 
     private const int WhKeyboardLl = 13;
     private const int WmKeyDown = 0x0100;
@@ -103,9 +112,8 @@ internal static class NativeInput
     {
         if (PortCompat.IsWindows)
         {
-            if ((key is KeyCode.Return or KeyCode.KeypadEnter) && !OwnsEnterNow()) return false;
-            if (key is KeyCode.Return or KeyCode.KeypadEnter && IsSwallowedEnterDown())
-                return true;
+            if (key is KeyCode.Return or KeyCode.KeypadEnter)
+                return OwnsEnterNow() && (IsSwallowedEnterDown() || (GetAsyncKeyState(VkReturn) & 0x8000) != 0);
             if (TryGetVirtualKey(key, out int virtualKey))
             {
                 // Win32 state is authoritative even when the transparent desktop
@@ -124,6 +132,29 @@ internal static class NativeInput
         }
     }
 
+    // Main Return and keypad Enter share VK_RETURN. A queued Unity key state
+    // can outlive the Win32 key-up after focus changes or a slow submit frame.
+    // Never combine those two timelines to manufacture a second down edge.
+    internal static EnterSource ReadEnterSource(bool focused)
+    {
+        bool tap = TakeOpeningTap(Stopwatch.GetTimestamp());
+        if (!focused) return EnterSource.Unowned;
+        if (!PortCompat.IsWindows)
+            return IsKeyDown(KeyCode.Return) || IsKeyDown(KeyCode.KeypadEnter) ? EnterSource.Unity : EnterSource.Up;
+        if (!OwnsEnterWindow()) return EnterSource.Unowned;
+        bool held = IsSwallowedEnterDown();
+        bool polled = (GetAsyncKeyState(VkReturn) & 0x8000) != 0;
+        return WindowsEnter(tap, held, polled, (tap || held || polled) && HasSystemBypassModifier());
+    }
+
+    internal static EnterSource WindowsEnter(bool openingTap, bool held, bool polled, bool modified)
+    {
+        if (!openingTap && !held && !polled) return EnterSource.Up;
+        if (modified) return EnterSource.Modified;
+        if (openingTap) return EnterSource.OpeningTap;
+        return held ? EnterSource.Intercepted : EnterSource.Win32;
+    }
+
     internal static bool IsSwallowedEnterDown()
     {
         if (Volatile.Read(ref _swallowedEnterHeld) == 0)
@@ -140,8 +171,13 @@ internal static class NativeInput
     /// If Unity ever pauses or stops ticking for >250ms, the hook automatically
     /// passes every key through untouched.
     /// </summary>
-    public static void UpdateEnterInterception(bool shouldConsumeEnter, IntPtr noActivateOwner = default)
+    public static void UpdateEnterInterception(bool shouldConsumeEnter, IntPtr noActivateOwner = default,
+        bool opening = false)
     {
+        bool allowTap = shouldConsumeEnter && opening;
+        Volatile.Write(ref _openingAllowed, allowTap ? 1 : 0);
+        if (!allowTap || Volatile.Read(ref _noActivateOwner) != noActivateOwner)
+            Interlocked.Exchange(ref _openingTapAt, 0);
         Volatile.Write(ref _noActivateOwner, shouldConsumeEnter ? noActivateOwner : IntPtr.Zero);
         if (!shouldConsumeEnter) Interlocked.Exchange(ref _swallowedEnterHeld, 0);
         if (!PortCompat.IsWindows)
@@ -155,6 +191,8 @@ internal static class NativeInput
     public static void UninstallKeyboardHook()
     {
         Volatile.Write(ref _claimEnterActive, 0);
+        Volatile.Write(ref _openingAllowed, 0);
+        Interlocked.Exchange(ref _openingTapAt, 0);
         Interlocked.Exchange(ref _swallowedEnterHeld, 0);
         if (!PortCompat.IsWindows)
             return;
@@ -207,8 +245,10 @@ internal static class NativeInput
                         long ageTicks = Stopwatch.GetTimestamp() - Interlocked.Read(ref _claimHeartbeatTicks);
                         if (ageTicks >= 0 && ageTicks <= Stopwatch.Frequency / 4 && OwnsEnterNow())
                         {
-                            Interlocked.Exchange(ref _swallowedEnterAtTicks, Stopwatch.GetTimestamp());
-                            Interlocked.Exchange(ref _swallowedEnterHeld, 1);
+                            long now = Stopwatch.GetTimestamp();
+                            Interlocked.Exchange(ref _swallowedEnterAtTicks, now);
+                            if (Interlocked.Exchange(ref _swallowedEnterHeld, 1) == 0 && Volatile.Read(ref _openingAllowed) == 1)
+                                Interlocked.Exchange(ref _openingTapAt, now);
                             return (IntPtr)1;
                         }
                     }

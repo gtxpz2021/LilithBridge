@@ -87,7 +87,7 @@ internal static class ReviewContext
         return modes.ToArray();
     }
     private static Dictionary<string,object> ReviewProperties(string operationId,bool completedResultOnly,
-        bool allowNewReads,bool allowReconsider,bool allowArchive)
+        bool allowNewReads,bool allowReconsider,bool allowArchive,bool receiptOnly)
     {
         var properties = new Dictionary<string, object>
                 {
@@ -135,19 +135,30 @@ internal static class ReviewContext
             properties["archive_offset"] = new {type="integer",description="仅archive：首读省略或填0；续读照填该原话返回的next_offset_utf16，沿用其archive_id，不自行计算。"};
             properties["archive_limit"] = new {type="integer",description="仅archive：每页最多1至24条可读记录，默认12；坏项不占可读名额。"};
         }
+        if (receiptOnly)
+        {
+            var modes = new List<string>(ReviewModes(operationId, false, false, false, completedResultOnly)) { "read" };
+            return new Dictionary<string, object> {
+                ["mode"] = new { type = "string", @enum = modes.ToArray() },
+                ["operation_id"] = properties["operation_id"], ["question"] = properties["question"],
+                ["source_refs"] = new { type = "array", minItems = 1, maxItems = 1,
+                    items = new { type = "string", @enum = new[] { "#received" } } }
+            };
+        }
         return properties;
     }
-    public static object ToolDefinition(string operationId = "", bool completedResultOnly = false,bool allowNewReads=true,bool allowReconsider=true,bool allowArchive=false) => new
+    public static object ToolDefinition(string operationId = "", bool completedResultOnly = false,bool allowNewReads=true,bool allowReconsider=true,bool allowArchive=false,bool receiptOnly=false) => new
     {
         type = "function",
         function = new
         {
             name = ToolName,
-            description = allowArchive ? "按需要按完整消息查看本会话原话（read）、跨会话读取已定位消息原文（message）、重访关系来路（history）、梦和归拢原件（artifact）、旧档（archive），查看最近明确重访（revisit），或明确请求临时笔记（reconsider）。" : "按需要按完整消息查看本会话原话（read）、跨会话读取已定位消息原文（message）、重访关系来路（history）、梦和归拢原件（artifact），查看最近明确重访（revisit），或明确请求临时笔记（reconsider）。",
+            description = receiptOnly ? "本轮检索已用完。可用 read 和 source_refs=[\"#received\"] 单独展开已定位的原回复一次。" :
+                allowArchive ? "按需要按完整消息查看本会话原话（read）、跨会话读取已定位消息原文（message）、重访关系来路（history）、梦和归拢原件（artifact）、旧档（archive），查看最近明确重访（revisit），或明确请求临时笔记（reconsider）。" : "按需要按完整消息查看本会话原话（read）、跨会话读取已定位消息原文（message）、重访关系来路（history）、梦和归拢原件（artifact），查看最近明确重访（revisit），或明确请求临时笔记（reconsider）。",
             parameters = new
             {
                 type = "object",
-                properties = ReviewProperties(operationId,completedResultOnly,allowNewReads,allowReconsider,allowArchive),
+                properties = ReviewProperties(operationId,completedResultOnly,allowNewReads,allowReconsider,allowArchive,receiptOnly),
                 required = new[] { "mode" },
                 additionalProperties = false
             }
@@ -155,13 +166,21 @@ internal static class ReviewContext
     };
 
     public static object ToolDefinitionSlim(string operationId = "", bool completedResultOnly = false,
-        bool allowNewReads = true, bool allowArchive = false)
+        bool allowNewReads = true, bool allowArchive = false, bool previousConversation = false, bool draftConversation = false, bool receiptOnly = false, bool privatePages = false, bool trail = false, bool hearAgain = false, bool anotherTake = false, bool plainTake = false, bool ownReplies = false)
     {
         var scopes = new List<string>();
         if (allowNewReads)
         {
             scopes.Add("recent_chat");
+            if (previousConversation) scopes.Add("previous_session");
+            if (draftConversation) scopes.Add("draft_context");
+            if (privatePages) scopes.Add("my_pages");
+            if (trail) scopes.Add("my_trail");
             scopes.Add("archive_search");
+            if (hearAgain) scopes.Add("back_then");
+            if (ownReplies) scopes.Add("my_replies");
+            if (anotherTake) scopes.Add("answer_again");
+            if (anotherTake && plainTake) scopes.Add("plain_take");
             scopes.Add("my_thoughts");
             scopes.Add("day_dreams");
             scopes.Add("papers");
@@ -169,13 +188,28 @@ internal static class ReviewContext
         }
         scopes.Add("continue_last");
         string desc = allowArchive
-            ? "按需翻查更早聊天、桌角纸条、自己想法/梦境或旧档（材料够用就直接开口）。"
-            : "按需翻查更早聊天、桌角纸条或自己想法与梦境（材料够用就直接开口）。";
-        string scopeDesc = "recent_chat=本会话原话；archive_search=跨会话搜旧话(带ref展开)；my_thoughts=反思笔记与B1想法；day_dreams=梦与日结；papers=桌角纸条(带ref读全文)；"
+            ? "按需回看聊天、桌角纸条、自己的想法、梦境或旧档。一次只查一处，等结果回来再决定下一步。"
+            : "按需回看聊天、桌角纸条、自己的想法与梦境。一次只查一处，等结果回来再决定下一步。";
+        string scopeDesc = "recent_chat=本会话原话；"
+            + (allowNewReads && previousConversation ? "填 ref=before_window 从当前窗口往前翻一页，query 可按原词定位。previous_session=上次交谈末尾，无需关键词。ref 可填返回的 earlier_ref 往前翻，或 received_ref 查当时生成的原文；" : "")
+            + (allowNewReads && privatePages ? "my_pages 翻自己的留稿和先前压下的猜想。query 可填话题或所留程序的全名。" : "")
+            + (allowNewReads && trail ? "my_trail 追一段想法从哪儿来，后来怎么又想起它，另一次读同一句话时有没有不同的看法。想翻哪件事可填 query。" : "")
+            + (allowNewReads && draftConversation ? "draft_context=你留这行旧稿时的原话和其后最近的交谈，无需关键词；" : "")
+            + (allowNewReads && hearAgain ? "back_then 用 query 翻到一回旧话，看当时说出口的和接下来那句，有记录时也能看答话前的情况。也可带 archive_search 的 ref，留空看最近。" : "")
+            + (allowNewReads && ownReplies ? ReplySetting.Description : "")
+            + (allowNewReads && anotherTake ? "answer_again 用现在的人格底稿私下试接当时那一句。"
+                + (plainTake ? "plain_take 用当前模型，试写时不附人格底稿。二者共用一次额度。" : "")
+                + "另花一次生成，不给历史和后文，结果与旧答并排。" : "")
+            + "archive_search 跨会话找旧话。想看那次交谈，把旁边的短编号填进 ref。my_thoughts 翻反思笔记，填 ref=b1 翻留存的想法，另填 query 按原词查找；day_dreams=梦与日结；papers=桌角纸条(带ref读全文)；"
             + (allowArchive ? "legacy_archive=导入旧档；" : "")
             + (operationId.Length > 0 && completedResultOnly
                 ? "continue_last=取回刚完成的回看结果或续页。"
                 : "continue_last=续看上一次翻查的下一页。");
+        if (receiptOnly)
+        {
+            desc = "本轮检索已用完。已定位的原回复仍可单独展开一次。";
+            scopeDesc = "continue_last：ref 填 #received 读当时生成的原文。省略 ref 仍按原规则取回已完成的结果。";
+        }
         return new
         {
             type = "function",
@@ -190,7 +224,7 @@ internal static class ReviewContext
                     {
                         ["question"] = new { type = "string", description = "这次想核实或回看的具体问题。" },
                         ["scope"] = new { type = "string", @enum = scopes.ToArray(), description = scopeDesc },
-                        ["query"] = new { type = "string", description = "可选：关键词、人名或线索词。" },
+                        ["query"] = new { type = "string", description = "人名或关键词，想得到再写。跨日找旧话，平常把想问的写进 question 就好。" },
                         ["ref"] = new { type = "string", description = "可选：上一次目录返回的短编号（如 #1、u:xxx、b1:... 或 message_ref），用于展开正文。" }
                     },
                     required = new[] { "question", "scope" },
@@ -198,6 +232,28 @@ internal static class ReviewContext
                 }
             }
         };
+    }
+
+    internal static object OpenLocatedThought(bool slim, string[] choices, string operation, bool completed)
+    {
+        var fields = new Dictionary<string, object>
+        {
+            ["question"] = new { type = "string" },
+            [slim ? "ref" : "history_ref"] = new { type = "string", @enum = choices }
+        };
+        if (slim)
+            fields["scope"] = new { type = "string", @enum = operation.Length == 0
+                ? new[] { "my_thoughts" } : new[] { "my_thoughts", "continue_last" } };
+        else
+        {
+            fields["mode"] = new { type = "string", @enum = ReviewModes(operation, false, false, false, completed).Append("thought").ToArray() };
+            fields["history_scope"] = new { type = "string", @enum = new[] { "record" } };
+            if (operation.Length > 0) fields["operation_id"] = new { type = "string", @enum = new[] { operation } };
+        }
+        return new { type = "function", function = new { name = ToolName,
+            description = "本轮检索已用完。合读时仍可从本轮目录选一条对应的原件展开一次，无需重新查询。",
+            parameters = new { type = "object", properties = fields, additionalProperties = false,
+                required = slim ? new[] { "scope", "question" } : new[] { "mode" } } } };
     }
 
     public static object StopToolDefinition(string operationId)=>new
@@ -209,23 +265,18 @@ internal static class ReviewContext
                 required=new[]{"mode","operation_id"},additionalProperties=false}}
     };
     /// <summary>Main-model contract, appended to the system prompt only when the tool is actually supplied.</summary>
-    public static string Contract(bool allowArchive = false, bool slimSchema = false)
+    public static string Contract(bool allowArchive = false, bool slimSchema = false, bool previousConversation = false)
     {
         if (slimSchema)
         {
-            string slim = string.Join(Environment.NewLine, new[]
-            {
-                "[本轮回看能力] 眼前材料够用直接开口；仅当玩家问起早先具体经过、或你确知缺一块前因时，再顺手调一次 review_context（每轮最多2次）。",
-                "- scope 选 recent_chat（本会话原话）、archive_search（跨会话搜索，带 ref 展开前后文）、my_thoughts（反思笔记与 B1 想法）、day_dreams（梦与日结）、papers（已投递的桌角纸条原文与补记关系）或 continue_last（自动翻下一页）。",
-                "- 边界：查不到不等于没发生；目录摘要与未展开片段不等于已核实事实，也绝不代表玩家读过。"
-            });
-            return allowArchive
-                ? slim + Environment.NewLine + "- legacy_archive：按关键词查阅更早导入的历史旧档。"
-                : slim;
+            return "[本轮回看能力] 想核实过去，可以用 review_context 翻原话、旧想法、纸条或梦和日结。每轮至多查两次。"
+                + (previousConversation ? "上次交谈可以按时间往前翻。中断的原回复定位后还能展开一次。" : "")
+                + (allowArchive ? "更早导入的旧档也能查。" : "")
+                + "没找到不等于没发生。目录和摘要只当线索，也不能据此认定对方已经读过。";
         }
         string contract = string.Join(Environment.NewLine, new[]
     {
-        "[本轮回看能力] 已有材料够用时直接回答；确需查证更早记录或自己曾写下的内容时再调用 review_context（每轮最多2次，reconsider 最多1次）。",
+        "[本轮回看能力] 按自己的问题调用 review_context（每轮最多2次，reconsider 最多1次）。",
         "- read：按完整消息找回本会话记录，或按 source_refs / next_offset 续读。",
         "- discover：按自己的问题/关键词搜索历史对话与生成回复，再用 message 按 message_ref / next_cursor 跨会话读原文（可用 message_scope=exchange/before/after 看前后语境）。",
         "- history / thought：查看已保存的关系理解版本链、反思 note/lesson 或保留 B1 想法及来路。",

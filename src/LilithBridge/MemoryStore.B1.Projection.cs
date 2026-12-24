@@ -477,11 +477,8 @@ internal sealed partial class MemoryStore
     // read path can use it. Never grant B1 writes, query exceptions or reconsider.
     private bool OrdinaryReviewInputsPermitted(DialogueRequest request)
     {
-        if (!request.IsAutonomousImpulse || !request.IsOrdinaryParticipation
-            || request.IsCancelled || !request.RequestConfig.ProactiveScopedReadEnabled
-            || ReviewContextModes.Normalize(request.RequestConfig.ReviewContextMode) != ReviewContextModes.OnDemand
-            || request.UserEventId.Length != 0 || request.ReviewCurrentText.Length != 0
-            || request.ReviewAuthorizedTurn || request.ReconsiderCalls != 0
+        if (!request.ScopedParticipationRead || request.ReviewCurrentText.Length != 0
+            || request.ReconsiderCalls != 0
             || !ReferenceEquals(request.ReviewStore,this) || request.ReviewSessionIdentity != ReviewSessionIdentity
             || request.ReviewDataRoot != DataPaths.Root() || request.ReviewConfigRoot != request.RequestConfig.DataDirectory)
             return false;

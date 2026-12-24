@@ -6,4 +6,8 @@
     <!-- Do not set DebugSymbols=true: retain the project's Release default.
          Portable PDB remains available without Roslyn DebugPlus codegen. -->
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Skills/lilith-visual-studies/SKILL.md" LogicalName="Skills.lilith-visual-studies.SKILL.md" />
+    <EmbeddedResource Include="Skills/lilith-visual-studies/references/palette.json" LogicalName="Skills.lilith-visual-studies.references.palette.json" />
+  </ItemGroup>
 </Project>

@@ -37,7 +37,7 @@ internal sealed partial class BridgeConfig
 internal static class RequestSendPermissions
 {
     private static string _root="",_deepIdentity="",_openIdentity="";
-    private static RequestSendPermission? _deep,_open;
+    private static RequestSendPermission? _deep,_open,_local;
     internal static void CaptureProviderIdentity(BridgeConfig config)
     {
         // In-memory comparison only; no credential value or digest is logged.
@@ -58,7 +58,17 @@ internal static class RequestSendPermissions
     {
         string root=Path.GetFullPath(config.DataDirectory);
         if(!string.Equals(root,_root,StringComparison.OrdinalIgnoreCase))
-        { _deep?.Revoke("data_root_changed");_open?.Revoke("data_root_changed");_deep=_open=null;_deepIdentity=_openIdentity="";_root=root; }
+        { _local?.Revoke("data_root_changed");_local=null;_deep?.Revoke("data_root_changed");_open?.Revoke("data_root_changed");_deep=_open=null;_deepIdentity=_openIdentity="";_root=root; }
+        if (config.IsLocal)
+        {
+            _deep?.Revoke("provider_local");
+            _open?.Revoke("provider_local");
+            _deep = _open = null;
+            config.SendPermission = _local ??= new RequestSendPermission(true);
+            return;
+        }
+        _local?.Revoke("provider_changed");
+        _local=null;
         string deep=config.DeepSeekCredentialIdentity;
         string open=config.UsesChatGPT ? (config.ChatGPTSharing ? "chatgpt:"+config.ChatGPTBinding : "") : "api:"+OpenAIIdentity(root);
         if(!config.UsesChatGPT && !OpenAICredentialStore.Exists(root))open="";

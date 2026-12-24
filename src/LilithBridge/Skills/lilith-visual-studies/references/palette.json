@@ -1,0 +1,40 @@
+{
+  "title": "两种画面，一张信纸",
+  "skill": "skill/lilith-visual-studies",
+  "source": "对照两部作品的官方展示、桌面版 Notes 信纸及手绘心形的像素。这是个人观察。",
+  "measured": {
+    "paper": "#EEF3F8",
+    "rule": "#BACEE3",
+    "pen": "#F56D79"
+  },
+  "sampled_from": {
+    "paper": "桌面版 Notes/letter_bg.png 纸面",
+    "rule": "桌面版 Notes/letter_bg.png 横线",
+    "pen": "桌面版 Notes/redHeart5.png 的红色"
+  },
+  "studies": [
+    {
+      "name": "视觉小说",
+      "approx": [
+        "#151429",
+        "#F8F8FB",
+        "#91AED2",
+        "#C24251"
+      ],
+      "note": "墨色大块和冷白剪影先立住空间，冰蓝只切出几面阴影。极细的白线挨着实黑边。红有时小到一处反光，有时铺满一道横切画面的平面。远处的细节更轻。",
+      "source": "https://store.steampowered.com/app/2873080/"
+    },
+    {
+      "name": "桌面",
+      "approx": [
+        "#FDE4E9",
+        "#FAFAFD",
+        "#839ACC",
+        "#212038"
+      ],
+      "note": "一根低低的水平线就能托住很小的主体。余下大块浅色留给原本就存在的桌面。换成纸条，左边打孔，边缘和横线颜色很轻，手写的红笔痕迹略有歪斜。",
+      "source": "https://store.steampowered.com/app/4643090/"
+    }
+  ],
+  "try_out": "可以先只看黑白轮廓，再看一笔颜色改变了哪里。字挨得太近时可量 measureText 的实际宽度，再看缩小后的样子。"
+}

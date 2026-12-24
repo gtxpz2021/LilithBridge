@@ -10,7 +10,7 @@ LilithBridge作者有权许可的自有源码、工具与文档采用根目录MI
 
 Mono.Cecil 0.11.4保留MIT全文。普通单EXE另内嵌Python、固定BepInEx、25个小wheel与10个小模型文件；thin更新ZIP内嵌Python与Mono加载链。第三方均保留各自许可，不归项目MIT。游戏本体和旧版生成interop不分发。
 
-## v0.5.2-beta Mono 加载链的许可状态
+## v0.5.3-beta Mono 加载链的许可状态
 
 **已补齐（2026-12-16）**，逐文件映射见 `THIRD-PARTY-SOURCES/MonoLoader/README.md`：
 
@@ -23,9 +23,9 @@ Mono.Cecil 0.11.4保留MIT全文。普通单EXE另内嵌Python、固定BepInEx�
 **仍然未决（不因“已验证可用”而视为许可已清）：**
 
 - **`BepInEx\unstripped_corlib` 的 4 个 BCL 覆盖 DLL**：`System.dll` / `System.Core.dll` 取自 Unity 2022.3.14f1 的另一款游戏 BCL，`System.Net.Http.dll` / `Mono.Security.dll` 取自 Unity 2021.3.45 官方 corlibs；编译引用为 `corlibs-2021.3.45`。该组合已在迁移后的真实游戏上验证可用，但 **跨版本 BCL 的 provenance 与再分发许可尚未完成法务审阅；本版不声称已获再分发授权**。若要求统一版本，需重新验证布局，不作为本次擅自替换。
-- **旧 BepInEx 6（IL2CPP）归档**：`THIRD-PARTY-SOURCES/BepInEx/` 保存旧 BepInEx 6 `32fb12f` 的 LGPL-2.1 文本与上游源码；该归档仍随 Setup 作旧参考/离线缓存（Mono 流程不使用），归档内 Doorstop 4.5.0、CoreCLR、Il2CppInterop/Cpp2IL 等随组件通知尚未逐项闭合。它不能与 BepInEx 5 的 MIT 混为一谈。
+- **旧 BepInEx 6（IL2CPP）归档**：`THIRD-PARTY-SOURCES/BepInEx/` 保存旧 BepInEx 6 `32fb12f` 的 LGPL-2.1 文本与上游源码；v0.5.3-beta 已从安装包移除旧二进制缓存，保留迁移校验摘要，归档内 Doorstop 4.5.0、CoreCLR、Il2CppInterop/Cpp2IL 等随组件通知尚未逐项闭合。它不能与 BepInEx 5 的 MIT 混为一谈。
 - **原作语料与角色材料**：`setup/story/first-game.collection.jsonl` 与 `PersonaDefaults.cs` 中的原作示例保留原作权利，既有再分发授权证据为 `not_established`（详见上文）。
 - **可选语音包与模型权重**：SenseVoice、Qwen3-TTS、FlashSR、audiocpp_server、BGE 与各 wheel 有自己的许可/模型条款；本仓库 MIT 不覆盖，本轮未逐项完成法务核对。
 - 安装器与发行包未签名；以上未决事项不因"已验证可用"而视为许可已清。
 
-> 更正：此前 `v0.5.2-beta` 文档曾把 BepInEx 5.4.23.6 写成 “LGPL2.1-or-later”，并把 BepInEx 5 与旧 BepInEx 6 混在一起。现更正为：**BepInEx 5.4.23.6 = MIT；Doorstop 4.6.0 = LGPL-2.1；旧 BepInEx 6 = LGPL-2.1**。已发布的 Setup/thin/source 资产未重打包（内嵌文档是构建时快照）；Release 另附 [许可与源码补充包 `LilithBridge-Licenses-0.5.2-beta.zip`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.2-beta/LilithBridge-Licenses-0.5.2-beta.zip)，当前口径以该补充包与本文件为准。
+> 更正：此前 `v0.5.2-beta` 文档曾把 BepInEx 5.4.23.6 写成 “LGPL2.1-or-later”，并把 BepInEx 5 与旧 BepInEx 6 混在一起。现更正为：**BepInEx 5.4.23.6 = MIT；Doorstop 4.6.0 = LGPL-2.1；旧 BepInEx 6 = LGPL-2.1**。v0.5.2-beta 已发布的 Setup/thin/source 资产未重打包（内嵌文档是构建时快照）；Release 另附 [许可与源码补充包 `LilithBridge-Licenses-0.5.2-beta.zip`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.2-beta/LilithBridge-Licenses-0.5.2-beta.zip)，本版随附更新后的许可与源码补充包 LilithBridge-Licenses-0.5.3-beta.zip。

@@ -170,8 +170,6 @@ internal static class AmbushPrompt
     public static string BuildMidSessionLingerReason(double quietSeconds)
     {
         int mins = Math.Max(1, (int)Math.Round(quietSeconds / 60.0));
-        return $"你们刚才聊过一阵，之后安静待在一起约 {mins} 分钟（玩家仍在电脑旁且未处于高专注拦截态）。"
-            + "这只是安静共处的客观间隙，不代表他忘了你或有话没说完。\n"
-            + AntiNaggingContract;
+        return $"交谈后已有约 {mins} 分钟没有互动。对方现在是否方便接话未知。";
     }
 }

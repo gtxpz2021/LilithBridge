@@ -18,7 +18,7 @@ namespace LilithSetup
         public bool Plugin = true, Loader = true, Runtime = true, Model = true, Configure = true, EnableRecall = true, VoicePack, Network = true, DownloadPlugin, Confirm = true, ProviderEdited;
         public ReleaseUpdate Update;
         internal string RuntimeStorageRoot = "";
-        internal bool FromHandoff, LostHandoffDraft;
+        internal bool FromHandoff, LostHandoffDraft, LegacyChoices;
     }
     public sealed class WizardProgress
     {
@@ -36,7 +36,7 @@ namespace LilithSetup
     public static class WizardCore
     {
         public const bool PreviewChannel = true;
-        public const int InstallerSchema = 20, SupportedConfigSchema = 1;
+        public const int InstallerSchema = 21, SupportedConfigSchema = 1;
         public static ReleaseUpdate CheckUpdate(CancellationToken cancel)
         {
             TrustedDownloads.UsePlatformTls();
@@ -164,8 +164,12 @@ namespace LilithSetup
                 }
             }
             InstallManifest manifest = InstallManifest.Load(manifestRoot);
-            var running = System.Diagnostics.Process.GetProcessesByName("Lilith"); bool gameRunning = running.Length > 0; foreach (var process in running) process.Dispose();
-            if (gameRunning) { result.State = "WaitingForExit"; result.Message = "所需插件包已准备。请正常退出游戏，再点“继续安装”；运行中的游戏文件不会替换。关闭此窗口后，下次会复用已核验下载。"; return result; }
+            if (InstallerCore.GameOrStageRunning())
+            {
+                result.State = "WaitingForExit";
+                result.Message = "请正常退出游戏和舞台窗口后点「继续安装」。本次尚未替换游戏文件，已核验的下载会保留。";
+                return result;
+            }
             InstallerCore.RequireStopped();
             bool mono = manifest.Runtime == "mono";
             var host = HostCapabilities.Inspect(game, Path.Combine(manifestRoot, "payload/LilithBridge.dll"), manifest);
@@ -209,6 +213,7 @@ namespace LilithSetup
             {
                 Say(report, "plugin", "working", mono ? "迁移加载器并安装插件，保留旧运行时与插件备份" : "检查并安装插件，保留可回退备份", 25);
                 var plan = InstallerCore.Inspect(manifest, game); var install = InstallerCore.Install(manifest, plan, true); result.PluginInstalled = install.Committed || install.NoChange;
+                if (result.PluginInstalled) Say(report, "plugin", "installed", "插件文件已就绪，正在准备其他组件。", 26);
             }
             CopyContext context = SetupCore.Inspect(game); result.DataRoot = context.DataRoot; Snapshot snapshot = SetupCore.ReadSnapshot(context.ConfigPath);
             SetupCore.Require(snapshot.Digest == options.ExpectedConfigDigest, "LBSETUP_CONFIG_CHANGED_RECHECK");
@@ -386,7 +391,24 @@ namespace LilithSetup
             if (code == "LBWIZ_CONSOLE_CONFIG_AMBIGUOUS" || code == "LBWIZ_CONSOLE_CONFIG_CHANGED") return "启动日志设置存在重复或已发生变化，已停止自动处理。请保留 BepInEx/config 下的配置与备份，再重新核对；现有游戏存档未修改。";
             if (code == "LBWIZ_RUNTIME_INSTALL_FAILED") return "召回环境未通过检查，配置尚未切换。可重试，或检查系统运行库状态；脱敏技术记录在产品专用环境目录或数据目录的 .setup-checks 中。";
             if (code == "LBWIZ_EXISTING_COMPONENT_CHANGED") return "检测到本地召回脚本存在非官方手动修改，为保护已有改动未覆盖原文件。请先备份自定义修改或移开该文件后重试。";
-            if (code == "LBSETUP_CONFIG_CHANGED_RECHECK") return "配置在操作期间发生变化，本次没有覆盖。点“重新读取”核对后再继续。";
+            if (code == "LBSETUP_CONFIG_CHANGED_RECHECK") return "检测到其他程序改动了配置，已保留它的修改。点「重新读取设置」再核对。未保存的服务或密钥请重新填写。";
+            if (code.StartsWith("LBWIZ_SPACE:"))
+            {
+                var fields = code.Split(':');
+                if (fields.Length == 5) return fields[1] + " 盘还需释放 " + fields[2] + " MiB（预计需要 " + fields[3] + " MiB，可用 " + fields[4] + " MiB）。可取消加装检索或语音后重新检查。";
+            }
+            if (code.StartsWith("LBWIZ_OFFLINE_MISSING:"))
+            {
+                var fields = code.Split(new[]{':'}, 3);
+                if (fields.Length == 3) return "离线资源缺少 " + fields[1] + " 项，第一项为 " + fields[2] + "。请补齐后重新检查，或在「更多选项」中允许联网。也可以先取消加装本地检索和语音。";
+            }
+            if (error is IOException)
+            {
+                int reason = error.HResult & 65535;
+                if (reason == 112 || reason == 39) return "写入磁盘时空间不足。请检查系统盘和游戏所在盘的剩余空间，再重新检查。";
+                if (reason == 32 || reason == 33) return "文件正被占用，请退出游戏、舞台和正在使用这些文件的程序后重试。";
+                if (error is PathTooLongException) return "文件路径过长。请将安装包和离线资源放到较短的路径后重试。";
+            }
             if (code == "LBSETUP_NEW_SERVICE_REQUIRES_OWN_KEY_OR_EXPLICIT_CLEAR") return "服务地址已经更换。请填写新服务对应的 Key；原服务的 Key 尚未修改，也不会自动带到新服务。";
             if (code == "LBWIZ_RESOURCE_ARCHIVE_HASH" || code == "LBWIZ_RESOURCE_ARCHIVE_CHANGED") return "旁边离线资源ZIP未通过完整性校验，该文件未投入使用。请重新取得完整资源包；现有资料不覆盖。";
             if (code == "LBWIZ_RESOURCE_ARCHIVE_SPACE") return "自动解压资源的位置空间不足。请把完整小安装包和资源ZIP放在有足够空间的可写目录后继续。";
@@ -407,8 +429,12 @@ namespace LilithSetup
             if (code == "LBWIZ_INSTALLER_UPDATE_REQUIRED") return "该发行需要更新安装器。已核验的官方安装包已保留在本机下载缓存；当前插件和配置尚未替换。请使用该包中的新版安装器继续。";
             if (code == "LBWIZ_HANDOFF_PROTOCOL_UNSUPPORTED") return "该发行需要新版安装器，但未提供受支持的安全交接信息。已保留核验后的包，当前插件与配置未替换；本次不能自动切换。";
             if (code.StartsWith("LBWIZ_HANDOFF_")) return "安装器切换尚未完成，原安装包仍可打开，插件和配置没有因切换而被替换。请保留检查代码：" + code;
+            if (code.StartsWith("LBWIZ_DOWNLOAD_"))
+                return "下载未通过地址、长度或内容校验，未使用该文件。可重试或在「更多选项」选择完整离线资源。检查代码 " + code;
             if (code.StartsWith("LBWIZ_OFFLINE_FILE_MISSING:")) return "离线包缺少文件：" + code.Substring(code.IndexOf(':') + 1) + "。可补齐离线包，或勾选联网下载后重试。";
-            if (code == "LBWIZ_IL2CPP_GAME_REQUIRES_V051") return "当前游戏仍是 IL2CPP 版本。v0.5.2-beta 只支持更新后的 Mono 版本：请继续使用 v0.5.1 安装器，或等 Steam 把游戏更新为 Mono 后再运行本安装器。本次没有安装/替换任何文件。";
+            if (code == "LBINSTALL_NEW_DATA_TARGET_UNVERIFIED" || code == "LBINSTALL_DATA_STATE_UNKNOWN")
+                return "无法确认目标插件能完整保留当前资料。已停止切换，请保留资料目录并继续使用能读取它的版本。";
+            if (code == "LBWIZ_IL2CPP_GAME_REQUIRES_V051") return "当前游戏仍是 IL2CPP 版本。v0.5.3-beta 只支持更新后的 Mono 版本：请继续使用 v0.5.1 安装器，或等 Steam 把游戏更新为 Mono 后再运行本安装器。本次没有安装/替换任何文件。";
             if (code == "LBWIZ_MONO_LOADER_REQUIRES_PLUGIN") return "在 Mono 游戏上加载器迁移与插件安装是一起的：旧插件会被归档到加载器迁移备份，必须同时安装新版插件。请勾选插件（或不要单独切换加载器）。";
             if (code.StartsWith("LBWIZ_MONO_") || code.StartsWith("LBWIZ_LOADER_")) return InstallerCore.Explain(error);
             return InstallerCore.Explain(error) + "\r\n已完成的组件会保留。重新开始会先检查；配置只在最后核验后提交。";

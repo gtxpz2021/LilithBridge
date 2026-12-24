@@ -107,7 +107,7 @@ LilithBridge 严格把“找线索”和“做判断”拆给两层：
 
 ## 四、运行时迁移与近期改动
 
-### 当前：`v0.5.2-beta` 的 Mono 运行时迁移
+### 运行时基线：`v0.5.2-beta` 的 Mono 运行时迁移
 
 官方游戏从 Unity IL2CPP 切换到 Mono 后，加载链由 BepInEx 6 IL2CPP 改为 **BepInEx 5.4.23.6 + Doorstop 4.6.0**，插件以 Mono net472 重新编译；新增 4 个 BCL 覆盖 DLL 与当前基线只放宽方法/类型可见性的 `LilithBridge.MonoPublicizer.dll`（11 个私有实例字段继续通过 `MonoPrivateFields.cs` 反射读取）。安装器会把旧 BepInEx 6 加载器/旧插件移入 `.LilithBridge-installer\loader-migrations\<id>\before\` 再写入新链；数据格式延续 v0.5.1，`config.json` 与 `B1` 不被改写。细节与排障见 [AGENTS.md](AGENTS.md)、[升级兼容说明](UPGRADE-COMPATIBILITY.zh-CN.md) 与 [RELEASE-NOTES](RELEASE-NOTES.zh-CN.md)。许可与分发的未决项没有因迁移完成而消失，尤其 BCL 覆盖层仍不能声称已获再分发授权。
 

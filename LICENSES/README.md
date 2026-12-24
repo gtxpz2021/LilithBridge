@@ -14,7 +14,7 @@ The project's own source, scripts, installer tools and documentation are license
 | `dotnet-runtime-MIT.txt` | 9 .NET companion libraries (exact versions in `THIRD-PARTY-SOURCES/MonoLoader/README.md`) | https://github.com/dotnet/runtime and https://github.com/dotnet/corefx | MIT. |
 | `Microsoft.Web.WebView2.txt` | Microsoft.Web.WebView2 1.0.2903.40 | Microsoft WebView2 SDK NuGet package | Used by the optional `LilithStageHost.exe`. |
 
-**Legacy BepInEx 6 (IL2CPP):** `THIRD-PARTY-SOURCES/BepInEx/BepInEx-LGPL-2.1.txt` is the LGPL-2.1 text for BepInEx 6 `32fb12f`, which is not used by the Mono flow but is still bundled in the legacy offline-cache archive. Its source archive and receipt are in that directory. BepInEx 6's transitive components (Doorstop 4.5.0, CoreCLR, Il2CppInterop/Cpp2IL, HarmonyX, MonoMod, etc.) are not all separately archived; see `THIRD-PARTY-NOTICES.md`.
+**Legacy BepInEx 6 (IL2CPP):** `THIRD-PARTY-SOURCES/BepInEx/BepInEx-LGPL-2.1.txt` is the LGPL-2.1 text for BepInEx 6 `32fb12f`, whose binary distribution is no longer cached in either installer as of v0.5.3-beta. Its source archive and receipt are in that directory. BepInEx 6's transitive components (Doorstop 4.5.0, CoreCLR, Il2CppInterop/Cpp2IL, HarmonyX, MonoMod, etc.) are not all separately archived; see `THIRD-PARTY-NOTICES.md`.
 
 **Not covered / not cleared here:** the 4 Unity BCL overlay DLLs in `BepInEx\unstripped_corlib` (provenance and redistribution permission unresolved); the first-game script corpus and character/persona material; and optional voice-pack/model components (SenseVoice, Qwen3-TTS, FlashSR, audiocpp_server, BGE, wheels). See `LICENSE-STATUS.md` for the current status.
 

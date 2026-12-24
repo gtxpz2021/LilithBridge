@@ -8,7 +8,26 @@ internal sealed record LiveTailMessage(string Role, string Content);
 
 internal sealed record HybridTailSplit(
     IReadOnlyList<ProjectedHistoryTurn> EnvelopeHistory,
-    IReadOnlyList<LiveTailMessage> LiveTailMessages);
+    IReadOnlyList<ProjectedHistoryTurn> TailTurns)
+{
+    internal IReadOnlyList<LiveTailMessage> LiveTailMessages { get; } = Coalesce(TailTurns);
+    internal string? SeparateDelivery { get; init; }
+
+    // Provider messages can combine adjacent turns. Keep the actual source
+    // turns as well: a message count is not a history offset.
+    internal static IReadOnlyList<LiveTailMessage> Coalesce(IEnumerable<ProjectedHistoryTurn> turns)
+    {
+        var result = new List<LiveTailMessage>();
+        foreach (var turn in turns)
+        {
+            if (result.Count > 0 && result[^1].Role == turn.Role)
+                result[^1] = new(turn.Role, result[^1].Content + "\n" + turn.Text);
+            else
+                result.Add(new(turn.Role, turn.Text));
+        }
+        return result;
+    }
+}
 
 internal sealed partial class DeepSeekClient
 {
@@ -21,17 +40,37 @@ internal sealed partial class DeepSeekClient
         MemoryStore? historyOwner,
         bool eligibleContext)
     {
-        if (!eligibleContext || turns.Count < 2)
-            return new(turns, Array.Empty<LiveTailMessage>());
+        if (!eligibleContext || turns.Count == 0)
+            return new(turns, Array.Empty<ProjectedHistoryTurn>());
 
         string arrMode = (config.HistoryArrangementMode ?? "hybrid").Trim().ToLowerInvariant();
+        // A displayed initiative can be the latest thing she actually said.
+        // Keep it in its own assistant slot, never joined to the earlier reply.
+        // The source of the opportunity stays outside her utterance.
+        if (arrMode == "preserve_turns" && config.InterventionInquiryEnabled
+            && IsLiveTailEligibleTurn(turns[^1])
+            && UtteranceAttribution.DisplayedOpportunity(turns[^1].Records) is { } opportunity)
+        {
+            var last = turns[^1];
+            var at = last.Records[^1].Timestamp;
+            string when = at == default ? "" : at.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + " ";
+            return new(turns.Take(turns.Count - 1).ToArray(), new[] { last })
+            {
+                SeparateDelivery = "[后接第1条] " + when + "你单独说过的原话，已在对话框显示。对方是否看见未知。" + opportunity
+            };
+        }
+        if (turns.Count < 2) return new(turns, Array.Empty<ProjectedHistoryTurn>());
 
         int eligibleStart = turns.Count;
-        while (eligibleStart > 0 && IsLiveTailEligibleTurn(turns[eligibleStart - 1]))
+        // A later initiative must not get spliced into the previous answer as a
+        // second paragraph. Keep its scheduling receipt outside assistant text.
+        while (eligibleStart > 0 && IsLiveTailEligibleTurn(turns[eligibleStart - 1])
+            && !(config.InterventionInquiryEnabled
+                && UtteranceAttribution.DisplayedOpportunity(turns[eligibleStart - 1].Records) != null))
             eligibleStart--;
 
         if (turns.Count - eligibleStart < 2)
-            return new(turns, Array.Empty<LiveTailMessage>());
+            return new(turns, Array.Empty<ProjectedHistoryTurn>());
 
         if (arrMode == "preserve_turns")
         {
@@ -40,18 +79,7 @@ internal sealed partial class DeepSeekClient
                 startIdx++;
             if (startIdx < turns.Count && turns.Skip(startIdx + 1).Any(t => t.Role == "assistant"))
             {
-                var envKeep = turns.Take(startIdx).ToArray();
-                var tailAll = new List<LiveTailMessage>(turns.Count - startIdx);
-                for (int i = startIdx; i < turns.Count; i++)
-                {
-                    var entry = turns[i];
-                    string role = entry.Role == "assistant" ? "assistant" : "user";
-                    if (tailAll.Count > 0 && tailAll[^1].Role == role)
-                        tailAll[^1] = new(role, tailAll[^1].Content + "\n" + entry.Text);
-                    else
-                        tailAll.Add(new(role, entry.Text));
-                }
-                return new(envKeep, tailAll);
+                return new(turns.Take(startIdx).ToArray(), turns.Skip(startIdx).ToArray());
             }
         }
         else if (arrMode == "ondemand_older")
@@ -61,18 +89,7 @@ internal sealed partial class DeepSeekClient
                 startIdx++;
             if (startIdx < turns.Count && turns.Skip(startIdx + 1).Any(t => t.Role == "assistant"))
             {
-                var tailRecent = new List<LiveTailMessage>(turns.Count - startIdx);
-                for (int i = startIdx; i < turns.Count; i++)
-                {
-                    var entry = turns[i];
-                    string role = entry.Role == "assistant" ? "assistant" : "user";
-                    if (tailRecent.Count > 0 && tailRecent[^1].Role == role)
-                        tailRecent[^1] = new(role, tailRecent[^1].Content + "\n" + entry.Text);
-                    else
-                        tailRecent.Add(new(role, entry.Text));
-                }
-                // Older turns are intentionally withheld from inline envelope to test on-demand review_context retrieval.
-                return new(Array.Empty<ProjectedHistoryTurn>(), tailRecent);
+                return new(Array.Empty<ProjectedHistoryTurn>(), turns.Skip(startIdx).ToArray());
             }
         }
 
@@ -137,7 +154,7 @@ internal sealed partial class DeepSeekClient
             if (splitIdx < 0)
             {
                 splitIdx = PickDefaultSplit();
-                if (splitIdx < 0) return new(turns, Array.Empty<LiveTailMessage>());
+                if (splitIdx < 0) return new(turns, Array.Empty<ProjectedHistoryTurn>());
                 string nextAnchor = FirstEventId(turns[splitIdx]);
                 if (historyOwner != null)
                     historyOwner.SetLiveTailAnchorEventId(nextAnchor);
@@ -146,22 +163,13 @@ internal sealed partial class DeepSeekClient
             }
         }
 
-        var envelope = turns.Take(splitIdx).ToArray();
-        var coalesced = new List<LiveTailMessage>(turns.Count - splitIdx);
-        for (int i = splitIdx; i < turns.Count; i++)
-        {
-            var entry = turns[i];
-            string role = entry.Role == "assistant" ? "assistant" : "user";
-            if (coalesced.Count > 0 && coalesced[^1].Role == role)
-                coalesced[^1] = new(role, coalesced[^1].Content + "\n" + entry.Text);
-            else
-                coalesced.Add(new(role, entry.Text));
-        }
-        return new(envelope, coalesced);
+        return new(turns.Take(splitIdx).ToArray(), turns.Skip(splitIdx).ToArray());
     }
 
     private static bool IsLiveTailEligibleTurn(ProjectedHistoryTurn entry) =>
         entry.Role is "user" or "assistant"
+        // A plain role=user message would lose who composed the option.
+        && UtteranceAttribution.SingleInputSource(entry.Records) == null
         && !DialogueMaterialEnvelope.IsNativeTurnRecords(entry.Records)
         && !DialogueMaterialEnvelope.IsLocalFallbackTurnRecords(entry.Records)
         && UtteranceAttribution.Reported(entry.Role, entry.Text) == null
@@ -212,7 +220,8 @@ internal sealed partial class DeepSeekClient
                 {
                     bodies.Add(new RequestSourceBody("utterance", record.EventId, record.Text,
                         "history[" + index + "].text", record.Role, record.Origin,
-                        record.DeliveryState, start, record.Text.Length));
+                        record.DeliveryState, start, record.Text.Length)
+                    { InputEvidence = UtteranceAttribution.InputEvidence(record) });
                     start += record.Text.Length;
                 }
             }
@@ -223,7 +232,8 @@ internal sealed partial class DeepSeekClient
         if (currentUser != null && currentUser.Text == actualCurrentText)
             bodies.Add(new RequestSourceBody("utterance", currentUser.EventId, currentUser.Text,
                 "current_input", currentUser.Role, currentUser.Origin,
-                currentUser.DeliveryState, 0, currentUser.Text.Length));
+                currentUser.DeliveryState, 0, currentUser.Text.Length)
+            { InputEvidence = UtteranceAttribution.InputEvidence(currentUser) });
         return bodies;
     }
 }

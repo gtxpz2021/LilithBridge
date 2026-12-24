@@ -38,8 +38,8 @@ internal sealed partial class NativeOpenAISettings
     {
         string binding = config.DataDirectory + "\n" + config.ModelProvider + "\n" + config.OpenAIAuthMode + "\n" + config.BaseUrl + "\n" + config.DeepSeekKeyOwner;
         if (_credentialBinding != binding) { ClearKeyInputs(); _credentialBinding = binding; }
-        _deepseekPrivacy.gameObject.SetActive(!config.IsOpenAI);
-        if (config.IsOpenAI) return;
+        _deepseekPrivacy.gameObject.SetActive(config.ModelProvider == "deepseek");
+        if (config.ModelProvider != "deepseek") return;
         _deepseekKeyState.text = string.IsNullOrWhiteSpace(config.ApiKey)
             ? "尚未配置当前服务的 Key" : "当前服务的 Key 已设置 · 不回显";
         string host = Uri.TryCreate(config.BaseUrl, UriKind.Absolute, out var endpoint) ? endpoint.Authority : "地址无效";
@@ -49,7 +49,7 @@ internal sealed partial class NativeOpenAISettings
 
     private void SaveDeepSeekKey(bool clear)
     {
-        if (_config.IsOpenAI) { ClearKeyInputs(); return; }
+        if (_config.ModelProvider != "deepseek") { ClearKeyInputs(); return; }
         try
         {
             _config = ConfigStore.SetDeepSeekApiKey(_config, clear ? "" : _deepseekKey.text, clear);

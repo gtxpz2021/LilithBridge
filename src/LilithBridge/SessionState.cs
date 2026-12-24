@@ -39,6 +39,7 @@ internal enum TimePhase
 
 internal sealed class NativeStateSnapshot
 {
+    internal NativeStateSnapshot ForReading() => (NativeStateSnapshot)MemberwiseClone();
     public bool IsSleep { get; set; }
     public bool IsLieDown { get; set; }
     public bool IsSit { get; set; }
@@ -77,11 +78,12 @@ internal sealed class NativeStateSnapshot
 internal sealed class SessionState
 {
     // Session-local request receipts, not a persisted memory/vision store.
+    internal MomentTape Moments { get; } = new();
     public VisualSupplyLedger VisualSupply { get; } = new();
     public PaperTraceStore? PaperTraces { get; set; }
     public WorkingDeskHandoff WorkingDesk { get; } = new();
     public DateTimeOffset Now { get; set; } = DateTimeOffset.Now;
-    public NativeStateSnapshot Native { get; } = new();
+    public NativeStateSnapshot Native { get; private set; } = new();
     public bool NativeDialogueActive { get; set; }
     public bool PlayerOptionsShowing { get; set; }
     public bool BusyOrAwaitingResponse { get; set; }
@@ -111,6 +113,31 @@ internal sealed class SessionState
     internal sealed record PrivateLine(string Text, DateTimeOffset WrittenAt, string When, string Origin)
     {
         internal PrivateLineDependency[]? Dependencies { get; init; }
+        // A successor inherits withdrawal checks, never the choice to reopen an edition.
+        internal PrivateLineDependency? ChosenDraft { get; init; }
+        internal KeptReading? ChosenReading { get; init; }
+        internal bool WithoutEveryday { get; init; }
+        // The collision-resistant request pair locates actual displayed
+        // bubbles only. A silent or failed request never becomes dialogue.
+        internal string OriginSession { get; init; } = "";
+        internal string OriginRequest { get; init; } = "";
+        // Reuse the permission proof for material derived from a reflection.
+        // The proof has source versions, never a copy of the source bodies.
+        internal PersistedPaperSourceProof? ReflectionBasis { get; init; }
+        internal string ProposedAct { get; init; } = "";
+        internal string AfterEvidence { get; init; } = "";
+        // Spending an idle opportunity must survive a restart, including when
+        // the model writes a successor draft or the transport fails.
+        internal bool WaitForPlayer { get; init; }
+        // Optional lower bound chosen with this line. It is not an alarm or
+        // a permission to bypass the game's presence and attention settings.
+        internal DateTimeOffset? NotBeforeUtc { get; init; }
+        // Transport pacing. Never present this as a time she selected.
+        internal DateTimeOffset? RetryAfterUtc { get; init; }
+        // The clock changes eligibility for delivery, never the interval
+        // that can be inspected once the line is actually in hand.
+        internal bool FromPrivateOpportunity => When == "quiet" && Origin.Length == 0
+            && Guid.TryParseExact(OriginRequest, "N", out _) && Guid.TryParseExact(OriginSession, "N", out _);
     }
     internal sealed record LineSlot(PrivateLine? Value);
     private LineSlot _lineSlot = new(null);
@@ -124,13 +151,37 @@ internal sealed class SessionState
     public string LastUserEventId { get; set; } = "";
     public string LastAssistantEventId { get; set; } = "";
     public int ShortTermEventLimit { get; set; } = 32;
-    public List<LilithSceneEvent> RecentEvents { get; } = new();
-    public RelationshipState Relationship { get; } = new();
-    public WorldBelief Belief { get; } = new();
+    public List<LilithSceneEvent> RecentEvents { get; private set; } = new();
+    public RelationshipState Relationship { get; private set; } = new();
+    public WorldBelief Belief { get; private set; } = new();
+
+    // Only used for one detached read. Scene events are immutable. The
+    // native widgets, desktop, paper and working desk have already been
+    // rendered together on the game thread by CapturePlayerView.
+    internal (string Actions, string Present)? CapturedView { get; private set; }
+    internal SessionState ForReading(string actions, string present)
+    {
+        var view = (SessionState)MemberwiseClone();
+        view.Native = Native.ForReading();
+        view.Relationship = Relationship.ForReading();
+        view.Belief = Belief.ForReading();
+        view.RecentEvents = new List<LilithSceneEvent>(RecentEvents);
+        view._inputOpenTimes = new List<DateTimeOffset>(_inputOpenTimes);
+        view.PaperTraces = null;
+        view.CapturedView = (actions, present);
+        return view;
+    }
     private bool _conversationStarted;
+    private bool _openingHandled;
+    internal bool OpeningHandled => _openingHandled || HasStartedConversation();
+    private bool _playerActed;
+    // The game may label a dialogue node 'player' while the options are
+    // still on screen. Only a submitted input or an actual selection counts.
+    internal bool HasPlayerContribution => _playerActed || LastUserEventId.Length > 0;
+    internal void MarkOpeningHandled() => _openingHandled = true;
     private LilithSceneEvent? _lastUserEvent;
     private LilithSceneEvent? _lastReplyEvent;
-    private readonly List<DateTimeOffset> _inputOpenTimes = new();
+    private List<DateTimeOffset> _inputOpenTimes = new();
 
     // Only references to withdrawn identities are removed. A late auxiliary
     // result must not clear a newer input, even when its wording is identical.
@@ -153,6 +204,7 @@ internal sealed class SessionState
         // populated RecentEvents directly. This state lasts until reset.
         if (IsPlayerConversation(sceneEvent) || HasStartedConversation())
             _conversationStarted = true;
+        if (sceneEvent.Kind is SceneEventKind.UserInput or SceneEventKind.OptionSelected) _playerActed = true;
         RememberConversationMaterial(sceneEvent);
         // Coalesce consecutive foreground window switches so rapid Alt-Tabbing
         // does not evict touch, drag, or native option events from RecentEvents.
@@ -180,7 +232,7 @@ internal sealed class SessionState
         RecentEvents.Clear();
         WorkingDesk.Clear();
         System.Threading.Interlocked.Exchange(ref _lineSlot, new LineSlot(null));
-        _conversationStarted = false;
+        _conversationStarted = _openingHandled = _playerActed = false;
         _lastUserEvent = null;
         _lastReplyEvent = null;
         LastUserText = "";
@@ -192,6 +244,7 @@ internal sealed class SessionState
         PlayerOptionsShowing = false;
         BusyOrAwaitingResponse = false;
         ForegroundApp = null;
+        Belief.ObserveForeground(null);
         Attention = AttentionTarget.Idle;
         Mood = MoodKind.Calm;
         MoodReason = "";
@@ -332,7 +385,7 @@ internal sealed class SessionState
         return builder.ToString();
     }
 
-    public string BuildPersonaContext(bool playerDirected = true)
+    public string BuildPersonaContext(bool playerDirected = true, bool includeTopic = true)
     {
         var builder = new StringBuilder();
         builder.AppendLine("[莉莉丝长期人格]");
@@ -344,6 +397,7 @@ internal sealed class SessionState
             builder.AppendLine("[你们之间真实留下过的事（不是评分，也不是标签）]");
             builder.AppendLine("- " + relationship);
         }
+        if (!includeTopic) return builder.ToString();
         builder.AppendLine();
         builder.AppendLine("[莉莉丝会话层]");
         builder.AppendLine((playerDirected ? "本轮最新话头（需结合紧邻对话脉络理解，勿孤立切题）=" : "此前交谈的话题（历史线索，不是新问题）=") + (ConversationTopic.Length > 0 ? ConversationTopic : "还没有固定话题"));
@@ -503,8 +557,7 @@ internal sealed class SessionState
         return false;
     }
 
-    // A successful proactive decision can also consume the initial-session
-    // opportunity without manufacturing a spoken event (intentional silence).
+    // Explicit conversation start only. A silent opening has its own flag.
     public void MarkConversationStarted() => _conversationStarted = true;
 
     private void RememberConversationMaterial(LilithSceneEvent sceneEvent)

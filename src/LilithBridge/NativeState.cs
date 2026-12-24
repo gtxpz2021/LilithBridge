@@ -145,6 +145,12 @@ internal static class NativeEventLog
     }
 }
 
+[Flags]
+internal enum LookupReceipt
+{
+    Unknown = 0, Requested = 1, Material = 2, DraftRead = 4, DraftSaved = 8, LetterOpened = 16, SavedWebRead = 32, PageShared = 64
+}
+
 internal sealed class MemoryTurn
 {
     [System.Text.Json.Serialization.JsonIgnore]
@@ -182,12 +188,24 @@ internal sealed class MemoryTurn
     public string SessionId { get; set; } = "";
     public long Sequence { get; set; }
     public string DeliveryState { get; set; } = "legacy_unknown";
+    // Session-only evidence, not part of chat text, retention or indexing.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal LookupReceipt Lookup { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ManuscriptReference? PageReference { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DeliveryReference? ResultReference { get; set; }
+    // Verifiable deliveries belonging to this displayed reply. These are
+    // neither new speech nor player gestures. Omit the field for ordinary chat.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DeliveryReference[]? DeliveredWorks { get; set; }
     // Request-local projection metadata. Only assigned to the rendered copy.
     internal string ProjectedThoughtHandle { get; set; } = "";
     internal string ProjectedThoughtLine { get; set; } = "";
     public MemoryTurn Copy()
     {
         var copy = (MemoryTurn)MemberwiseClone();
+        copy.DeliveredWorks = DeliveredWorks?.ToArray();
         copy.SourceEventIds = SourceEventIds.ToArray();
         copy.SourceNoteIds = SourceNoteIds.ToArray();
         copy.SourceDayIds = SourceDayIds.ToArray();
@@ -304,6 +322,7 @@ internal sealed partial class MemoryStore
         BridgeConfig effectiveConfig = config ?? ConfigStore.Load();
         _longTermEnabled = effectiveConfig.LongTermMemoryEnabled;
         _retrospectiveLessons = effectiveConfig.RetrospectiveLessonsEnabled;
+        _indexOccasions = ThreadsEnabled(effectiveConfig);
         _naturalMemoryEnabled = effectiveConfig.MemoryUserWriteEnabled && effectiveConfig.AutonomousMemoryEnabled
             && effectiveConfig.AutonomousMemoryExtractEveryTurn;
         _dreamsEnabled = effectiveConfig.MemoryDreamsEnabled;
@@ -460,6 +479,50 @@ internal sealed partial class MemoryStore
 
     public MemoryTurn? AddHistory(string role, string text, string eventId = "", string kind = "chat", string sourceEventId = "",
         bool isLocalFallback = false, DateTimeOffset? observedAtUtc = null, bool preserveDisplayedText = false)
+        => AddHistoryCore(role, text, eventId, kind, sourceEventId, isLocalFallback, observedAtUtc, preserveDisplayedText, "");
+
+    internal MemoryTurn? AddPlayerInput(string text, ChoiceOutcomeKind choice)
+        => AddHistoryCore("user", text, "", "chat", "", false, null, false, UtteranceAttribution.InputKind(choice));
+
+    internal MemoryTurn? AddAttachmentGesture(string label)
+        => AddHistoryCore("user", label, "", "chat", "", false, null, false, "attachment:only");
+
+    internal MemoryTurn? AddDeliveryGesture(string text, bool only, CellInput file)
+        => file.DeliveredDigest is { Length: 64 } digest
+            ? AddHistoryCore("user", text, "", "chat", "", false, null, false, only ? "result:point" : "result:comment",
+                resultReference: new DeliveryReference(file.Name, digest) { Point = file.Mark, Selection = file.Selection })
+            : null;
+
+    internal MemoryTurn? AddPageGesture(string text, ChoiceOutcomeKind choice, ManuscriptReference position)
+        => AddHistoryCore("user", text, "", "chat", "", false, null, false,
+            UtteranceAttribution.InputKind(choice), pageReference: position);
+
+    internal MemoryTurn? AddPageSubmission(string text, ManuscriptReference position, bool only)
+        => AddHistoryCore("user", text, "", "chat", "", false, null, false,
+            only ? "page:point" : "page:comment", pageReference: position);
+
+    internal MemoryTurn? AddDisplayedReply(ApiResult reply, string text, string eventId,
+        DateTimeOffset? observedAtUtc = null, bool preserveDisplayedText = false)
+    {
+        var owner = reply.DialogueRequest;
+        bool attributable = !reply.IsAfterbeat && !reply.IsLocalFallback && reply.Error.Length == 0
+            && owner != null && owner.Id == reply.RequestId && owner.ReviewSessionIdentity == _sessionId
+            && owner.UserEventId == reply.SourceUserEventId
+            && HistoryBoundary.TryReplyId(eventId, out string request, out _) && request == owner.Id;
+        var lookup = attributable ? owner!.Lookup : LookupReceipt.Unknown;
+        var turn = AddHistoryCore("assistant", text, eventId, "chat", reply.SourceUserEventId, reply.IsLocalFallback,
+            observedAtUtc, preserveDisplayedText, UtteranceAttribution.OpportunityAtDisplay(reply),
+            attributable && owner!.RequestConfig.InterventionInquiryEnabled ? lookup : LookupReceipt.Unknown,
+            deliveredWorks: attributable ? owner!.GivenWithReply() : null);
+        if (turn != null && (lookup & (LookupReceipt.Requested | LookupReceipt.Material)) != 0)
+            owner!.ReviewBudget?.AcknowledgeDisplay(owner.UserEventId);
+        return turn;
+    }
+
+    private MemoryTurn? AddHistoryCore(string role, string text, string eventId, string kind, string sourceEventId,
+        bool isLocalFallback, DateTimeOffset? observedAtUtc, bool preserveDisplayedText, string requestKind,
+        LookupReceipt lookup = LookupReceipt.Unknown, ManuscriptReference? pageReference = null,
+        DeliveryReference? resultReference = null, DeliveryReference[]? deliveredWorks = null)
     {
         // Received player chat and the opted-in actual ordinary display string
         // retain their layout. This flag never creates an unshown history event;
@@ -474,7 +537,7 @@ internal sealed partial class MemoryStore
         {
             MemoryTurn last = _history[^1];
             if (last.Role == "user" && last.Kind == "chat" && last.SessionId == _sessionId
-                && string.Equals(Clean(last.Text), Clean(text), StringComparison.Ordinal))
+                && last.ResultReference == resultReference && last.PageReference == pageReference && last.RequestKind == requestKind && string.Equals(last.Text, text, StringComparison.Ordinal))
             {
                 last.Timestamp = observedAtUtc ?? DateTimeOffset.UtcNow;
                 SaveList("sessions\\v4-native-chat.json", _history);
@@ -491,6 +554,8 @@ internal sealed partial class MemoryStore
             Role = role,
             Text = text,
             Kind = kind,
+            RequestKind = requestKind, Lookup = lookup, PageReference = pageReference, ResultReference = resultReference,
+            DeliveredWorks = deliveredWorks,
             Origin = kind == "native" ? "game" : role == "user" ? "user"
                 : isLocalFallback ? LocalFallbackOrigin : "model",
             DeliveryState = role == "user" ? "received" : "delivered"
@@ -711,7 +776,10 @@ internal sealed partial class MemoryStore
                 && eligible[i].Role == "user" && eligible[i].Kind == "chat"
                 && eligible[i + 1].Role == "user" && eligible[i + 1].Kind == "chat"
                 && eligible[i].SessionId == eligible[i + 1].SessionId
-                && string.Equals(Clean(eligible[i].Text), Clean(eligible[i + 1].Text), StringComparison.Ordinal))
+                && eligible[i].RequestKind == eligible[i + 1].RequestKind
+                && eligible[i].ResultReference == eligible[i + 1].ResultReference
+                && eligible[i].PageReference == eligible[i + 1].PageReference
+                && string.Equals(eligible[i].Text, eligible[i + 1].Text, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -846,12 +914,14 @@ internal sealed partial class MemoryStore
         // budget ahead of lawful original/retained candidates. Explicit summary
         // getters/history review remain available; ContextBuilder owns opt-in
         // auxiliary presentation separately.
-        candidates.AddRange(GetDayArtifacts(int.MaxValue));
+        // Dreams and day summaries have their own labelled projection. Even
+        // with recall isolation off, neither is a fact stated by the player.
         // Only player-stated facts are eligible as memory candidates. Lilith's
         // own previous replies stay in the conversation history (GetRecentHistory)
         // but must not be re-injected as "remembered facts", otherwise an early
         // hallucination reinforces itself from turn to turn.
-        candidates.AddRange(_history.Where(turn => turn.Role == "user").TakeLast(40));
+        candidates.AddRange(_history.Where(turn => turn.Role == "user" && turn.Origin == "user"
+            && turn.Kind == "chat" && turn.DeliveryState == "received" && turn.RequestKind != "choice:clicked").TakeLast(40));
         return RankWithNaturalRevisions(candidates.Where(t => IsDerivedMemoryVisible(t) && IsNativeSupplyAllowed(t)).ToList(), query, max);
     }
 
@@ -887,6 +957,15 @@ internal sealed partial class MemoryStore
     {
         if (!_longTermEnabled || candidates == null || candidates.Count == 0)
             return;
+        RecordRecallBatch(query, new[] { candidates }, requestKind);
+    }
+
+    // One owner callback can finish several accepted HTTP attempts. Keep
+    // their individual, ordered source checks and receipts, but persist the
+    // ledger only after all checks succeed under the deletion lock.
+    internal void RecordRecallBatch(string? query, IEnumerable<IReadOnlyList<MemoryTurn>> attempts, string requestKind)
+    {
+        if (!_longTermEnabled) return;
         string kind = string.IsNullOrWhiteSpace(requestKind) ? "recall" : requestKind;
         string redactedQuery = PrivacySafety.Redact(query);
         // The request may finish after the player deleted one of the records it
@@ -894,6 +973,41 @@ internal sealed partial class MemoryStore
         // deletion, so a late write cannot restore deleted material or report a
         // persistence that did not happen.
         lock (_experienceLock)
+        {
+            var pending = new List<(MemoryTurn? Record, int Count)>();
+            foreach (var candidates in attempts)
+            {
+                if (candidates.Count != 0) pending.Add(PrepareReceipt(candidates));
+            }
+            bool saved = false;
+            if (pending.Any(item => item.Record != null))
+            {
+                var backup = _recallLog.ToList();
+                foreach (var item in pending)
+                    if (item.Record != null) _recallLog.Add(item.Record);
+                TrimRecallLedgerLocked();
+                saved = SaveList("v4-native-recall-ledger.json", _recallLog);
+                if (!saved)
+                {
+                    _recallLog.Clear();
+                    _recallLog.AddRange(backup);
+                }
+            }
+            foreach (var (record, count) in pending)
+            {
+                if (record == null)
+                    NativeEventLog.Trace("memory.recall.skipped", "mod", "system", redactedQuery,
+                        "kind=" + kind + ";reason=deleted_source;candidates=" + count);
+                else if (!saved)
+                    NativeEventLog.Trace("memory.recall.save_error", "mod", "system", redactedQuery,
+                        "kind=" + kind + ";count=" + count + ";rolled_back=true");
+                else
+                    NativeEventLog.Trace("memory.recall.injected", "mod", "lilith", redactedQuery,
+                        "kind=" + kind + ";count=" + count + ";tags=" + record.Tags);
+            }
+        }
+
+        (MemoryTurn? Record, int Count) PrepareReceipt(IReadOnlyList<MemoryTurn> candidates)
         {
             HashSet<string> suppressed = SuppressedExperienceIds();
             List<MemoryTurn> valid = candidates
@@ -903,15 +1017,7 @@ internal sealed partial class MemoryStore
                     && !SuppressedTextMatches(turn.Text))
                 .ToList();
             if (valid.Count == 0 || SuppressedTextMatches(redactedQuery))
-            {
-                NativeEventLog.Trace(
-                    "memory.recall.skipped",
-                    "mod",
-                    "system",
-                    redactedQuery,
-                    "kind=" + kind + ";reason=deleted_source;candidates=" + candidates.Count);
-                return;
-            }
+                return (null, candidates.Count);
             var record = new MemoryTurn
             {
                 EventId = Guid.NewGuid().ToString("N"),
@@ -940,27 +1046,7 @@ internal sealed partial class MemoryStore
                         return PrivacySafety.Redact(preview.Length > 24 ? preview[..24] : preview);
                     })
                     .Take(8));
-            var backup = _recallLog.ToList();
-            _recallLog.Add(record);
-            TrimRecallLedgerLocked();
-            if (!SaveList("v4-native-recall-ledger.json", _recallLog))
-            {
-                _recallLog.Clear();
-                _recallLog.AddRange(backup);
-                NativeEventLog.Trace(
-                    "memory.recall.save_error",
-                    "mod",
-                    "system",
-                    redactedQuery,
-                    "kind=" + kind + ";count=" + valid.Count + ";rolled_back=true");
-                return;
-            }
-            NativeEventLog.Trace(
-                "memory.recall.injected",
-                "mod",
-                "lilith",
-                redactedQuery,
-                "kind=" + kind + ";count=" + valid.Count + ";tags=" + record.Tags);
+            return (record, valid.Count);
         }
     }
 
@@ -2054,6 +2140,10 @@ internal sealed partial class MemoryStore
         return result;
     }
 
+    // System.Text.Json caches converters per options instance. Reuse the
+    // same immutable settings for the lists written on each submission.
+    private static readonly JsonSerializerOptions ListWriteOptions = new() { WriteIndented = true };
+
     private bool SaveList(string relative, List<MemoryTurn> list)
     {
         NotifySourcePermissionMutation();
@@ -2071,7 +2161,7 @@ internal sealed partial class MemoryStore
             string temp = path + ".tmp";
             File.WriteAllText(
                 temp,
-                JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+                JsonSerializer.Serialize(list, ListWriteOptions));
             PortCompat.MoveFile(temp, path, true);
             return true;
         }

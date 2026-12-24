@@ -157,7 +157,7 @@ internal sealed partial class MemoryStore
 
     private IReadOnlyList<MemoryTurn> GetB1ExperienceDiscovery(string query, string currentInput, int max,SemanticRecallResult? semantic=null)
     {
-        if (max <= 0 || MemorySemantics.DeclinesArchiveRecall(query)) return Array.Empty<MemoryTurn>();
+        if (max <= 0 || MemorySemantics.SkipAutomaticRecall(query)) return Array.Empty<MemoryTurn>();
         var excluded = new[] { currentInput };
         bool explicitQueryLookup = B1IsExplicitLookup(query);
         // Reuse the existing archive lookup and all of its role/date/identifier

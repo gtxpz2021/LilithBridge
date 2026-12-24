@@ -57,7 +57,11 @@ internal sealed partial class BridgeController
     private void TickSensoryRuntime()
     {
         if (!_config.SensoryEnabled)
+        {
+            _sessionState.Moments.Tempo(default,0);
+            _sensoryClient.Pause();
             return;
+        }
 
         SensoryHostEvent[]? hostEvents = null;
         lock (_hostEventGate)
@@ -70,6 +74,9 @@ internal sealed partial class BridgeController
         }
 
         long nowTicks = Stopwatch.GetTimestamp();
+        if (_activePresentedStageVisible || _aiSpeechActive || NativeBubblePresenter.HasPendingReply
+            || _ttsPlayer?.IsPlaying == true)
+            System.Threading.Interlocked.Exchange(ref _lastSoundOfOurOwn, nowTicks);
         bool hasActionNotice = _pendingSilentNoticeAction.Length > 0;
         bool hasNotice = hasActionNotice || hostEvents is { Length: > 0 };
         if (!hasNotice && _lastSensoryTickTicks > 0
@@ -116,6 +123,10 @@ internal sealed partial class BridgeController
         _sensoryClient.Tick(_config, report);
 
         SensorySnapshot snap = _sensoryClient.Latest;
+        if (!snap.BeatSyncEnabled || !_config.SensoryBeatGrooveEnabled)
+            _sessionState.Moments.Tempo(default,0);
+        else if (snap.Available && snap.BeatBpm is >= 40 and <= 260 && snap.BeatConfidence>0)
+            _sessionState.Moments.Tempo(DateTimeOffset.UtcNow,(int)Math.Round(snap.BeatBpm));
         SyncBeatTimeScale(snap);
         if (snap.Available && snap.PendingAction is { } pendingAction)
             TryExecuteSensorySilentAction(pendingAction, snap);

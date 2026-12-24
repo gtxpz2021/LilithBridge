@@ -16,7 +16,7 @@ if str(WORKER_DIR) not in sys.path:
 import tts_worker  # noqa: E402
 
 
-DEFAULT_FLASHSR_ONNX = Path(r"C:\Projects\LilithBridge\tts-arena\models\flashsr_onnx\model.onnx")
+DEFAULT_FLASHSR_ONNX = Path(r".\fixtures\models\flashsr_onnx\model.onnx")
 
 
 class ProsodyDirectorTests(unittest.TestCase):

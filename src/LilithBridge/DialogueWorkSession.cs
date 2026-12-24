@@ -255,13 +255,13 @@ internal sealed partial class DialogueWorkSession : IDisposable
         lock (_gate)
         {
             SyncCancellation();
-            if(excludedSegments!=null&&!_segments.Any(s=>Allowed(s)&&!excludedSegments.Contains(s.Id)))return "";
+            if(excludedSegments!=null&&!_segments.Any(s=>!excludedSegments.Contains(s.Id)&&Allowed(s)))return "";
             return JsonSerializer.Serialize(new { kind = "temporary_expression_context", operation_id = OperationId,
                 outcome = _outcome, memory = "pending", player_read = "unknown",
                 meaning = "ReceivedPublicText是已收妥且协议合格的公开表达全文，不是隐藏思维；Ranges单独说明显示资格。not_presented未说过；accepted_pending尚未确认出现；不自动重放、当作事实或授权。",
                 // Preserve an interrupted, entirely unpresented generation under
                 // its own identity. It never becomes speech or a display receipt.
-                expressions = _segments.Where(s => Allowed(s)&&excludedSegments?.Contains(s.Id)!=true)
+                expressions = _segments.Where(s => excludedSegments?.Contains(s.Id)!=true&&Allowed(s))
                     .Select(s => View(s, true)) }, DialogueMaterialEnvelope.DataJson);
         }
     }

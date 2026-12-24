@@ -12,6 +12,8 @@ internal sealed record SemanticIndexRecord(string EventId, string Text, string R
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? KnownTextHash { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
+    internal FollowUpKey? FollowUp { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
     internal string TextHash => _textHash ??= KnownTextHash ?? MemoryStore.SemanticTextHash(Text);
     internal string WireId=>SemanticWireCodec.Encode(Kind, EventId);
     [System.Text.Json.Serialization.JsonIgnore]
@@ -129,12 +131,32 @@ internal sealed class SemanticRecallWorker : IDisposable
     internal Task Shutdown { get; private set; } = Task.CompletedTask;
     internal Task IndexSynchronization => _syncTask;
 
+    // An in-place plugin update can leave the previous installer's managed
+    // worker intact. Prefer its side-by-side build only for this specific
+    // pair of distributed files, never for a custom or upgraded script.
+    internal static string CompatibleBatchWorker(string path)
+    {
+        if (!string.Equals(Path.GetFileName(path), "semantic_worker.py", StringComparison.OrdinalIgnoreCase))
+            return path;
+        string adjacent = Path.Combine(Path.GetDirectoryName(path)!, "semantic_worker_batched.py");
+        if (!File.Exists(adjacent)) return path;
+        static string Hash(string file) => PortCompat.ToHexString(PortCompat.Sha256(File.ReadAllBytes(file))).ToLowerInvariant();
+        try
+        {
+            if (Hash(path) == "aa41f9ae6b60a553442aded87d054da026fc7f20cdc06d4b774e041726411f0c"
+                && Hash(adjacent) == "c83fb1ec29049e769bc518d0ca51f8f43f19d7c68eeb6d476e20d5b357c9252d")
+                return adjacent;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return path;
+    }
+
     internal SemanticRecallWorker(BridgeConfig config,string dataRoot,bool testMode=false)
     {
         string root=Path.GetFullPath(dataRoot);
         _dataRoot=root;
         string Resolve(string value)=>Path.GetFullPath(Path.IsPathRooted(value)?value:Path.Combine(root,value));
-        _python=Resolve(config.SemanticPythonPath);_script=Resolve(config.SemanticWorkerScript);
+        _python=Resolve(config.SemanticPythonPath);_script=CompatibleBatchWorker(Resolve(config.SemanticWorkerScript));
         _model=Resolve(config.SemanticModelPath);_manifest=Path.Combine(Path.GetDirectoryName(_script)!,"model-manifest.json");
         _index=Resolve(config.SemanticIndexDirectory);
         if(!_index.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
@@ -171,7 +193,9 @@ internal sealed class SemanticRecallWorker : IDisposable
             if(ready.GetProperty("model_revision").GetString()!=ModelRevision)throw new InvalidDataException("semantic model identity mismatch");
             InitializationLoadMs=readyWatch.Elapsed.TotalMilliseconds;
             var indexWatch=Stopwatch.StartNew();
-            await SynchronizeAsync(snapshot,_lifetime.Token,true,true).ConfigureAwait(false);
+            bool loaded = ready.TryGetProperty("index_cache",out var cache) && cache.ValueKind == JsonValueKind.String
+                && cache.GetString() == "loaded";
+            await SynchronizeAsync(snapshot,_lifetime.Token,true,true,loaded).ConfigureAwait(false);
             InitialIndexMs=indexWatch.Elapsed.TotalMilliseconds;
             if(!_disposed){Status="ready";Ready=true;}
         }
@@ -250,12 +274,14 @@ internal sealed class SemanticRecallWorker : IDisposable
         text_hash=textHash
     };
 
-    private async Task SynchronizeAsync(IReadOnlyList<SemanticIndexRecord> snapshot,CancellationToken token,bool commit,bool reset=false)
+    private async Task SynchronizeAsync(IReadOnlyList<SemanticIndexRecord> snapshot,CancellationToken token,bool commit,bool reset=false,bool loaded=false)
     {
         await _synchronization.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if(reset){_hashes.Clear();_needFullPrune=true;IndexMirrorKnown=false;}
+            // Only a newly started worker with a validated disk cache and explicit
+            // zero changes on every operation can skip its initial full rewrite.
+            if(reset){_hashes.Clear();_needFullPrune=true;IndexMirrorKnown=false;_indexDirty=!loaded;}
             _lastSnapshot=snapshot;
             var hashes=snapshot.ToDictionary(r=>r.WireId,r=>r.SyncFingerprint,StringComparer.Ordinal);
             var changes=snapshot.Where(r=>!_hashes.TryGetValue(r.WireId,out var hash)||hash!=hashes[r.WireId]).ToArray();
@@ -265,7 +291,8 @@ internal sealed class SemanticRecallWorker : IDisposable
                 var batch=changes.Skip(at).Take(16).ToArray();
                 var result=await CommandAsync("upsert",new(){["records"]=batch.Select(r=>IndexWireRecord(r,r.TextHash)).ToArray()},token).ConfigureAwait(false);
                 if(result.GetProperty("status").GetString()!="ok")throw new InvalidDataException("semantic update rejected");
-                _indexDirty=true;
+                _indexDirty |= !result.TryGetProperty("changed",out var count) || count.ValueKind != JsonValueKind.Number
+                    || !count.TryGetInt32(out var n) || n != 0;
                 foreach(var r in batch)_hashes[r.WireId]=hashes[r.WireId];
                 await Task.Yield(); // queries can enter between bounded batches
             }
@@ -273,7 +300,8 @@ internal sealed class SemanticRecallWorker : IDisposable
             {
                 var result=await CommandAsync("prune",new(){["event_ids"]=hashes.Keys.ToArray()},token).ConfigureAwait(false);
                 if(result.GetProperty("status").GetString()!="ok")throw new InvalidDataException("semantic prune rejected");
-                _indexDirty=true;
+                _indexDirty |= !result.TryGetProperty("removed",out var count) || count.ValueKind != JsonValueKind.Number
+                    || !count.TryGetInt32(out var n) || n != 0;
                 _needFullPrune=false;
             }
             _hashes.Clear();foreach(var pair in hashes)_hashes[pair.Key]=pair.Value;
@@ -368,6 +396,7 @@ internal sealed class SemanticRecallWorker : IDisposable
             if(request.EnableGeometry)
             {
                 commandData["enable_geometry"]=true;
+                if(request.Domains == SemanticDomain.Events) commandData["reading"]=true;
                 commandData["recent_event_ids"]=(request.RecentWireIds??Array.Empty<string>())
                     .Select(SemanticWireCodec.EncodeExperienceId).Where(s=>s.Length>0).ToArray();
                 commandData["scene_text"]=request.SceneText?? "";
@@ -375,6 +404,12 @@ internal sealed class SemanticRecallWorker : IDisposable
                     .Select(SemanticWireCodec.EncodeExperienceId).Where(s=>s.Length>0).ToArray();
                 commandData["query_event_id"]=SemanticWireCodec.EncodeExperienceId(request.QueryWireId?? "");
             }
+            if(request.EnableGeometry && (request.Domains & SemanticDomain.Events) != 0)
+                commandData["companion_turns"]=true;
+            var links = request.Snapshot.Where(s => s.FollowUp != null).ToArray();
+            if (links.Length > 0 && request.EnableGeometry && (request.Domains & SemanticDomain.Events) != 0)
+                commandData["answer_links"] = links.Select(s =>
+                    new[] { s.WireId, s.FollowUp!.QuestionWire, s.FollowUp.AnswerId }).ToArray();
             var r=await CommandAsync("query",commandData,linked.Token).ConfigureAwait(false);
             linked.Token.ThrowIfCancellationRequested();
             if(r.GetProperty("status").GetString()=="error")return Unavailable("semantic_query_failed");
@@ -383,11 +418,12 @@ internal sealed class SemanticRecallWorker : IDisposable
                 return Unavailable("semantic_identity_changed");
             if(PreparationTiming.Current is { } trace)
             {
-                foreach(string name in new[]{"elapsed_ms","records","chunks"})
+                foreach(string name in new[]{"elapsed_ms","encode_ms","geometry_ms","records","chunks"})
                     if(r.TryGetProperty(name,out var number)&&number.TryGetDouble(out double value))trace.Value("worker_"+name,value);
             }
             QueryCount++;
             var byWire=request.Snapshot.ToDictionary(x=>x.WireId,StringComparer.Ordinal);
+            var occasions=new Dictionary<string,double>(StringComparer.Ordinal);
             var candidates=new List<SemanticRecallCandidate>();
             var domainCounts=new Dictionary<string,int>(StringComparer.Ordinal);
             int rank=0;
@@ -395,6 +431,11 @@ internal sealed class SemanticRecallWorker : IDisposable
             {
                 if(!byWire.TryGetValue(c.GetProperty("event_id").GetString()!,out var source)
                     ||(source.Domain&request.Domains)==0||c.GetProperty("text_hash").GetString()!=source.TextHash)continue;
+                if(source.Kind==MemoryStore.OccasionKind)
+                {
+                    occasions[source.EventId]=c.GetProperty("score").GetDouble();
+                    continue;
+                }
                 int fallbackDomainRank = domainCounts[source.Kind] = domainCounts.GetValueOrDefault(source.Kind) + 1;
                 int domainRank = c.TryGetProperty("domain_rank", out var drEl) && drEl.TryGetInt32(out int dr) && dr > 0
                     ? dr : fallbackDomainRank;
@@ -408,6 +449,37 @@ internal sealed class SemanticRecallWorker : IDisposable
             PreparationTiming.Current?.Value("semantic_message_candidates",candidates.Count(c=>c.Kind=="message"));
             PreparationTiming.Current?.Value("semantic_b1_hits",candidates.Count(c=>c.Kind=="b1"));
             PreparationTiming.Current?.Value("semantic_thought_hits",candidates.Count(c=>c.Kind is "note" or "lesson" or "reading"));
+            var companions = new List<CompanionTurn>();
+            if (request.EnableGeometry && r.TryGetProperty("companion_turns",out var linksFound)
+                && linksFound.ValueKind==JsonValueKind.Array && linksFound.GetArrayLength()<=28)
+            {
+                var needed=new HashSet<string>(StringComparer.Ordinal);
+                foreach (var link in linksFound.EnumerateArray())
+                    if(link.ValueKind==JsonValueKind.Array && link.GetArrayLength()==4)
+                        foreach(var i in new[]{0,1})
+                            if(link[i].ValueKind==JsonValueKind.String && byWire.TryGetValue(link[i].GetString()!,out var part)
+                                && part is { Role:"user", Kind:"utterance" }) needed.Add(part.EventId);
+                var live=candidates.Where(c=>c.Kind=="utterance"&&needed.Contains(c.EventId))
+                    .ToDictionary(c=>c.EventId,StringComparer.Ordinal);
+                SemanticRecallCandidate? ReadPart(JsonElement item)
+                    => item.ValueKind==JsonValueKind.String && byWire.TryGetValue(item.GetString()!,out var part)
+                        && live.TryGetValue(part.EventId,out var hit)?hit:null;
+                foreach (var link in linksFound.EnumerateArray())
+                    if(link.ValueKind==JsonValueKind.Array && link.GetArrayLength()==4
+                        && ReadPart(link[0]) is { } pivot && ReadPart(link[1]) is { } echo
+                        && link[2].ValueKind==JsonValueKind.Number && link[2].TryGetDouble(out double fit) && fit is >=0 and <=1
+                        && link[3].ValueKind==JsonValueKind.Number && link[3].TryGetDouble(out double contrast) && contrast>0)
+                        companions.Add(new(pivot,echo,fit,contrast));
+            }
+            var followUps = new Dictionary<string, FollowUpKey>(StringComparer.Ordinal);
+            if (request.EnableGeometry && r.TryGetProperty("answers", out var answers) && answers.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var row in answers.EnumerateArray())
+                {
+                    if (row.ValueKind == JsonValueKind.String && byWire.TryGetValue(row.GetString()!, out var source)
+                        && source.FollowUp is { } pair) followUps[source.EventId] = pair;
+                }
+            }
             var geometry=request.EnableGeometry?ParseGeometry(r):null;
             var orthogonal=request.EnableGeometry?ParseGeometrySparks(r,"orthogonal_sparks"):SemanticGeometrySpark.Empty;
             var wormholes=request.EnableGeometry?ParseGeometrySparks(r,"wormhole_sparks"):SemanticGeometrySpark.Empty;
@@ -423,10 +495,11 @@ internal sealed class SemanticRecallWorker : IDisposable
             return new(request.OwnerId,queryHash,ModelRevision,epoch+":"+r.GetProperty("index_generation").GetInt64(),
                 candidates,DataRoot:request.DataRoot,SessionId:request.SessionId,Domains:request.Domains,
                 TargetWatermark:target,CompletedWatermark:target,Generation:request.Generation){
-                Geometry=geometry,SalienceGated=salienceGated,SalienceZ=salienceZ,
+                Companions=companions,FollowUps=followUps,Geometry=geometry,SalienceGated=salienceGated,SalienceZ=salienceZ,
                 OrthogonalSparks=orthogonal,WormholeSparks=wormholes,BridgeSparks=bridges,
                 SceneSparks=sceneSparks,DocSims=docSims,DocQuantiles=docQuantiles,
-                ProbeWireIds=cleanProbes};
+                ReadingMatches=request.Domains==SemanticDomain.Events ? ParseNumberMap(r,"reading_matches") : null,
+                OccasionScores=occasions,ProbeWireIds=cleanProbes};
         }
         catch(OperationCanceledException)
         {
@@ -510,6 +583,34 @@ internal sealed class SemanticRecallWorker : IDisposable
             finally { Interlocked.Exchange(ref _backgroundCommitQueued, 0); }
         });
     }
+    // Compare a handful of phrases already visible to the caller. This is a
+    // transient batch on the same local encoder, outside both event indexes.
+    // Never start a worker, wait for initial indexing or enqueue a rebuild.
+    internal async Task<double[]> ComparePhrasesAsync(string text, string[] phrases, CancellationToken token, bool passages = false)
+    {
+        if (!Ready || _disposed || phrases.Length == 0 || phrases.Length > (passages?48:15) || string.IsNullOrWhiteSpace(text))
+            return Array.Empty<double>();
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
+            var reply = await CommandAsync(passages ? "compare_passages" : "compare_phrases", new() { ["text"]=text, ["phrases"]=phrases }, linked.Token)
+                .ConfigureAwait(false);
+            if (reply.GetProperty("status").GetString() != "ok") return Array.Empty<double>();
+            var items = reply.GetProperty("matches");
+            if (items.GetArrayLength() != phrases.Length) return Array.Empty<double>();
+            double[] scores = new double[phrases.Length];
+            foreach (var item in items.EnumerateArray())
+            {
+                int i = item.GetProperty("index").GetInt32();
+                if ((uint)i < scores.Length) scores[i] = item.GetProperty("score").GetDouble();
+            }
+            return scores;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception e) when (e is IOException or InvalidOperationException or OperationCanceledException
+            or KeyNotFoundException or JsonException or FormatException) { return Array.Empty<double>(); }
+    }
+
     internal Task<JsonElement> InspectAsync()=>CommandAsync("status",new(),_lifetime.Token);
     internal Task<JsonElement> ExitForTestAsync()=>CommandAsync("test_exit",new(),_lifetime.Token);
     private void StopOwnedProcess()

@@ -11,6 +11,9 @@ internal sealed record ForegroundAppInfo(
     string WindowClass,
     string Category)
 {
+    // Ephemeral only. Never serialize native window identifiers.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IntPtr ObservedWindow { get; init; }
     public bool SameAs(ForegroundAppInfo other)
     {
         return other != null
@@ -73,7 +76,8 @@ internal static class AppAwareness
                 && string.IsNullOrWhiteSpace(className))
                 return null;
 
-            return new ForegroundAppInfo(processName, title, className, category);
+            if (window != GetForegroundWindow()) return null;
+            return new ForegroundAppInfo(processName, title, className, category) { ObservedWindow = window };
         }
         catch
         {

@@ -4,7 +4,7 @@
 
 ## 游戏与加载环境
 
-游戏由用户通过合法渠道取得。**`v0.5.2-beta` 面向 Steam 更新后的 Mono 游戏**（Unity 2021.3.45f2；`Lilith_Data\Managed`、`MonoBleedingEdge`，无 `GameAssembly.dll`），加载器使用随安装包内置的 **BepInEx 5.4.23.6 + Doorstop 4.6.0**，配 4 个 Unity BCL 覆盖 DLL（`BepInEx\unstripped_corlib`）、`BepInEx\config\BepInEx.cfg`、公共化 patcher（`BepInEx\patchers\LilithBridge.MonoPublicizer.dll`）、插件与 9 个 System.Text.Json / BCL 依赖 DLL。不再需要 `BepInEx\interop\`、`unity-libs\`、`cache\` 或 `dotnet\`，也不再等待游戏首次启动生成 interop。旧 IL2CPP 游戏（有 `GameAssembly.dll`）继续使用 `v0.5.1-beta`，本版安装器会识别并停止。
+游戏由用户通过合法渠道取得。**`v0.5.3-beta` 面向 Steam 更新后的 Mono 游戏**（Unity 2021.3.45f2；`Lilith_Data\Managed`、`MonoBleedingEdge`，无 `GameAssembly.dll`），加载器使用随安装包内置的 **BepInEx 5.4.23.6 + Doorstop 4.6.0**，配 4 个 Unity BCL 覆盖 DLL（`BepInEx\unstripped_corlib`）、`BepInEx\config\BepInEx.cfg`、公共化 patcher（`BepInEx\patchers\LilithBridge.MonoPublicizer.dll`）、插件与 9 个 System.Text.Json / BCL 依赖 DLL。不再需要 `BepInEx\interop\`、`unity-libs\`、`cache\` 或 `dotnet\`，也不再等待游戏首次启动生成 interop。旧 IL2CPP 游戏（有 `GameAssembly.dll`）继续使用 `v0.5.1-beta`，本版安装器会识别并停止。
 
 **旧安装迁移**：v0.5.1 及更早的旧安装器在 Mono 游戏上无法自更新，请手动下载新版 Setup。安装器会把旧 BepInEx 6 be.769 core、`interop`、`unity-libs`、`cache`、`dotnet\`、根加载器文件、旧 `BepInEx.cfg` 与旧插件移入 `<GameDir>\.LilithBridge-installer\loader-migrations\<id>\before\`；保留其他 `plugins` / `patchers` / `config`、标记与数据根；未知加载器 core 文件会让安装器停止。**第三方 IL2CPP mod 通常无法在 Mono / BepInEx 5 下加载**，升级前请备份、停用或更新。
 

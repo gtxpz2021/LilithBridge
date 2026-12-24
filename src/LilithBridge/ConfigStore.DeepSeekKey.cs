@@ -27,7 +27,7 @@ internal static partial class ConfigStore
             var document = before == null ? new JsonObject() : JsonNode.Parse(before) as JsonObject
                 ?? throw new InvalidDataException("Config root must be an object");
             var current = ReadUncached();
-            if (current.IsOpenAI || current.BaseUrl != selected.BaseUrl || current.ApiKey != selected.ApiKey
+            if (current.IsOpenAI || current.IsLocal || current.BaseUrl != selected.BaseUrl || current.ApiKey != selected.ApiKey
                 || current.DeepSeekKeyOwner != selected.DeepSeekKeyOwner)
                 throw new InvalidOperationException("Service changed; reopen settings");
             if (!clear && (!Uri.TryCreate(current.BaseUrl, UriKind.Absolute, out var endpoint)

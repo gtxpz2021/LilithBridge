@@ -4,6 +4,10 @@ namespace LilithBridge;
 // entitlement check. Keep user-defined IDs and accepted legacy aliases intact.
 internal static class DeepSeekModels
 {
+    // Local output ceilings, not a provider context window. Only the
+    // selected generation receives them, never a target answer length.
+    internal const int MaxThinkingTokens = 65536;
+    internal const int DefaultCraftTokens = 32768;
     internal const string Flash = "deepseek-flash";
     internal const string Pro = "deepseek-v4-pro";
     internal static bool LegacyFlash(string id) => id is "deepseek-v4-flash" or "deepseek-v4-flash-vision-exp";

@@ -36,7 +36,25 @@ internal sealed class ReviewProcess
     internal int Reconsiders { get; private set; }
     internal int Http { get; private set; }
     internal int NoteMaxTokens {get;}
-    internal bool NoticeOffered { get; set; }
+    private bool _noticeOffered;
+
+    // A handoff is for an interrupted owner. After a response reaches the
+    // screen its read is already accounted for. Retain explicit take/status.
+    internal void AcknowledgeDisplay(string originEvent)
+    {
+        lock (_gate)
+            if (originEvent == OriginEvent && !Running && _result != null)
+                _noticeOffered = true;
+    }
+    internal bool TryClaimNotice()
+    {
+        lock (_gate)
+        {
+            if (_noticeOffered || Closed) return false;
+            _noticeOffered = true;
+            return true;
+        }
+    }
     private int _step;
 
     private ReviewToolOutcome? _result;
@@ -79,15 +97,31 @@ internal sealed class ReviewProcess
         }
     }
     internal int RemainingHttp {get {lock(_gate)return Math.Max(0,DialogueRequest.MaxHttpAttempts-Http);}}
+    internal int RemainingForMain(int earned)
+    { lock (_gate) return Math.Max(0, DialogueRequest.MaxHttpAttempts + earned - Http); }
+
+    // These are main-model continuations of actual object operations.
+    // Keep Http monotonic. Join, Accept and review-note calls retain the
+    // original cap, deadline, source ownership and cancellation semantics.
+    internal bool BeginMainHttp(int earned)
+    {
+        lock (_gate)
+        {
+            if (Http >= DialogueRequest.MaxHttpAttempts + earned || Closed && State != "expired") return false;
+            Http++;
+            return true;
+        }
+    }
+
     internal bool AllowsNewSteps {get {lock(_gate)return !Closed&&!Token.IsCancellationRequested&&DateTimeOffset.UtcNow<Deadline;}}
     internal bool BeginHttp(bool reviewExecution=false)
     {lock(_gate){if(Http>=DialogueRequest.MaxHttpAttempts || Closed&&(reviewExecution||State!="expired"))return false;Http++;return true;}}
-    internal bool Accept(bool reconsider,out string reason)
+    internal bool Accept(bool reconsider, out string reason, bool finishLocatedRecord = false)
     {
         lock(_gate)
         {
             reason=Closed?"operation_closed":Running?"operation_running":DateTimeOffset.UtcNow>=Deadline?"operation_expired"
-                :Calls>=ReviewContext.MaxCallsPerTurn?"limit_calls":reconsider&&Reconsiders>=ReviewContext.MaxReconsiderPerTurn?"limit_reconsider"
+                :Calls>=ReviewContext.MaxCallsPerTurn + (finishLocatedRecord ? 1 : 0)?"limit_calls":reconsider&&Reconsiders>=ReviewContext.MaxReconsiderPerTurn?"limit_reconsider"
                 :Http+(reconsider?2:1)>DialogueRequest.MaxHttpAttempts?"http_budget":"";
             if(reason.Length>0)return false;
             Calls++;if(reconsider)Reconsiders++;return true;
@@ -237,7 +271,7 @@ internal sealed class ReviewProcess
     internal ReviewToolOutcome Status() => Empty(State,Id) with { Json=ReviewContext.Serialize(new {
         operation_id=Id,status=State,used_calls=Calls,
         remaining_calls=Math.Max(0,ReviewContext.MaxCallsPerTurn-Calls),remaining_reconsider=Math.Max(0,ReviewContext.MaxReconsiderPerTurn-Reconsiders),
-        http_used=Http,deadline=Deadline,records=Array.Empty<object>() }) };
+        http_used=Http,deadline=Deadline,operation_status_only=true }) };
     internal void Stop(string reason="stopped") { lock(_gate) { if(Closed)return;State=reason;Question="";_result=null;_steps.Clear();InheritedSources=null;_inFlightSources=Array.Empty<MemoryTurn>();_inFlightDerivedSources=Array.Empty<MethodSource>();_stop.Cancel(); } }
     internal static ReviewToolOutcome Empty(string status,string reason)=>new(ReviewContext.Serialize(new {status,reason,records=Array.Empty<object>()}),0,0,0,0,0,0,false,IsControlReceipt:true);
     private static ReviewToolOutcome StripThought(ReviewToolOutcome outcome)
@@ -275,7 +309,15 @@ internal sealed partial class ReviewHandoff
     internal ReviewLastContinuation? LastContinuation { get { lock (_gate) return _lastContinuation; } }
     internal void RememberContinuation(ReviewToolArgs args, string outcomeJson)
     {
-        if (string.IsNullOrWhiteSpace(outcomeJson)) return;
+        var next = ReadContinuation(args, outcomeJson);
+        lock (_gate) _lastContinuation = next;
+    }
+
+    // The parser is shared. A spontaneous turn owns its cursor locally and
+    // cannot inherit someone else's process, permissions or prior cursor.
+    internal static ReviewLastContinuation? ReadContinuation(ReviewToolArgs args, string outcomeJson)
+    {
+        if (string.IsNullOrWhiteSpace(outcomeJson)) return null;
         try
         {
             using var doc = JsonDocument.Parse(outcomeJson);
@@ -315,9 +357,7 @@ internal sealed partial class ReviewHandoff
                 }
             }
             bool hasMore = nextCursor.Length > 0 || nextOffset > 0 || nextBeforeRev > 0;
-            lock (_gate)
-            {
-                _lastContinuation = hasMore
+            return hasMore
                     ? new ReviewLastContinuation(
                         args.Mode,
                         args.Question,
@@ -336,11 +376,11 @@ internal sealed partial class ReviewHandoff
                         ArchiveId: args.Archive?.Id ?? "",
                         RecordedAt: DateTimeOffset.UtcNow)
                     : null;
-            }
         }
         catch
         {
-            // Optional pagination helper; never breaks tool execution.
+            // An unreadable receipt must not leave a previous page selected.
+            return null;
         }
     }
     internal void ClearContinuation() { lock (_gate) _lastContinuation = null; }
@@ -398,11 +438,10 @@ internal sealed partial class ReviewHandoff
     internal string Offer(DialogueRequest request,MemoryStore store)
     {
         var p=Find(request,store);
-        if(p==null||p.OriginEvent==request.UserEventId||p.NoticeOffered||p.Closed)return "";
-        p.NoticeOffered=true;
-        if(!request.ReviewToolEnabled)return "";
+        if(p==null||p.OriginEvent==request.UserEventId||!request.ReviewToolEnabled
+            || MemorySemantics.SkipAutomaticRecall(request.ReviewCurrentText)||!p.TryClaimNotice())return "";
         var taken=p.OfferResult(store,request);
-        if(!p.Running && !taken.IsControlReceipt && taken.SourceViews!=null)
+        if(!p.Running && !taken.IsControlReceipt && taken.SourceViews!=null && taken.SourceSnapshot?.HasPointedManuscript!=true)
         {
             string supplied="";
             if(request.RegisterReviewOutcome(taken,()=>

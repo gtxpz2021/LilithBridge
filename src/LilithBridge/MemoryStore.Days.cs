@@ -162,7 +162,7 @@ internal sealed partial class MemoryStore
             string source = JsonSerializer.Serialize(new
             {
                 now = DateTimeOffset.UtcNow, window_start = evidence.Min(t => t.Timestamp), window_end = evidence.Max(t => t.Timestamp),
-                utterances = evidence.Select(t => new { event_id = aliases.AliasOrId(t.EventId), speaker = t.Role, origin = t.Origin, text = t.Text,
+                utterances = evidence.Select(t => new { event_id = aliases.AliasOrId(t.EventId), speaker = t.Role, origin = t.Origin, input_source = UtteranceAttribution.InputSource(t), text = t.Text,
                     at = t.Timestamp, reported_speech = UtteranceAttribution.Reported(t.Role,t.Text) }),
                 previous_consolidation = previous == null ? null : new { day_id = aliases.AliasOrId(previous.EventId), revision = previous.Revision,
                     text = previous.Text, at = previous.Timestamp, source_context = DescribeSourceAttribution(previous) },
@@ -388,16 +388,8 @@ internal sealed partial class MemoryStore
             && c.SourceEventIds.Contains(id) && !resolvedSources.Contains(c.SourceEventId)));
     }
 
-    private DaySourceDependency DayDependency(string kind, MemoryTurn t) => new(kind, t.EventId,
-        PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
-        {
-            t.EventId, t.Revision, t.Text, t.Role, t.Origin, t.Kind, t.DeliveryState,
-            t.SourceEventId, t.Timestamp, t.SessionId, t.Sequence,
-            t.SourceEventIds, t.SourceDayIds, t.SourceNoteIds, t.SourceDependencies, t.ContextDependencies, t.DayProvenanceVersion,
-            corrections = kind == "utterance" ? _autonomous
-                .Where(a => a.RequestKind == "correct" && IsAuthoritativeStoredCorrection(a) && a.SourceEventIds.Contains(t.EventId))
-                .Select(a => new { a.EventId, a.Revision, a.Text }).OrderBy(a => a.EventId).ToArray() : null
-        })))));
+    private DaySourceDependency DayDependency(string kind, MemoryTurn t) =>
+        DayDependencyWithCorrections(kind, t, _autonomous.Where(a => a.RequestKind == "correct" && IsAuthoritativeStoredCorrection(a)));
 
     private bool IsDayArtifactCurrent(MemoryTurn turn) =>
         IsDayArtifactCurrent(turn, CreateMaterialPermissionEvaluator(borrowArchive:_b1BorrowedArchive!=null));
@@ -517,8 +509,11 @@ internal sealed partial class MemoryStore
         return false;
     }
 
-    private DaySourceDependency DayDependencyWithCorrections(string kind, MemoryTurn t, IReadOnlyList<MemoryTurn> corrections) => new(kind, t.EventId,
-        PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+    // Keep every pre-existing dependency byte-identical. Only newly observed
+    // choice interactions carry the extra, non-linguistic part of the evidence.
+    private DaySourceDependency DayDependencyWithCorrections(string kind, MemoryTurn t, IEnumerable<MemoryTurn> corrections) => new(kind, t.EventId,
+        PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(
+            (UtteranceAttribution.InputEvidence(t) == null ? "" : t.RequestKind + "|") + JsonSerializer.Serialize(new
         {
             t.EventId, t.Revision, t.Text, t.Role, t.Origin, t.Kind, t.DeliveryState,
             t.SourceEventId, t.Timestamp, t.SessionId, t.Sequence,

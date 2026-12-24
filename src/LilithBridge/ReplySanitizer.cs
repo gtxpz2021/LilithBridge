@@ -76,7 +76,7 @@ internal static class ReplySanitizer
         "最近非言语事件与原生叙事", "上一幕的历史线索",
         "检索到的长期记录", "玩家的提及偏好",
         "程序自动观察", "安全优先", "本轮材料更新",
-        "本轮相关原话", "本轮原文的来源标记", "本轮回看能力", "本次回顾任务",
+        "你的存稿目录", "本轮相关原话", "本轮原文的来源标记", "本轮回看能力", "本次回顾任务",
         "自我位置（本轮临时装配；每项都来自现有材料，可随时重算，不是新的记忆）",
         "自我位置（本轮临时整理，非新记忆）",
         "你最近留在桌角的纸条",
@@ -86,7 +86,7 @@ internal static class ReplySanitizer
         "原生桌面小插件",
         "你们之间真实留下过的事（不是评分，也不是标签）",
         "当前机会与能力；共享资料不是新发言", "当前共享物载体",
-        "对话载体与身份", "对话窗口", "近期对话", "主动参与的程序材料",
+        "对话载体与身份", "对话窗口", "近期对话", "上次回话前的操作", "其他会话的原生片段（摘选，彼此未必相连）", "主动参与的程序材料",
         "视觉状态", "视觉状态·请求开始时", "画面能力", "可申请的画面", "画面申请边界",
         "本轮历史选择状态", "本轮历史选择", "历史补检索状态",
         "旧想法检索状态", "旧想法检索结果",
@@ -105,6 +105,7 @@ internal static class ReplySanitizer
         "身旁环境余光（仅作气氛微调；他=玩家，你=莉莉丝；只调节说话轻重缓急，无关本轮话题时不要点破播报或点评轻重）",
         "过往保留的心底小念头（可选背景，无需重复提及）",
         "未完整展示的草稿回复（参考草稿，未展示部分玩家未看到）",
+        "当时生成的公开回复与展示记录。缺少确认时，是否展示未知。展示也不能证明玩家读过。",
         "首次请求前本地准备的经历原文",
         "作品资料·局部节选", "作品资料结束", "上轮作品原文·只读",
         "desktop_icon_count", "desktop_arrange_state", "annotation_target", "original_note_style_examples", "memo_confirmation_rule",
@@ -179,6 +180,32 @@ internal static class ReplySanitizer
         return cleaned.Trim();
     }
 
+    // A trailing control cannot strand punctuation in an earlier paragraph.
+    // Re-cleaning that paragraph would, for example, turn two already displayed
+    // newline placeholders into a single space. Keep its exact coordinates.
+    // Use only already-visible characters, never restore a removed control.
+    internal static string CleanAfterInlineTagRemoval(string visible, string source)
+    {
+        int first = source.IndexOf('<');
+        if (first <= 0) return CleanOrphanPunctuation(visible);
+        return CleanAfterRemoval(visible, MemoryStore.Clean(source[..first]));
+    }
+
+    private static string CleanAfterRemoval(string visible, string prefix)
+    {
+        if (visible == prefix) return visible;
+        if (!visible.StartsWith(prefix, StringComparison.Ordinal))
+            return CleanOrphanPunctuation(visible);
+
+        // Keep one character as an anchor (including emoji). Cleanup must see
+        // padding, quotes and punctuation on BOTH sides of a removed tag.
+        int start = prefix.Length;
+        while (start > 0 && (char.IsWhiteSpace(prefix[start - 1]) || char.IsPunctuation(prefix[start - 1]))) start--;
+        if (start > 0) start--;
+        if (start > 0 && char.IsSurrogatePair(prefix, start - 1)) start--;
+        return visible[..start] + CleanOrphanPunctuation(visible[start..]);
+    }
+
     /// <summary>
     /// True when <paramref name="index"/> sits inside an unclosed quote. Control
     /// tags are syntax, but a tag inside quotation marks is the model quoting one
@@ -200,6 +227,45 @@ internal static class ReplySanitizer
         "request_kind", "lilith_program_material", "ExplicitEmptyText",
     };
 
+    private const int LeadingFrameLimit = 240;
+    private static int LeadingFrameEnd(string text)
+    {
+        char open = text[0], close = open == '（' ? '）' : ')';
+        int depth = 0;
+        for (int i = 0; i < Math.Min(text.Length, LeadingFrameLimit); i++)
+        {
+            if (text[i] == open) depth++;
+            else if (text[i] == close && --depth == 0) return i;
+        }
+        return -1;
+    }
+
+    // Don't offer or archive the beginning of a frame that the complete
+    // parser may hide. Ordinary asides and links resume as soon as resolved.
+    internal static bool DeferPublicPrefix(string text, string? playerText, out bool terminalOnly)
+    {
+        terminalOnly = false;
+        if (text[0] is '(' or '（')
+        {
+            if (text.Length < LeadingFrameLimit && LeadingFrameEnd(text) < 0) return true;
+            if (StripLeadingMetaDecisionParenthetical(text, playerText) != text)
+            {
+                terminalOnly = true;
+                return true;
+            }
+        }
+        int open = text.LastIndexOf('[');
+        if (open < 0) return false;
+        if (FindHeader(text, 0) is { } header)
+        {
+            // End-of-input is provisional. A following non-space may still
+            // turn "[heading]" into ordinary prose or a Markdown link.
+            terminalOnly = header.Index + header.Length < text.Length;
+            return true;
+        }
+        return text.IndexOf(']', open) < 0 && HeaderBoundary(text, open);
+    }
+
     /// <summary>
     /// Strips leading unquoted meta-decision parentheticals where a non-thinking or
     /// low-effort model deliberates over program options inside visible prose (e.g.
@@ -219,26 +285,7 @@ internal static class ReplySanitizer
             if (trimmed.Length < 4 || (trimmed[0] != '（' && trimmed[0] != '('))
                 break;
 
-            char open = trimmed[0];
-            char close = open == '（' ? '）' : ')';
-            int depth = 0;
-            int closeIdx = -1;
-            int scanLimit = Math.Min(trimmed.Length, 240);
-            for (int i = 0; i < scanLimit; i++)
-            {
-                char ch = trimmed[i];
-                if (ch == open) depth++;
-                else if (ch == close)
-                {
-                    depth--;
-                    if (depth == 0)
-                    {
-                        closeIdx = i;
-                        break;
-                    }
-                }
-            }
-
+            int closeIdx = LeadingFrameEnd(trimmed);
             if (closeIdx < 2)
                 break;
 
@@ -276,19 +323,22 @@ internal static class ReplySanitizer
 
     public static string StripLeakedThinkBlocks(string? text, string? playerText = null)
     {
-        if (string.IsNullOrEmpty(text) || text.IndexOf("<think", StringComparison.OrdinalIgnoreCase) < 0)
+        if (string.IsNullOrEmpty(text) || text.IndexOf('<') < 0 || text.IndexOf("think", StringComparison.OrdinalIgnoreCase) < 0)
             return text ?? "";
         if (!string.IsNullOrEmpty(playerText) && playerText.IndexOf("<think", StringComparison.OrdinalIgnoreCase) >= 0)
             return text;
-        bool changed = false;
+        int first = -1;
         string cleaned = LeakedThinkBlock.Replace(text, m =>
         {
             if (IsInsideQuote(text, m.Index))
                 return m.Value;
-            changed = true;
+            if (first < 0) first = m.Index;
             return "";
         });
-        return changed ? CleanOrphanPunctuation(cleaned) : text;
+        if (first < 0) return text;
+        cleaned = cleaned.Trim();
+        if (cleaned.StartsWith('{')) return cleaned;
+        return CleanAfterRemoval(cleaned, text[..first].Trim());
     }
 
     public static bool ContainsInternalHeader(string? text) =>
@@ -302,6 +352,7 @@ internal static class ReplySanitizer
         if (header == null)
             return text;
 
+        string prefix = text[..header.Index].TrimEnd();
         var kept = new StringBuilder();
         int position = 0;
         while (header != null)
@@ -312,7 +363,7 @@ internal static class ReplySanitizer
             kept.Append(text, position, prefixEnd - position);
             Match end = ParagraphBreak.Match(text, header.Index + header.Length);
             if (!end.Success)
-                return CleanOrphanPunctuation(kept.ToString());
+                return CleanAfterRemoval(kept.ToString(), prefix);
             position = end.Index + end.Length;
             if (kept.Length > 0)
                 kept.Append("\n\n");
@@ -321,7 +372,7 @@ internal static class ReplySanitizer
         kept.Append(text, position, text.Length - position);
         // Removing a copied block strands its surrounding punctuation the same
         // way a removed inline tag does.
-        return CleanOrphanPunctuation(kept.ToString());
+        return CleanAfterRemoval(kept.ToString(), prefix);
     }
 
     private static Match? FindHeader(string text, int start)
@@ -336,15 +387,17 @@ internal static class ReplySanitizer
             // though the spelling of the heading is exact.
             if (after < text.Length && !char.IsWhiteSpace(text[after]))
                 continue;
-            int before = match.Index - 1;
-            bool separated = before < 0 || char.IsWhiteSpace(text[before]);
-            while (before >= 0 && text[before] is ' ' or '\t' or '\u3000')
-                before--;
-            if (separated && (before < 0 || text[before] is '\n' or '\r'
-                or '。' or '！' or '？' or '.' or '!' or '?'))
-                return match;
+            if (HeaderBoundary(text, match.Index)) return match;
         }
         return null;
+    }
+
+    private static bool HeaderBoundary(string text, int index)
+    {
+        int before = index - 1;
+        if (before >= 0 && !char.IsWhiteSpace(text[before])) return false;
+        while (before >= 0 && text[before] is ' ' or '\t' or '\u3000') before--;
+        return before < 0 || text[before] is '\n' or '\r' or '。' or '！' or '？' or '.' or '!' or '?';
     }
 
     private static bool IsQuoted(string text, int until)

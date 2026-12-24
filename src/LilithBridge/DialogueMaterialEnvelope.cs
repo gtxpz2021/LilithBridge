@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace LilithBridge;
 
@@ -143,47 +144,100 @@ internal static class DialogueMaterialEnvelope
     internal static string FormatTurnSpeakerLabel(ProjectedHistoryTurn entry) =>
         IsLocalFallbackTurnRecords(entry.Records)
             ? "本地回退"
-            : FormatSpeakerLabel(entry.Role, IsNativeTurnRecords(entry.Records));
+            : UtteranceAttribution.SingleInputSource(entry.Records)
+              ?? FormatSpeakerLabel(entry.Role, IsNativeTurnRecords(entry.Records));
+
+    // Do not replay the question, search terms or result. Only the latest
+    // displayed reply still present in this request can carry its own action.
+    internal static string LookupBeforeReply(IReadOnlyList<ProjectedHistoryTurn> history)
+    {
+        var last = history.LastOrDefault(t => t.Role == "assistant");
+        if (last?.Records.LastOrDefault() is not { Origin: "model" } turn
+            || !HistoryBoundary.TryReplyBubble(turn, out _, out _)) return "";
+        var receipt = turn.Lookup;
+        if (receipt == LookupReceipt.Unknown) return "";
+        var actions = new List<string>();
+        if ((receipt & LookupReceipt.Material) != 0) actions.Add("主动翻过记录，当时确有正文返回，可能只是一段");
+        else if ((receipt & LookupReceipt.Requested) != 0) actions.Add("发起过回看，这里没有确认取到正文");
+        if ((receipt & LookupReceipt.DraftRead) != 0) actions.Add("读过自己的存稿正文");
+        if ((receipt & LookupReceipt.SavedWebRead) != 0) actions.Add("翻过随旧稿存下的查网摘录");
+        if ((receipt & LookupReceipt.PageShared) != 0) actions.Add("确认有一版原稿已递到对方稿页");
+        if ((receipt & LookupReceipt.DraftSaved) != 0) actions.Add("保存过自己的稿件");
+        if ((receipt & LookupReceipt.LetterOpened) != 0) actions.Add("拆读过来稿");
+        return actions.Count == 0 ? "" : "你上次回话前" + string.Join("，也", actions) + "。";
+    }
+
+    internal static string HistoryLabel(ProjectedHistoryTurn turn, int index) =>
+        (IsNativeTurnRecords(turn.Records) ? "原生记录" : "近期原话") + (index + 1);
+
+    internal static IEnumerable<(int First, int Last, bool Older, string Line)> HistoryRows(
+        IReadOnlyList<ProjectedHistoryTurn> history, bool readableHistory, bool includeOpportunities, string currentSession)
+    {
+        bool OlderGame(ProjectedHistoryTurn row) => currentSession.Length > 0 && IsNativeTurnRecords(row.Records)
+            && row.Records.All(r => r.SessionId.Length > 0 && r.SessionId != currentSession);
+        string Source(int i)
+        {
+            var row = history[i];
+            var at = row.Records.Count > 0 ? row.Records[^1].Timestamp : default;
+            var time = at == default ? "" : at.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+            string label = readableHistory ? HistoryLabel(row, i) : "";
+            return label.Length > 0 && time.Length > 0 ? label + " | " + time : label + time;
+        }
+        // Earlier game lines are selected separately, not the beginning of
+        // today's conversation. Keep each occurrence and its own label.
+        for (int i = 0; i < history.Count; i++)
+        {
+            var entry = history[i];
+            bool older = OlderGame(entry);
+            int first = i;
+            string who = FormatTurnSpeakerLabel(entry);
+            string source = Source(i);
+            while (older && entry.Role == "assistant" && i + 1 < history.Count
+                && OlderGame(history[i+1]) && history[i+1].Role == entry.Role && history[i+1].Text == entry.Text
+                && history[i+1].Coverage == entry.Coverage)
+                source += "、" + Source(++i);
+            string head = source.Length > 0 ? source + " | " + who : who;
+            var rep = UtteranceAttribution.Reported(entry.Role, entry.Text);
+            string repNote = rep != null ? $"（转述前缀：{rep.source_label}，未核实）" : "";
+            string partialNote = entry.Coverage != null && entry.Coverage.Contains("missing", StringComparison.Ordinal)
+                ? "（片段可能不完整）" : "";
+            string fact = includeOpportunities && UtteranceAttribution.DisplayedOpportunity(entry.Records) is {} opportunity
+                ? $"（{opportunity}）" : "";
+            yield return (first, i, older, $"- [{head}]{repNote}{partialNote}{fact} {entry.Text}");
+        }
+    }
 
     public static string Build(string context, IReadOnlyList<ProjectedHistoryTurn> history, string currentInput = "",
-        HistoryProjectionResult? projection = null, bool readableHistory = false, bool hasLiveTail = false)
+        HistoryProjectionResult? projection = null, bool readableHistory = false, bool hasLiveTail = false,
+        bool includeOpportunities = false, string currentSession = "", string lookup = "")
     {
         SplitStablePrefix(context, out string stablePrefix, out string dynamicRest);
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("[程序提供的近期对话与背景（非玩家本轮发言）]");
         if (stablePrefix.Length > 0)
             sb.AppendLine(stablePrefix);
-        if (history.Count > 0)
+        if (history.Count > 0 || hasLiveTail)
         {
             if (stablePrefix.Length > 0) sb.AppendLine();
-            sb.AppendLine("[近期对话]");
-            for (int i = 0; i < history.Count; i++)
+            bool? previousOlder = null;
+            foreach (var row in HistoryRows(history, readableHistory, includeOpportunities, currentSession))
             {
-                var entry = history[i];
-                string who = FormatTurnSpeakerLabel(entry);
-                DateTimeOffset at = entry.Records.Count > 0 ? entry.Records[^1].Timestamp : default;
-                string time = at == default ? "" : at.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
-                string label = readableHistory ? $"近期原话{i + 1} | " : "";
-                string head = time.Length > 0 ? $"{label}{time} | {who}" : $"{label}{who}";
-                var rep = UtteranceAttribution.Reported(entry.Role, entry.Text);
-                string repNote = rep != null ? $"（转述前缀：{rep.source_label}，未核实）" : "";
-                string partialNote = entry.Coverage != null && entry.Coverage.Contains("missing", StringComparison.Ordinal)
-                    ? "（片段可能不完整）" : "";
-                sb.AppendLine($"- [{head}]{repNote}{partialNote} {entry.Text}");
+                if (previousOlder != row.Older)
+                    sb.AppendLine(row.Older ? "[其他会话的原生片段（摘选，彼此未必相连）]" : "[近期对话]");
+                previousOlder = row.Older;
+                sb.AppendLine(row.Line);
             }
             if (hasLiveTail)
-                sb.AppendLine("[近期对话续接] 更近的几轮真实对话按原本 user/assistant 消息紧跟在本条之后，末尾最后一条 user 消息才是玩家本轮原话。");
-        }
-        else if (hasLiveTail)
-        {
-            if (stablePrefix.Length > 0) sb.AppendLine();
-            sb.AppendLine("[近期对话]");
-            sb.AppendLine("[近期对话续接] 最近的几轮真实对话已按原本 user/assistant 消息紧跟在本条之后，末尾最后一条 user 消息才是玩家本轮原话。");
+            {
+                if (previousOlder != false) sb.AppendLine("[近期对话]");
+                sb.AppendLine("[近期对话续接] 更近的对话正文在这份背景之后，按 user / assistant 消息从「后接第1条」起顺序排列。原生记录和程序说明不计入；同一条消息可含多段气泡。最后单列的 user 是本轮原话。");
+            }
         }
         // Keep per-turn counters and current-input hints below the history list
         // so changes at the tail never invalidate the append-only conversation prefix.
         if (projection is { OmittedRecords: > 0 })
-            sb.AppendLine($"[对话窗口] 仅展示近期 {history.Count} 轮，更早有 {projection.OmittedRecords} 条未列入。");
+            sb.AppendLine($"[对话窗口] 更早有 {projection.OmittedRecords} 条记录未列入。");
+        if (lookup.Length > 0) sb.AppendLine("[上次回话前的操作] " + lookup);
         if (UtteranceAttribution.Reported("user", currentInput) is { } currentReport)
             sb.AppendLine($"[提示] 玩家本轮输入带有转述前缀“{currentReport.source_label}”，来源身份未核实。");
         string trimmedDynamic = dynamicRest.TrimStart('\r', '\n');
@@ -196,13 +250,15 @@ internal static class DialogueMaterialEnvelope
         return sb.ToString().TrimEnd();
     }
 
-    public const string ParticipationContract = "[主动参与的程序材料] 本次 user 载体中的 lilith_program_material 是程序提供的材料，"
-        + "不是玩家的新发言；request_kind=proactive。history 保留原说话人、来源、交付资格与时间，程序事件不改变这些身份。"
-        + ParticipationPrompt.AttributionRule + UtteranceAttribution.Contract;
+    private const string ParticipationSources = "[主动参与的程序材料] 本次 user 载体中的 lilith_program_material 是程序提供的材料，"
+        + "不是玩家的新发言；request_kind=proactive。history 保留原说话人、来源、交付资格与时间，程序事件不改变这些身份。";
+    public const string ParticipationContract = ParticipationSources + ParticipationPrompt.AttributionRule + UtteranceAttribution.Contract;
+    public const string OwnTimeContract = ParticipationSources + UtteranceAttribution.Contract + ParticipationPrompt.OwnTimeContract;
 
-    private static object ProjectHistory(IReadOnlyList<ProjectedHistoryTurn> history) => history.Select(entry => new
+    private static object ProjectHistory(IReadOnlyList<ProjectedHistoryTurn> history, bool includeOpportunities) => history.Select(entry => new
             {
                 speaker = entry.Role,
+                program_opportunity = includeOpportunities ? UtteranceAttribution.DisplayedOpportunity(entry.Records) : null,
                 text = entry.Text,
                 coverage = new { identity_guaranteed = entry.IdentityGuaranteed, scope = entry.Coverage,
                     first_chunk = entry.FirstChunkIndex, last_chunk = entry.LastChunkIndex,
@@ -213,7 +269,7 @@ internal static class DialogueMaterialEnvelope
 
     private static object ProjectReadableHistory(IReadOnlyList<ProjectedHistoryTurn> history) => history.Select((entry,index) => new
     {
-        reading_label = "近期原话"+(index+1), speaker = entry.Role, text = entry.Text,
+        reading_label = HistoryLabel(entry, index), speaker = entry.Role, text = entry.Text,
         coverage = new { identity_guaranteed = entry.IdentityGuaranteed, scope = entry.Coverage,
             first_chunk = entry.FirstChunkIndex, last_chunk = entry.LastChunkIndex, actual_fragment_count = entry.ActualFragmentCount },
         reported_speech = UtteranceAttribution.Reported(entry.Role,entry.Text), sources = ProjectSources(entry)
@@ -235,6 +291,10 @@ internal static class DialogueMaterialEnvelope
     internal static string ReadableSourceProof(ProjectedHistoryTurn entry)
         => JsonSerializer.Serialize(ProjectSources(entry),DataJson);
 
+    private sealed record SourceInfo(string event_id, string source_event_id, string origin, string delivery_state,
+        string session_id, DateTimeOffset created_at, int? start_char, int? char_count,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? input_source);
+
     private static object[] ProjectSources(ProjectedHistoryTurn entry)
     {
         bool exact = entry.Text == string.Concat(entry.Records.Select(t => t.Text));
@@ -242,18 +302,16 @@ internal static class DialogueMaterialEnvelope
         var result = new List<object>();
         foreach (var record in entry.Records)
         {
-            result.Add(new { event_id = record.EventId, source_event_id = record.SourceEventId,
-                origin = record.Origin, delivery_state = record.DeliveryState,
-                session_id = record.SessionId, created_at = record.CreatedAt,
-                start_char = exact ? (int?)start : null,
-                char_count = exact ? (int?)record.Text.Length : null });
+            result.Add(new SourceInfo(record.EventId, record.SourceEventId, record.Origin, record.DeliveryState,
+                record.SessionId, record.CreatedAt, exact ? start : null, exact ? record.Text.Length : null,
+                UtteranceAttribution.InputSource(record)));
             start += record.Text.Length;
         }
         return result.ToArray();
     }
 
     public static string BuildParticipation(string context, IReadOnlyList<ProjectedHistoryTurn> history,
-        ParticipationSnapshot? snapshot, HistoryProjectionResult? projection = null)
+        ParticipationSnapshot? snapshot, HistoryProjectionResult? projection = null, bool includeOpportunities = false)
     {
         // Do not expose an identity outside this request's selected/allowed view,
         // or assert a delivery fact whose evidence is no longer in that view.
@@ -272,8 +330,9 @@ internal static class DialogueMaterialEnvelope
             last_delivered_assistant_id = replyVisible ? snapshot!.LastDeliveredAssistantId : null,
             no_new_chat_since_last_delivered_reply = noNewChat,
             delivery_context = noNewChat == true ? "你上一段回复已交付，之后玩家尚未提交新的聊天内容。" : null,
+            prior_lookup = includeOpportunities ? LookupBeforeReply(history) : "",
             history_window = WindowCoverage(projection),
-            history = ProjectHistory(history), runtime_context = context
+            history = ProjectHistory(history, includeOpportunities), runtime_context = context
         }, DataJson);
     }
 }

@@ -13,9 +13,9 @@ namespace LilithBridge;
 // BepInEx 5 parses BepInPlugin.Version as System.Version; prerelease suffixes are
 // rejected ("Skipping type ... because its version is invalid"). Use the plain
 // numeric version on Mono while keeping the IL2CPP/BepInEx 6 semver string.
-[BepInPlugin("local.lilith.native", "Lilith Native Bridge", "0.5.2")]
+[BepInPlugin("local.lilith.native", "Lilith Native Bridge", "0.5.3")]
 #else
-[BepInPlugin("local.lilith.native", "Lilith Native Bridge", "0.5.2-beta")]
+[BepInPlugin("local.lilith.native", "Lilith Native Bridge", "0.5.3-beta")]
 #endif
 [BepInProcess("Lilith.exe")]
 #if MONO
@@ -53,7 +53,7 @@ public sealed class Plugin : BasePlugin
         if (_loaded) return;
         if (_harmony != null || _ownedHost != null)
             throw new InvalidOperationException("Previous LilithBridge cleanup is incomplete");
-            Log.LogInfo("Lilith Native Bridge 0.5.2-beta loading (embodied dual-loop craft workshop & airlocked micro-stage, cloud web_forage, two-subspace geometric semantic recall, local STT/TTS voice workers, B1 lifecycle & afterbeat rhythm)");
+            Log.LogInfo("Lilith Native Bridge 0.5.3-beta loading (embodied dual-loop craft workshop & airlocked micro-stage, cloud web_forage, two-subspace geometric semantic recall, local STT/TTS voice workers, B1 lifecycle & afterbeat rhythm)");
         _harmony = new Harmony("local.lilith.native");
         try
         {

@@ -1,39 +1,37 @@
 # 安装、升级与正常使用指南
 
-面向《不/存在的莉莉丝》（The NOexistenceN of Lilith）**官方 V4.1 的 Steam Mono 构建**（Unity 2021.3.45f2 · Windows x64；`Lilith_Data\Managed` + `MonoBleedingEdge`，无 `GameAssembly.dll`）。本指南覆盖首次一键安装、分卷语音包免解压直装、保留存档无损升级、游戏内模型与语音配置，以及常见问题排查。
+适用于《不/存在的莉莉丝》官方 V4.1 Steam Mono 版（Unity 2021.3.45f2，Windows x64）。游戏目录应有 `Lilith_Data\Managed` 与 `MonoBleedingEdge`，没有 `GameAssembly.dll`。
 
 > [!IMPORTANT]
-> **先确认你的游戏是 Mono 还是旧 IL2CPP**：Steam 已把游戏更新为 Mono 的，使用本版 `v0.5.2-beta`；仍在旧 IL2CPP 游戏（有 `GameAssembly.dll`）上的，请继续使用 `v0.5.1-beta` 的 Setup（`LilithBridge-Setup-0.5.1-beta-cn34-3cc476c9.exe`），本版安装器识别到旧 IL2CPP 会停止并提示。**旧安装器在 Mono 游戏上无法自更新，必须手动下载本版 Setup**。
+> 仍在旧 IL2CPP 游戏上（有 `GameAssembly.dll`）请继续用 `v0.5.1-beta` 的 `LilithBridge-Setup-0.5.1-beta-cn34-3cc476c9.exe`。Steam 已更新到 Mono 时，v0.5.1 及更早的安装器无法自更新，请手动下载下面的 Mono 安装器。
 
 ---
 
-## 一、一键安装与无损升级（共用同一个向导）
+## 一、一键安装与升级
 
-> [!IMPORTANT]
-> 开始安装或覆盖更新前，请先**正常退出游戏**。更新版本时**不要清空存档、不要删除 `LilithBridgeData/`、也不要手动删日志或旧加载器备份**。旧加载器与旧插件会被安装器移到 `<GameDir>\.LilithBridge-installer\loader-migrations\<id>\before\`，不会删除。
+1. **正常退出游戏和舞台**。升级前备份 `LilithBridgeData/` 或实际使用的数据目录（早期版本可能沿用 `%APPDATA%\LilithAI`）。不要删除日志、旧加载器或迁移备份。
+2. 从 [v0.5.3-beta 发布页](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.3-beta) 下载 **`LilithBridge-Setup-0.5.3-beta-cn36-c07095aa.exe`**。只打字聊天就下载这一个文件。首次装本地语音时，把 `LilithBridge-VoicePack-v1.zip.001` 和 `LilithBridge-VoicePack-v1.zip.002` 放到安装器旁，无需解压。已有可用的 v0.4.1+ 语音包可以复用。
+3. **确认游戏位置**。如果自动定位有误，点「更换位置…」选包含 `Lilith.exe` 的目录。新装默认进游戏后设置服务，无需先填 API Key。升级默认沿用原来的服务、凭据与已有可选组件开关。
+4. 核对摘要后点**安装或更新**。完成后直接关闭向导，从 Steam 启动游戏。Mono 加载链随包提供，无需先运行游戏生成 interop。
 
-1. **获取最新版安装程序（与可选本地语音包）**：
-   - **Mono 游戏**：打开[**最新版发布页**](https://github.com/gtxpz2021/LilithBridge/releases/latest)，手动下载 **`LilithBridge-Setup-0.5.2-beta-cn35-5703512a.exe`**（本版是 Mono-only；旧安装器点「检查项目更新」在 Mono 游戏上无法识别或交接，请勿依赖）。它会一并部署 BepInEx 5.4.23.6 Mono 加载器、BCL 覆盖层、公共化 patcher、插件、9 个依赖与 `stage-runtime/` 断网微舞台环境，无需额外装 `.NET 6 Desktop`。已经装过 `v0.4.1` 以后语音包的，不用重下那约 2.9 GB。
-   - **旧 IL2CPP 游戏**：继续使用 `v0.5.1-beta` 的 `LilithBridge-Setup-0.5.1-beta-cn34-3cc476c9.exe`；不要再运行 Mono 版 Setup。
-   - **想启用本地离线语音（SenseVoice 听写 + 48kHz 莉莉丝原声）**：把 **`LilithBridge-VoicePack-v1.zip.001`** 与 **`.002`** 和 `Setup.exe` 放在**同一个文件夹**里即可。**切勿手工解压缩，也无需安装 WinRAR / 7-Zip**，安装器会直接跨分卷内存流式直装。
-   - **暂不需要语音、只想先打字聊天**：只下载单个 `Setup.exe` 即可直接运行，之后随时把语音分卷放到同目录重开向导补装即可。
-2. **核对目录与一键确认**：双击运行安装器，它会自动定位已安装的 `Lilith.exe` 目录（找不到时点「选择游戏目录…」手工指定）并自动勾好推荐组件：
-   - **插件与加载器**：默认勾选。Mono 游戏会使用包内固定的 **BepInEx 5.4.23.6 + Doorstop 4.6.0** 加载链（含 4 个 BCL 覆盖 DLL 与公共化 patcher），不再下载旧 BepInEx 6 be.769；若已装旧 IL2CPP 加载器，会先备份再切换。遇到未知加载器文件时停止，不删除。
-   - **本地召回（推荐默认勾选）**：自动在专属短目录准备好私有 Python 3.12.10、环境与 `BGE-small-zh-v1.5` 双子空间语义召回模型（约 `0.77 GiB` 下载，建议预留 `8 GiB` 空间；已装过的老用户会自动原地热更新最新 `semantic_worker.py`，无需重复下载）。
-   - **本地离线语音包（同目录有分卷或此前已安装时自动勾选）**：自动从同目录 `.zip.001/.002`（或 `voice-pack/` 目录）安装 SenseVoice + Qwen3-TTS 1.7B + 48kHz FlashSR 模型与独立依赖，并为你保留与补齐 `tts.*` / `stt.*` 推荐路径，无需手工改 `config.json`。
-   - **随包第一作语料**：默认勾选自动配置与授权提示。
-3. **Mono 版不需要等待 interop**：本版一次性写齐加载器、覆盖层、配置与插件，不再要求"先启动游戏生成 `BepInEx\interop`"。旧 IL2CPP 加载器/旧插件会被移入 `loader-migrations\<id>\before\` 后再写入新加载链；装完后正常启动游戏即可。若向导提示迁移/冲突/回滚，按向导提示处理，不要手工删除备份。
-4. **存档与设置如何被保护**：
-   - 安装器管理 `BepInEx\plugins\LilithBridge.dll`、`BepInEx\plugins\LilithBridge.data-dir.txt` 标记，以及 Mono 加载链所需的 `winhttp.dll`、`doorstop_config.ini`、`.doorstop_version`、`BepInEx\core`、`BepInEx\unstripped_corlib`、`BepInEx\config\BepInEx.cfg`、`BepInEx\patchers\LilithBridge.MonoPublicizer.dll` 与 9 个依赖 DLL（并在 `.LilithBridge-installer\` 保留事务与 `loader-migrations` 备份）。
-   - 你原有的 **`LilithBridgeData/`**（以及老版本沿用的 `%APPDATA%\LilithAI`）、`config.json`、所有回忆/笔记、`v4-b1-continuity-v2.sqlite3`、DeepSeek Key、ChatGPT 登录凭据与游戏原生存档，**全程保持原位、绝不覆盖或重置**。安装器会在数据根写入/更新自己的进度状态文件 `LilithBridgeData\.unified-setup-state.json`（既有的 `WizardCore` 回执文件，**不是对话/记忆数据**）；用户数据以逐字节保留为准。
-   - **没写完的反思**：不挡这次安装，安装器也不改那份记录。下一回打开游戏时，能正常收尾的会自己收尾；收不了的那一轮放下。已经保存的笔记、记忆、密钥和登录态留在原地。不要为了升级去手删 `v4-reflection-window.json`。
-   - **第三方 IL2CPP mod**：原先为 IL2CPP / BepInEx 6 编译的第三方插件与 patcher 通常无法在 Mono / BepInEx 5 下加载，且可能冲突。安装器只迁移 LilithBridge 自己的旧 loader/插件与已知旧 loader 文件；其他第三方 `plugins` / `patchers` / `config` 会保留但不会被适配。升级前请备份并停用或更新它们。
+### 什么时候需要展开「更多选项」
+
+- **本地记忆检索**使用私有 Python 和 `BGE-small-zh-v1.5`。首次补齐资源可能下载约 0.75 GiB，建议预留 8 GiB 磁盘空间。带宽有限时可先取消这一项，以后重开安装器补装。
+- **本地语音**包括 SenseVoice 听写和本地播报。向导能识别同目录的分卷。升级时如果原先关着语音，想用时请手动勾选。
+- **第一作资料库**的模型读取权限由你决定。安装器不会自动授权。勾选允许读取后，相关片段可能发给所用的对话服务。
+- **网络与离线资源**可指定离线资源目录。安装器先检查本地和缓存，缺少的检索依赖优先从清华、上海交大或 ModelScope 下载，失败时切换到对应官方源。每个文件都要通过大小和 SHA-256 校验。[查看来源和重试规则](INSTALL-CHAIN.zh-CN.md)
+
+### 升级会改动什么
+
+安装器部署插件、舞台与 BepInEx 5.4.23.6 + Doorstop 4.6.0 加载链。由旧 IL2CPP 切换时，识别出的旧加载器及插件会先移到 `<GameDir>\.LilithBridge-installer\loader-migrations\<id>\before\`。遇到无法确认的加载器文件请按提示排查。原有 IL2CPP 第三方 mod 可能无法在 Mono 上加载，请先备份并停用或更新。
+
+记忆、笔记、密钥、登录态与游戏原生存档留在原处。向导会保存安装状态，按所选项目合并必要配置。未写完的反思不必手工处理。加载器备份不包含个人数据，回退前请查阅[升级兼容说明](UPGRADE-COMPATIBILITY.zh-CN.md)。
 
 ---
 
 ## 二、进入游戏与模型／语音配置
 
-看到向导提示「完成」后正常进入游戏，在游戏内右上角打开 **`⋯ → 模型与资料设置`**：
+首次进入游戏，在右上角打开 **`⋯ → 模型与资料设置`** 并选择服务。原服务可用时无需重新配置。
 
 | 设置方式 | 游戏内操作路径 | 注意事项 |
 |---|---|---|
@@ -41,9 +39,9 @@
 | **ChatGPT 登录** | 在 **「认证账户」** 页点击 **`Continue with ChatGPT`**，在浏览器完成官方授权 | 使用该账户可用计划额度（无需 API Key），凭据以 Windows DPAPI 本机加密保存；API 与订阅额度互相独立 |
 | **OpenAI 官方 API** | 在「对话模型」选 `OpenAI` 与预设模型（`GPT-6.1 Terra` / `GPT-6.1 Sol` / `GPT-6 Astra`）或输入自定义模型 ID，再去「密钥与隐私」加密保存 Key | 走官方 Responses API（`api.openai.com/v1`，`store=false`），Key 以 Windows DPAPI 本机加密保存；保存前请确认账户权限与余额 |
 
-### 第一次用：默认已经准备好，推荐设置只补旧配置
+### 第一次用与旧配置补齐
 
-打开设置面板顶部的 **`推荐使用设置`**：
+新装可以直接使用默认设置。旧配置需要补齐时，在设置面板顶部打开 **`推荐使用设置`**。
 - 新装的**看屏、理解保存（B1）、后台反思、按需回看、10 个日用连续性开关与私下试玩**已经默认开启，不必先点推荐才能用。
 - 从上个版本升级的旧配置，首次启动会自动做一次迁移：补齐缺失的新默认，并把旧模板写死的 `vision.enabled=false` 与 `revisit_thought_tool_enabled=false` 打开；其余你明确关掉的项保留。迁移前会在同目录留下 `config.json.before-daily-defaults-v1.bak` 备份。
 - 点 **「知情并采用推荐 · 保留已有关闭项」** 仍会补齐旧配置里缺失的理解保存、后台反思与按需回看，并尊重已有选择；它不会替你打开看屏，也不会覆盖已有关闭项。
@@ -63,21 +61,21 @@
 | 遇到的情况 | 建议处理方式 |
 |---|---|
 | **找不到 `Lilith.exe`** | 在 Steam 库中右键游戏 → 管理 → 浏览本地文件，把该目录路径选给安装器。 |
-| **提示游戏正在运行 / 文件被占用** | 正常退出游戏窗口后再点继续；不要强行结束还在写数据库的进程。 |
-| **Steam 更新后游戏打不开，或旧加载器报错/崩溃** | Steam 更新把游戏换成了 Mono 运行时，旧 BepInEx 6 IL2CPP 加载器与旧插件不再适用。退出游戏，运行本版 `LilithBridge-Setup-0.5.2-beta-cn35-5703512a.exe` 完成 Mono 迁移；旧加载器/旧插件会被备份到 `.LilithBridge-installer\loader-migrations\<id>\before\`。 |
+| **提示游戏正在运行 / 文件被占用** | 正常退出游戏与舞台，等文件写入完成再继续。 |
+| **Steam 更新后游戏打不开，或旧加载器报错/崩溃** | Steam 更新把游戏换成了 Mono 运行时，旧 BepInEx 6 IL2CPP 加载器与旧插件不再适用。退出游戏，运行本版 `LilithBridge-Setup-0.5.3-beta-cn36-c07095aa.exe` 完成 Mono 迁移；旧加载器/旧插件会被备份到 `.LilithBridge-installer\loader-migrations\<id>\before\`。 |
 | **旧安装器点「检查项目更新」没反应 / 提示无法安装** | v0.5.1 及更早安装器只认识旧 IL2CPP 游戏，在 Mono 游戏上无法自更新或交接。请从 [Releases 页面](https://github.com/gtxpz2021/LilithBridge/releases/latest) **手动下载**本版 `Setup-*.exe` 运行；记忆与配置照常保留。旧 IL2CPP 游戏请继续用 v0.5.1。 |
-| **语音包怎么装最省事？需要自己解压 `.001/.002` 吗？** | **不需要解压！**只要把 `LilithBridge-VoicePack-v1.zip.001`、`.002` 和 `LilithBridge-Setup-*.exe` 放在同一个文件夹里运行安装器，向导就会自动发现并勾选语音包，直接跨分卷流式安装完成。 |
-| **我从旧版升级，旧插件数据会被清掉吗？** | 不会。安装器会先备份旧加载器与旧插件，保留 `LilithBridgeData/`、`config.json`、标记和其他第三方文件，再写入 Mono 加载链；旧 Work/回执与数据库日志按只读兼容处理。 |
+| **语音分卷要手动解压吗？** | 两卷放在安装器旁即可。需要补装时，在「更多选项」中选中本地语音。 |
+| **原有数据会被清掉吗？** | 升级保留日常数据。迁移备份只覆盖加载器和插件，想保留可恢复的旧数据，请提前备份整个数据目录。 |
 | **按回车键没有打开输入框** | 确认游戏内已回到日常桌面场景、角色清醒且系统设置菜单已关闭；若仍无效，检查是否把插件装在了与实际启动目录不同的另一个游戏副本里。 |
 | **输入后报错 / 没有收到回复** | 先核对「对话模型」提供方、「密钥与隐私」或「认证账户」是否已保存生效、账户额度是否充足以及网络环境。不要连续多次重发产生额外费用。 |
 | **想回退到旧加载器/旧插件** | Mono 迁移的备份在 `<GameDir>\.LilithBridge-installer\loader-migrations\<id>\before\`；迁移回滚请用安装器 **「回退上次安装」（组合回退插件+加载器）**，或对应入口同时恢复旧 loader 与旧插件（单独回退插件事务只处理插件，不能恢复已归档的旧 loader）。回退只还原加载器/插件，**不是数据快照回退**；如需回退数据，请用升级前整套 `LilithBridgeData` 备份。旧 IL2CPP 加载器/插件在 Steam 已升级为 Mono 的游戏上无法运行，回退主要用于排查；旧 IL2CPP 加载器只在游戏回退到旧运行时才有意义。 |
-| **安装中部分依赖下载失败** | 向导已核验缓存的文件会自动复用；可先打开向导里的下载自检或参阅[网络自检](NETWORK-DIAGNOSTIC.md)，确认网络后重新继续即可，已保存记忆不会丢失。 |
+| **部分依赖下载失败** | 保留缓存并重新运行安装器。已验证的文件会复用，服务器支持时可从中断处继续。也可在「更多选项」指定离线资源目录。详见[网络自检](NETWORK-DIAGNOSTIC.md)。 |
 
 ---
 
 ## 四、默认开启的日用能力（可随时关闭）
 
-`v0.5.1-beta` 起，下面这些日用能力在代码里**默认开启**；`v0.5.2-beta` 不改动这些默认值。新装直接生效；旧配置里没有这些键时，也会按新默认生效。
+以下是新装时的日用默认值。旧配置的迁移与保留规则见表后说明。
 
 | 能力 / 键 | 作用 | 本版默认 |
 |---|---|---|
@@ -101,7 +99,7 @@
 
 - 首次启动本版时，若数据根里已有旧 `config.json` 且尚未迁移，会先同目录写入 `config.json.before-daily-defaults-v1.bak`，再执行一次升级：补齐缺失的新默认；把旧模板写死的 `vision.enabled=false` 与 `revisit_thought_tool_enabled=false` 打开；其余明确写下的关闭项（`b1.*=false`、`review_context.mode=off/request`、`derived_write=false`、`hybrid`、其他日用 `false`、`room_trial=false`）保留。
 - 迁移会写入 `meta.daily_defaults_version = 1` 和 `.lilithbridge-daily-defaults-v1`。此后你在游戏里关掉的看屏、B1、按需回看或临时表达不会被重启重新打开；其余开关的关闭方式见下。
-- 安装器本身不写这些开关，也不删迁移标记；只有你在向导里改模型/提供方、选本地召回、语音或作品语料时，才合并写入对应字段。
+- 安装器不写入或删除日用迁移标记。设置服务或可选组件时，只合并相关配置。
 - 迁移规则与数据兼容细节见[升级与回退边界](UPGRADE-COMPATIBILITY.zh-CN.md)。
 
 ### 想关闭某项
@@ -137,3 +135,16 @@
 遇到无法解决的问题，欢迎到 [GitHub Issues](https://github.com/gtxpz2021/LilithBridge/issues) 提交反馈。请先查阅[反馈与脱敏指南](FEEDBACK.zh-CN.md)，确认已附上版本号、发生时间与脱敏日志，并**避免上传 Key、认证文件或整个 `LilithBridgeData` 目录**。
 
 [回到首页](README.md) · [架构入门](ARCHITECTURE.md) · [本版更新说明](RELEASE-NOTES.zh-CN.md) · [升级兼容性](UPGRADE-COMPATIBILITY.zh-CN.md)
+
+## 安装中断后怎样继续
+
+| 看到的情况 | 接下来怎么做 |
+| --- | --- |
+| 等待退出 | 正常退出游戏和单独打开的舞台，回到向导点「继续安装」。 |
+| 缺少离线资源或网络中断 | 在「更多选项」选择补齐后的资源目录或允许联网。也可取消加装本地检索和语音，先完成主体安装。已校验的文件可以复用。 |
+| 剩余空间不足 | 按提示核对相应盘符。游戏、模型、下载缓存与私有运行环境可能位于不同的盘。 |
+| 配置已被其他程序改动 | 点「重新读取设置」，复核组件和当前服务后再继续。需要换服务时重新填写密钥。 |
+| 已显示插件就绪，后续步骤未完成 | 可以重试或取消加装有问题的可选组件。需要恢复插件时，展开「更多选项」，核对回退清单后再确认。 |
+| 上一次安装被意外中断 | 使用「更多选项」里的「中断恢复」。若提示文件已被改动，请先保留备份和当前资料，再按[反馈指南](FEEDBACK.zh-CN.md)提供检查代码。 |
+
+遇到安装失败请保留原来的资料目录和安装备份。反馈时请勿上传密钥、登录凭据、完整配置、聊天或记忆文件。

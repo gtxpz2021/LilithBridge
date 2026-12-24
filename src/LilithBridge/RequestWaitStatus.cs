@@ -82,6 +82,9 @@ internal sealed class RequestWaitStatus
         : Volatile.Read(ref _retrying) != 0 ? Retrying
         : Volatile.Read(ref _streamPhase) switch
         {
+            "local_connect"=>"正在连接本机模型",
+            "local_reply"=>"本机模型正在处理",
+            "local_continue"=>"本机模型正在继续处理",
             "connecting"=>"正在连接模型",
             "headers" or "waiting"=>"模型已响应，尚无正文",
             "text"=>"正文生成中（尚未交付）",
@@ -89,6 +92,8 @@ internal sealed class RequestWaitStatus
             "validating"=>"正在校验完整回复",
             _=>_clock() - Interlocked.Read(ref _started) >= 8000 ? Waiting : ""
         };
+    private sealed record Display(string Phase,long Seconds,int Count,bool Editing,string Value);
+    private Display? _display;
     public string DisplayText => DisplayTextFor(false);
     // Editing is not cancellation. Keep the same owner's clock and describe
     // the actual Enter/Esc routes without implying the original request stopped.
@@ -96,8 +101,13 @@ internal sealed class RequestWaitStatus
     {
         string text=Text;if(text.Length==0)return "";
         long seconds=ElapsedMilliseconds/1000;
-        string received=Volatile.Read(ref _streamPhase)=="text"?" · 已收 "+Volatile.Read(ref _streamChars)+" 字":"";
+        int count=Volatile.Read(ref _streamPhase)=="text"?Volatile.Read(ref _streamChars):-1;
+        if(_display is { } cached && cached.Phase==text && cached.Seconds==seconds
+            && cached.Count==count && cached.Editing==editing) return cached.Value;
+        string received=count>=0?" · 已收 "+count+" 字":"";
         string hint=editing ? "原请求继续 · Enter 发送并替换 · Esc 关闭输入" : "Enter 编辑新输入 · Esc 取消请求";
-        return text+received+" · "+(seconds/60).ToString("00")+":"+(seconds%60).ToString("00")+"\n"+hint;
+        string value=text+received+" · "+(seconds/60).ToString("00")+":"+(seconds%60).ToString("00")+"\n"+hint;
+        _display=new(text,seconds,count,editing,value);
+        return value;
     }
 }

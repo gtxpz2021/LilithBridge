@@ -30,7 +30,7 @@ internal sealed record DialogueGeneration(bool Thinking, string Effort, int MaxT
         if (purpose == "ordinary_participation")
         {
             bool thinking = config.DialogueAutoThinkingEnabled || mode != "off" || config.ThinkingEnabled;
-            int budget = thinking ? Math.Clamp(config.DialogueThinkingMaxTokens, Math.Clamp(config.MaxTokens, 1024, 2048), 2048) : config.MaxTokens;
+            int budget = thinking ? Math.Clamp(config.DialogueThinkingMaxTokens, Math.Clamp(config.MaxTokens, 1024, 2048), DeepSeekModels.MaxThinkingTokens) : config.MaxTokens;
             return new(thinking, thinking ? (mode == "high" ? "high" : "low") : "off", budget)
                 { Selection = "ordinary_participation" };
         }
@@ -56,10 +56,10 @@ internal sealed record DialogueGeneration(bool Thinking, string Effort, int MaxT
 
         int maxTokens = mode switch
         {
-            "off" => Math.Clamp(config.MaxTokens, 256, 1024),
+            "off" => Math.Clamp(config.MaxTokens, 256, 2048),
             "low" when selection.StartsWith("auto_", StringComparison.Ordinal) =>
                 Math.Clamp(Math.Min(config.DialogueThinkingMaxTokens, 3072), 1024, 3072),
-            _ => config.DialogueThinkingMaxTokens
+            _ => Math.Clamp(config.DialogueThinkingMaxTokens, 256, DeepSeekModels.MaxThinkingTokens)
         };
         return new(mode != "off", mode, maxTokens) { Selection = selection };
     }
@@ -163,19 +163,105 @@ internal sealed partial class DialogueRequest : IDisposable
     private readonly object _b1Ownership = new();
     internal bool IsAutonomousImpulse { get; init; }
     internal bool IsOrdinaryParticipation { get; init; }
+    internal bool IsEmbodiedParticipation { get; init; }
+    internal bool IsOwnInquiry { get; init; }
+    internal ConversationPageAnchor? EarlierConversation { get; set; }
+    internal ConversationWindowEdge? HistoryEdge { get; set; }
+    internal DraftConversationRead? MoreDraft { get; set; }
+    internal PreviousReplyReceipt? PreviousReply { get; set; }
+    private bool _previousReplyRequested;
+    internal bool MayOfferPreviousReply => ReviewHttpLeft > 1 && CanFinishPreviousReply && !CanStartReviewRead;
+    internal bool CanFinishPreviousReply => PreviousReply != null && !_previousReplyRequested
+        && CanReadPreviousConversation && (ReviewBudget?.Calls ?? ReviewCalls) == ReviewContext.MaxCallsPerTurn;
+    internal bool CanReadPreviousConversation => ReviewToolEnabled && RequestConfig.PreviousSessionOnDemandEnabled
+        && RequestConfig.LongTermMemoryEnabled && RequestConfig.ExperienceArchiveEnabled
+        && (!IsAutonomousImpulse || ScopedParticipationRead && ReviewCurrentText.Length == 0)
+        && !MemorySemantics.DeclinesArchiveRecall(ReviewCurrentText);
+    internal bool CanReadDraftConversation => CanReadPreviousConversation && SupportsPrivateLine
+        && DraftAtHand is { WaitForPlayer: false } line
+        && line.When == (IsAutonomousImpulse ? "quiet" : "next_exchange")
+        && (line.Origin.Length > 0 || line.OriginRequest.Length > 0
+            || line.ReflectionBasis?.Records.Any(r => r.Kind == "utterance") == true
+            || line.Dependencies?.Any(d => d.Kind == "utterance" && d.Fingerprint.Length == 64) == true);
+    internal bool ScopedParticipationRead => IsAutonomousImpulse
+        && (IsOrdinaryParticipation || IsEmbodiedParticipation)
+        && RequestConfig.ProactiveScopedReadEnabled && UserEventId.Length == 0
+        && !ReviewAuthorizedTurn && !IsCancelled
+        && ReviewContextModes.Normalize(RequestConfig.ReviewContextMode) == ReviewContextModes.OnDemand;
+    internal StagePollResult? SharedTurn { get; set; }
+    internal int SharedFrame { get; set; }
+    internal bool PaperAtHand { get; set; }
+    internal Dictionary<string,string>? GameChoices { get; set; }
+    internal bool GameWriting { get; set; }
+    internal bool AnsweredInGame { get; set; }
+    // null means an unmarked page. An empty menu is still a marked game.
+    internal Dictionary<string, (int X, int Y)>? SharedMoves { get; set; }
+    internal bool SharedFinished { get; set; }
     internal bool QuietStageBusy { get; init; }
+    internal bool IsUnpromptedQuiet { get; init; }
+    internal bool UsesQuietRoomTools => IsOrdinaryParticipation || IsUnpromptedQuiet;
     internal SessionState.LineSlot? LineAtStart { get; set; }
     internal SessionState.PrivateLine? StagedLine { get; set; }
+    internal bool ReplacementDeclined { get; set; }
+    internal ReviewLastContinuation? OwnContinuation { get; set; }
+    internal Func<bool>? PrivateLinePermission { get; set; }
     internal List<PrivateLineDependency> PrivateLineToolDependencies { get; } = new();
     internal SealedEncounterWorkspace? EncounterWorkspace { get; set; }
+    // Holding a title is not proof this particular text was seen.
+    internal Dictionary<string, string> DraftsInHand { get; } = new(StringComparer.Ordinal);
+    internal bool HandedOverPage { get; set; }
+    internal ManuscriptExcerpt? SelectedManuscript { get; set; }
+    internal bool SelectedPagePermitted() => SelectedManuscript is not { } selection
+        || RequestConfig.SealedEncounterEnabled && ReviewStore != null && EncounterWorkspace != null
+            && selection.Position.Resolve(EncounterWorkspace, ReviewStore)?.Excerpt == selection.Excerpt;
+    internal bool CanHandOverPage => CanUseEncounterText && !IsUnpromptedQuiet && !HandedOverPage
+        && SharedTurn == null && ReviewStore != null && DraftsInHand.Count > 0;
     internal Dictionary<string, DaySourceDependency> ThoughtSourceHandles { get; } = new(StringComparer.OrdinalIgnoreCase);
-    internal bool CanUseEncounterText => !IsCancelled && !IsAutonomousImpulse
+    // An already-admitted, self-authored quiet turn can handle its own
+    // manuscripts. It never inherits access to sealed correspondence.
+    internal bool PersonalTime { get; init; }
+    internal bool ReturningToCraft { get; init; }
+    internal bool LeftCraftToReturnTo { get; set; }
+    internal bool CanAskForCraftReturn => PersonalTime && IsAutonomousImpulse && !ReturningToCraft
+        && SharedTurn == null && !IsCancelled && RequestConfig.ProactiveEnabled
+        && RequestConfig.EmbodiedIdleLifeEnabled && RequestConfig.EmbodiedRoomEnabled;
+    internal bool OwnDraftTurn => PersonalTime && ScopedParticipationRead
+        && SupportsPrivateLine && SharedTurn == null && ReviewStore != null && (LineAtStart?.Value == null
+            || LineAtStart.Value is { When: "quiet", WaitForPlayer: false } && PrivateLinePermission != null);
+    internal bool CanUseEncounterText => !IsCancelled && (!IsAutonomousImpulse || OwnDraftTurn)
         && RequestConfig.SealedEncounterEnabled && EncounterWorkspace != null;
+    // Only the particular edition chosen for this line or page is offered.
+    // Other provenance dependencies are not reading invitations.
+    internal PrivateLineDependency? KeptEdition
+    {
+        get
+        {
+            if (!CanUseEncounterText) return null;
+            // A matching topic alone never offers a manuscript. She must
+            // first open the private page and still hold its source permission.
+            if (Future is { Via: "unfold_now" or "after_talk", Thread.Head.KeptDraft: { } edition } page
+                && FuturePermission != null && page.ForReading.Dependencies?.Contains(edition) == true)
+                return edition;
+            return IsAutonomousImpulse && PrivateLinePermission != null
+                && LineAtStart?.Value is { When: "quiet", WaitForPlayer: false,
+                    ChosenDraft: { Kind: "encounter_draft" } selected } line
+                && line.Dependencies?.Contains(selected) == true ? selected : null;
+        }
+    }
+    internal bool AcceptsEncounterAction(string action) => CanUseEncounterText
+        && (action == "read_kept" ? KeptEdition != null
+            : action == "share_draft" ? CanHandOverPage
+            : !IsAutonomousImpulse || action is "read_draft" or "list_state" or "write_draft");
+    internal bool CanObserveTurn => CanInspectInterventions
+        || IsAutonomousImpulse && RequestConfig.InterventionInquiryEnabled && CanCompute;
     internal bool CanInspectInterventions => !IsCancelled && !IsAutonomousImpulse
         && RequestConfig.InterventionInquiryEnabled;
-    internal bool CanLeaveLine => LineAtStart != null && StagedLine == null && !IsCancelled
-        && RequestConfig.EmbodiedVerbsEnabled && (!IsAutonomousImpulse || IsOrdinaryParticipation);
+    internal bool SupportsPrivateLine => RequestConfig.EmbodiedVerbsEnabled
+        && (!IsAutonomousImpulse || (RequestConfig.EmbodiedIdleLifeEnabled && (IsOrdinaryParticipation || IsEmbodiedParticipation)));
+    internal bool CanLeaveLine => CanWriteFuture || LineAtStart != null && StagedLine == null && !IsCancelled
+        && SupportsPrivateLine;
     internal bool RecoveredUnknownTool { get; set; }
+    internal bool RetriedPrivateMarkup { get; set; }
     internal Func<LilithChoicePlan, string>? PresentChoicesHandler { get; set; }
     internal Func<int, string, bool, string>? ScheduleAmbushHandler { get; set; }
     internal Func<WebForageArgs, CancellationToken, Task<string>>? WebForageHandler { get; set; }
@@ -188,6 +274,7 @@ internal sealed partial class DialogueRequest : IDisposable
     internal Func<LilithRoomToolArgs, CancellationToken, Task<(string Receipt, VisionImage? Image)>>? UnifiedRoomHandler { get; set; }
     internal LilithChoicePlan? StagedChoicePlan { get; set; }
     internal string ConsumedChoiceFeedback { get; set; } = "";
+    internal ChoiceOutcomeKind ConsumedChoiceKind { get; set; }
     internal string SuppliedSparkNoteId { get; set; } = "";
     internal bool SkipNaturalMemory { get; set; }
     internal PendingRoomChangeBatch? PendingRoomChanges { get; set; }
@@ -198,16 +285,91 @@ internal sealed partial class DialogueRequest : IDisposable
     internal bool PresentChoicesCalledThisTurn { get; set; }
     internal bool ScheduleAmbushCalledThisTurn { get; set; }
     internal int WebForageCallsThisTurn { get; set; }
+    // A later lookup cannot overwrite an earlier source in the same request.
+    internal List<DraftWebExcerpt> WebExcerpts { get; } = new();
     internal bool StageActCalledThisTurn { get; set; }
     internal int RoomCallsThisTurn { get; set; }
+    // A validated private frame buys back its own slot, never a second public action.
+    // The review process still counts all HTTP attempts and never gains
+    // another review call. A verified edition can be acted upon even when
+    // earlier lookups used most of this turn. No credit for a directory.
+    internal bool HasObjectInHand { get; set; }
+    // Leave a working interval for applying a verified program even if it
+    // took several lookups to discover it. Opening more programs cannot stack it.
+    internal bool HasProgramInHand { get; set; }
+    internal bool HasPlacedPage { get; set; }
+    private int ObjectCredits => HasProgramInHand ? MaxHttpAttempts : HasObjectInHand ? 2 : 0;
+    // A new execution, including an actual runtime error, earns a chance to
+    // use what came back. Reading a directory or repeating the same source,
+    // arguments and material does not extend the turn.
+    private readonly HashSet<string> _executions = new(StringComparer.Ordinal);
+    internal int ExecutionCredits => _executions.Count;
+    internal void ObserveCodeExecution(string packet)
+    {
+        if (!CanCompute || ExecutionCredits >= 8 || ExecutionCredits >= HttpAttempts) return;
+        _executions.Add(PersonaSourceDiagnostics.ComputeSha256Hex(packet));
+    }
+    private int _bodyRepair;
+    internal bool ReserveBodyRepair()
+    {
+        if (_bodyRepair != 0 || HttpAttempts == 0 || IsCancelled || RetriedPrivateMarkup) return false;
+        _bodyRepair = 1;
+        return true;
+    }
+    // Once a real result (including an authenticated earlier edition) is
+    // in hand, allow a comparison and a disposition. More reads cannot stack it.
+    private int ActionCredits => TrialCredits + ObjectCredits + ExecutionCredits + _bodyRepair
+        + (CodeResults.Count > 0 ? 2 : 0);
+    private int ReviewHttpLeft => ReviewBudget?.RemainingHttp ?? Math.Max(0, MaxHttpAttempts - HttpAttempts);
+    internal const int MaxTrialCredits = 8;
+    internal int TrialCredits { get; private set; }
+    private bool _trialStartCredited, _trialWaitCredited;
+    private int _paperSketchCredits;
+    internal int RemainingRoomCalls => Math.Max(0, 4 + TrialCredits + (HasObjectInHand ? 1 : 0) + (HasPlacedPage ? 1 : 0) - RoomCallsThisTurn);
+    internal bool RoomBudgetSpent => RemainingRoomCalls == 0;
+    internal bool HasParkedTrial { get; set; }
+    internal TrialRehearsal? Rehearsal { get; set; }
+    internal bool TrialControlsAvailable { get; set; }
+    internal int ExtraPrivatePresses { get; set; }
+    internal bool HasRepeatTarget { get; set; }
+    internal int RepeatLimit => HasRepeatTarget ? Math.Min(12, 32 - ExtraPrivatePresses) : 0;
+    internal void CreditTrialFrame(string op)
+    {
+        if (IsCancelled || !RequestConfig.EmbodiedRoomTrialEnabled || TrialCredits >= MaxTrialCredits
+            || TrialCredits >= RoomCallsThisTurn || TrialCredits >= HttpAttempts) return;
+        if (op is "start" or "resume") { if (_trialStartCredited) return; _trialStartCredited = true; }
+        else if (op == "sketch") { if (_paperSketchCredits>=2) return; _paperSketchCredits++; }
+        else if (op == "wait") { if (_trialWaitCredited) return; _trialWaitCredited = true; }
+        else if (op is not ("click" or "double_click" or "drag" or "reply")) return;
+        TrialCredits++;
+    }
+    private int TurnHttpLimit => MaxHttpAttempts + ActionCredits;
     internal bool WorkbenchCalledThisTurn { get; set; }
     internal bool HasEmbodiedVerbHandlers => PresentChoicesHandler != null || ScheduleAmbushHandler != null
         || WebForageHandler != null || StageActHandler != null
-        || UnifiedRoomHandler != null
+        || UnifiedRoomHandler != null || CellHandler != null
         || RoomReadHandler != null || RoomWriteHandler != null
         || RoomPreviewHandler != null || RoomPresentHandler != null
         || WorkbenchDelegateHandler != null;
     internal bool DeliveryCompleted { get; set; }
+    internal bool SettledWithoutReply { get; set; }
+    // Local elapsed times only. Update gaps include other work and time spent
+    // outside the game. Never treat them as model latency or a rendered FPS.
+    internal int? RecoveryMs, ArchiveRecoveryMs, SemanticBasisMs, ArchiveBasisMs, ComposeMs, ArchiveComposeMs, OwnerComposeMs, ValidationMs;
+    internal int MaxPreparingUpdateGapMs, MaxPendingUpdateGapMs;
+    internal int ValidationChecks, ValidationTotalMs;
+    private long _lastPreparingUpdate;
+    internal void SamplePreparingUpdate()
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (_lastPreparingUpdate != 0)
+        {
+            int gap = (int)((now - _lastPreparingUpdate) * 1000L / System.Diagnostics.Stopwatch.Frequency);
+            if (HttpAttempts == 0) MaxPreparingUpdateGapMs = Math.Max(MaxPreparingUpdateGapMs, gap);
+            MaxPendingUpdateGapMs = Math.Max(MaxPendingUpdateGapMs, gap);
+        }
+        _lastPreparingUpdate = now;
+    }
     internal NativeMemoTarget? MemoAnnotationTarget { get; set; }
     internal B1Packet? B1Packet { get; set; }
     internal PreparationTiming? PreparationTrace {get;set;}
@@ -277,6 +439,7 @@ internal sealed partial class DialogueRequest : IDisposable
                     ||!RegisterReviewSupply(outcome.SourceRecords,outcome.SourceViews,outcome.SourceVersions))return false;
                 if(outcome.SourceSnapshot is {} historySnapshot && (historySnapshot.HasChatHistory || historySnapshot.HasExactB1 || historySnapshot.HasLogicalMessage))
                 {ChatHistorySnapshots.Add(historySnapshot);ChatHistoryBudgetActive |= historySnapshot.HasChatHistory || historySnapshot.HasExactB1;}
+                if (CanLeaveLine) outcome.ObservePointedSources(this);
                 register();return true;
             }
             return outcome.SourceSnapshot is { } snapshot?snapshot.TryUse(Apply):Apply();
@@ -403,7 +566,37 @@ internal sealed partial class DialogueRequest : IDisposable
     internal string ReviewSessionIdentity {get;set;}="";
     internal MemoryStore? ReviewStore {get;set;}
     internal PaperTraceStore? PaperTraces {get;set;}
-    internal string ReviewCurrentText {get;set;}="";
+    private string _reviewCurrentText = "";
+    private bool _reviewDeclined;
+    internal string ReviewCurrentText
+    {
+        get => _reviewCurrentText;
+        set { _reviewCurrentText = value; _reviewDeclined = MemorySemantics.DeclinesArchiveRecall(value); }
+    }
+    // Only the fitted, registered return can establish supply. Neither a tool
+    // attempt nor a successful HTTP response establishes a hit or understanding.
+    internal LookupReceipt Lookup { get; private set; }
+    internal void NoteLookup(ReviewToolOutcome outcome)
+    {
+        if (outcome.IsControlReceipt || (Lookup & LookupReceipt.Material) != 0) return;
+        bool supplied = !outcome.InspectionBodiesOmitted && (
+            outcome.OpenedFuture != null || outcome.OpenedTrail != null
+            || outcome.LogicalMessage?.Pages.Any(p => p.BodyIncluded && p.Text.Length > 0) == true
+            || outcome.ContextDiscovery?.Items.Any(i => i.Text.Length > 0) == true
+            || outcome.GeneratedReply is { BodyText.Length: > 0 }
+            || outcome.SourceViews?.Any(v => v.Text.Length > 0) == true
+            || outcome.ThoughtRead?.Items.Any(i => i.Text.Length > 0) == true
+            || outcome.DayArtifacts?.Items.Any(i => i.Text.Length > 0) == true
+            || outcome.ChatHistory?.Items.Any(i => i.BodyIncluded && i.Text.Length > 0) == true
+            || outcome.PaperRead?.Items.Any(i => i.Text.Length > 0) == true
+            || outcome.RevisitRead?.Items.Any(i => i.Text.Length > 0) == true
+            || outcome.B1Directory?.Items.Any(i => i.Text.Length > 0) == true
+            || outcome.LegacyArchive?.Records.Any(i => i.Text.Length > 0) == true
+            || outcome.ExperienceTraversal is { Entries.Count: > 0 } page
+                && page.EntryStart < page.Graph.Nodes.Count && page.OffsetStart < page.Graph.Nodes[page.EntryStart].Body.Length);
+        Lookup = (Lookup & ~LookupReceipt.Requested) | (supplied ? LookupReceipt.Material : LookupReceipt.Requested);
+    }
+    internal void NoteEncounter(LookupReceipt evidence) => Lookup |= evidence;
     internal bool ReviewSourcesPermitted(bool includeChatHistory=true)=>ReviewStore?.ReviewOutboundPermitted(this)!=false
         && (!includeChatHistory || ChatHistorySupplyPermitted());
     // A zero-record result can still supply its question or note. Actual supply,
@@ -495,7 +688,7 @@ internal sealed partial class DialogueRequest : IDisposable
     {
         get
         {
-            if (IsAutonomousImpulse && !(IsOrdinaryParticipation && RequestConfig.ProactiveScopedReadEnabled))
+            if (_reviewDeclined || IsAutonomousImpulse && !ScopedParticipationRead)
                 return false;
             string mode = ReviewContextModes.Normalize((ReviewHandoff?.Config(this) ?? _b1Config).ReviewContextMode);
             return mode != ReviewContextModes.Off && (mode == ReviewContextModes.OnDemand || ReviewAuthorizedTurn);
@@ -514,7 +707,8 @@ internal sealed partial class DialogueRequest : IDisposable
         }
     }
     public bool AnyNativeToolAvailable => CanLeaveLine || CanUseEncounterText || CanInspectInterventions || (ScreenshotNative && CanRequestScreen) || ReviewToolEnabled || CanStopReview || HasEmbodiedVerbHandlers;
-    internal int RemainingHttpAttempts => Math.Min(MaxHttpAttempts-HttpAttempts,ReviewBudget?.RemainingHttp??MaxHttpAttempts);
+    internal int RemainingHttpAttempts => Math.Min(TurnHttpLimit - HttpAttempts,
+        ReviewBudget?.RemainingForMain(ActionCredits) ?? TurnHttpLimit);
     internal bool CanChooseNativeTool => RemainingHttpAttempts>1 && ReviewBudget?.AllowsNewSteps!=false;
     internal bool CanExecuteNativeTool => RemainingHttpAttempts>0 && ReviewBudget?.AllowsNewSteps!=false;
     public bool SourceEnvelope { get; private set; }
@@ -558,10 +752,11 @@ internal sealed partial class DialogueRequest : IDisposable
         Token = _cancellation.Token;
         Generation = DialogueGeneration.Capture(config, userText, modeOverride, purpose, false, sensoryHint);
         ReviewNoteMaxTokens = Generation.Thinking && config.ReviewThinkingMaxTokens > 0
-            ? Math.Clamp(config.ReviewThinkingMaxTokens, 256, 8192)
+            ? Math.Clamp(config.ReviewThinkingMaxTokens, 256, DeepSeekModels.MaxThinkingTokens)
             : Math.Min(config.MaxTokens, 600);
         ReviewMode = ReviewContextModes.Normalize(config.ReviewContextMode);
         ReviewAuthorizedTurn = reviewAuthorized;
+        ReviewCurrentText = userText ?? "";
         _nativeToolsInitiallyEnabled = config.DialogueNativeToolsEnabled || config.ExperimentalTemporaryExpressions || ReviewToolEnabled || config.SessionReadMethodsEnabled;
         ScreenshotNative = _nativeToolsInitiallyEnabled;
         // Historical speech has no authentic reasoning/tool transcript. Supply it
@@ -587,8 +782,9 @@ internal sealed partial class DialogueRequest : IDisposable
     public bool TryBeginHttp(bool reviewExecution=false)
     {
         Token.ThrowIfCancellationRequested();
-        if (HttpAttempts >= MaxHttpAttempts) return false;
-        if(ReviewBudget?.BeginHttp(reviewExecution)==false)return false;
+        if (HttpAttempts >= TurnHttpLimit) return false;
+        if (ReviewBudget is { } process && !(reviewExecution
+            ? process.BeginHttp(true) : process.BeginMainHttp(ActionCredits))) return false;
         HttpAttempts++;
         return true;
     }
@@ -613,9 +809,7 @@ internal sealed partial class DialogueRequest : IDisposable
     {
         if (ScreenshotNative)
             return !CanRequestScreen ? "[画面能力] 此次不能新申请截图。根据已经供给的材料继续交流；没有图时不假装看见。"
-                : "[画面能力] 可以通过 capture_current_screen 查看当前屏幕，包括屏幕上打开的相册或浏览器照片。"
-                + "先结合紧邻交流理解‘这/这是’等指代：顺承上文的抽象比喻、典故感慨或讨论机制时不调用；确需查看当前屏幕画面且玩家未要求不看时再调用。"
-                + "工具结果说明实际是否取得画面，取得后接着回答原问题，不需要玩家重说。每轮至多尝试一次；正文中的截图标签不执行。";
+                : "[画面能力] 真需要看眼前的屏幕时可以看一次，对方不想让你看就别看。看完接着聊，没看清的地方留着。";
         if (CanRequestScreen)
             return "[可申请的画面] 本轮可以申请一次当前桌面截图。只有回答确实需要当前画面时才申请；"
                 + "根据正在进行的交流理解‘这张’等指代，不按单个词触发。讨论截图机制、抽象看法，或玩家表示不要看时，不申请。"
@@ -659,20 +853,28 @@ internal sealed partial class DialogueRequest : IDisposable
         Frame?.CapturedAt ?? default, Frame?.Sha256 ?? "");
 
     public string ReviewContract() => ReviewToolEnabled
-        ? ReviewContext.Contract(ReviewStore?.HasLegacyArchive == true, RequestConfig.ReviewContextSlimSchema)
+        ? ReviewContext.Contract(ReviewStore?.HasLegacyArchive == true, RequestConfig.ReviewContextSlimSchema,
+            CanStartReviewRead && CanReadPreviousConversation)
         : CanStopReview ? "[已有回看操作的停止能力] 仅可用 review_context(mode=stop, operation_id="
             +ReviewControlOperationId+") 停止已有操作；不需要重新授权读取，不提供原材料，也不能read/reconsider/take。可继续普通回应。" : "";
 
     /// <summary>Per-user-turn review budget; every accepted tool call counts, even when it fails.</summary>
-    public bool TryAcceptReviewCall(bool reconsider, out string rejection)
+    public bool TryAcceptReviewCall(bool reconsider, out string rejection, ReviewToolArgs? step = null)
     {
         if (!ReviewToolEnabled || IsCancelled) { rejection = "disabled"; return false; }
-        if(ReviewBudget is { } process)
+        // A page found by the last read can still be opened once. No new
+        // search, handoff, note, or extra HTTP allowance is granted here.
+        bool received = !reconsider && step is { Mode: "read", IncludePriorThought: false, Offset: 0 }
+            && step.OperationId.Length == 0 && step.SourceRefs.Count == 1
+            && step.SourceRefs[0].Equals("#received", StringComparison.OrdinalIgnoreCase);
+        bool finish = received && CanFinishPreviousReply || !reconsider && CanFinishReading(step);
+        if (ReviewBudget is { } process)
         {
-            if(!process.Accept(reconsider,out rejection)){ReviewRejectedCalls++;return false;}
+            if (!process.Accept(reconsider, out rejection, finish)) { ReviewRejectedCalls++; return false; }
+            _previousReplyRequested |= received && PreviousReply != null;
             ReviewCalls++;if(reconsider)ReconsiderCalls++;return true;
         }
-        if (ReviewCalls >= ReviewContext.MaxCallsPerTurn)
+        if (ReviewCalls >= ReadLimit && !finish)
         { ReviewRejectedCalls++; rejection = "limit_calls"; return false; }
         if (reconsider && ReconsiderCalls >= ReviewContext.MaxReconsiderPerTurn)
         { ReviewRejectedCalls++; rejection = "limit_reconsider"; return false; }
@@ -681,6 +883,7 @@ internal sealed partial class DialogueRequest : IDisposable
         int neededHttp = reconsider ? 2 : 1;
         if (HttpAttempts + neededHttp > MaxHttpAttempts)
         { ReviewRejectedCalls++; rejection = "http_budget"; return false; }
+        _previousReplyRequested |= received && PreviousReply != null;
         ReviewCalls++;
         if (reconsider) ReconsiderCalls++;
         rejection = "";
@@ -692,11 +895,14 @@ internal sealed partial class DialogueRequest : IDisposable
     {
         lock (_b1Ownership)
         {
-        if (_disposed) return;
-        WaitStatus.Complete();
-        _cancellation.Cancel();
-        _cancellation.Dispose();
-        _disposed = true;
+            if (_disposed) return;
+            WaitStatus.Complete();
+            _cancellation.Cancel();
+            _cancellation.Dispose();
+            _recallBase = _recallBoundary = "";
+            PreparedPresentation = null;
+            OpenedSpeech = null;
+            _disposed = true;
         }
     }
 }

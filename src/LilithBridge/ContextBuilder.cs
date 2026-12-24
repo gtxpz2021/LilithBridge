@@ -14,10 +14,57 @@ internal interface IContextEnvironment
     string ReadClothing();
 }
 
+internal sealed partial class MemoryStore
+{
+    // Check the same read boundary as ReadDeliveredPapers. Do not open a
+    // paper, spend a review call or infer permission from the inbox state.
+    internal bool CanReviewPapers(string query, BridgeConfig config)
+    {
+        lock (_experienceLock) return ChatHistoryReadAllowed(query, config, out _);
+    }
+
+    // Match ReadDayArtifacts' access checks without opening or rotating a page.
+    internal bool CanReviewDayArtifacts(BridgeConfig config)
+    {
+        lock (_experienceLock)
+            return _dreamsEnabled && config.MemoryDreamsEnabled && ChatHistoryReadAllowed("", config, out _)
+                && (!_listLoadStates.TryGetValue("v4-native-dreams.json", out var load) || load != ListLoadState.ReadFailed);
+    }
+}
+
 internal static class ContextBuilder
 {
+    internal const string ConsolidationHeader = "[你离线时对这段日子的整理：归拢，不是新事实]";
     private static string FactIdentity(MemoryTurn turn) => turn.RecallId.Length > 0 ? "recall:" + turn.RecallId
         : turn.EventId.Length > 0 ? "event:" + turn.EventId : "text:" + turn.Text.ToLowerInvariant();
+
+    // A strict copy of a player message isn't a second historical fact.
+    // Fold only the same received event, never similar wording, independent
+    // repetitions, a correction, or a record carrying further evidence.
+    internal static bool AlreadyInConversation(MemoryTurn fact, IReadOnlyList<MemoryTurn> history,
+        string currentId, bool includeEarlier)
+    {
+        if (fact.NaturalMemoryReadContext.Length > 0 || fact.Validity is "corrected" or "inferred") return false;
+        bool raw = fact.Role == "user" && fact.Origin == "user" && fact.Kind == "chat";
+        bool copy = fact.Origin == "authority_mapping" && fact.Kind == "autonomous"
+            && fact.Validity == "user_reported" && fact.Revision == 1 && fact.Evidence == fact.Text
+            && fact.SourceEventIds is { Length: 1 } && fact.SourceEventIds[0] == fact.SourceEventId;
+        if (!raw && !copy) return false;
+        string id = raw ? fact.EventId : fact.SourceEventId;
+        return id.Length > 0 && (id == currentId || includeEarlier)
+            && history.Any(t => t.EventId == id && t.Text == fact.Text && t.Role == "user"
+                && t.Kind == "chat" && t.Origin == "user" && t.DeliveryState == "received");
+    }
+
+    private static IReadOnlyList<MemoryTurn> DistinctRecall(MemoryStore memory, SessionState state, BridgeConfig config,
+        IReadOnlyList<MemoryTurn> recalled, IReadOnlyList<MemoryTurn> suppliedHistory, bool fold)
+    {
+        // On-demand turns and speaker filters can still narrow the projected window.
+        bool includeEarlier = fold && !string.Equals(config.HistoryArrangementMode, "ondemand_older", StringComparison.OrdinalIgnoreCase)
+            && MemorySemantics.RequestedHistorySpeaker(state.LastUserText) != "assistant";
+        return memory.FilterMentionSupply(recalled).Where(t => !IsHistorySummary(t)
+            && !(fold && AlreadyInConversation(t, suppliedHistory, state.LastUserEventId, includeEarlier))).ToArray();
+    }
 
     // Old 44-character summaries remain stored as historical artifacts, but are
     // not silently replayed as a replacement for raw dialogue. Explicitly enabled
@@ -108,9 +155,65 @@ internal static class ContextBuilder
         Action<string, IReadOnlyList<RequestSourceBody>>? onSceneBodyReferences = null,
         Action<ExperienceBodyView>? onContextBodySources = null,
         Action<GeneratedReplyMaterial>? onGeneratedReplyMaterial = null,
-        bool reviewAuthorized = false)
+        bool reviewAuthorized = false,
+        Action<string, string>? onRecallBoundary = null,
+        IReadOnlyList<GeneratedReplySnapshot>? carriedExpressions = null)
+        => BuildForSubmission(null, "", memory, state, config, onRecall, environment, recallSource, attributionIsolation,
+            allowReflectionChatProjection, gateStoryArchiveByRelevance, recallQueryOverride, imageAttached,
+            onReflectionProjectionObservation, experienceSelection, requestTime, playerDirected, requestHistory,
+            includeVisionStatus, onMaterialSelection, nativeDialogueAuthorization, semanticRecall, semanticTrace,
+            sourceEnvelopeForRequest, onSceneBodyReferences, onContextBodySources, onGeneratedReplyMaterial,
+            reviewAuthorized, onRecallBoundary, carriedExpressions);
+
+    private static bool? PaperReader(DialogueRequest? owner, MemoryStore memory, SessionState state,
+        BridgeConfig config, string query, bool playerDirected, string kind)
+    {
+        if (owner is not { ReviewToolEnabled: true, NativeTools: true, CanStartReviewRead: true,
+                SharedTurn: null, AtOldTurn: null, PaperTraces: not null }
+            || owner.IsAutonomousImpulse == playerDirected || playerDirected && owner.ReviewCurrentText != query
+            // A recent topic can still be warm. It never grants a private
+            // interval access to history in the name of the previous speaker.
+            || !playerDirected && (kind is not ("quiet_presence" or "mid_session_linger" or "reflection_idea")
+                || !owner.PersonalTime || !owner.ScopedParticipationRead || owner.ReviewCurrentText.Length != 0
+                || MemorySemantics.DeclinesArchiveRecall(query))
+            || state.CapturedView == null && !ReferenceEquals(owner.PaperTraces, state.PaperTraces)
+            || !ReferenceEquals(owner.ReviewStore, memory) || owner.ReviewSessionIdentity != memory.ReviewSessionIdentity
+            || owner.ReviewDataRoot != DataPaths.Root() || owner.ReviewConfigRoot != config.DataDirectory
+            || owner.MethodCapability?.Permits(owner.MethodCapabilityGeneration) != true
+            || !memory.CanReviewPapers(owner.ReviewCurrentText, config)) return null;
+        return owner.RequestConfig.ReviewContextSlimSchema;
+    }
+
+    // Background annotations and papers also set playerDirected=false. Only
+    // an actual quiet interval with a working reader can defer this material.
+    internal static string BuildForSubmission(
+        DialogueRequest? participant, string participationKind,
+        MemoryStore memory, SessionState state, BridgeConfig config,
+        Action<IReadOnlyList<MemoryTurn>>? onRecall = null,
+        IContextEnvironment? environment = null, IRecallSource? recallSource = null,
+        bool attributionIsolation = false, bool allowReflectionChatProjection = false,
+        bool gateStoryArchiveByRelevance = false, string? recallQueryOverride = null,
+        bool? imageAttached = null, Action<ReflectionProjectionObservation>? onReflectionProjectionObservation = null,
+        IReadOnlyList<MemoryTurn>? experienceSelection = null, DateTime? requestTime = null,
+        bool playerDirected = true, IReadOnlyList<MemoryTurn>? requestHistory = null,
+        bool includeVisionStatus = true, Action<string>? onMaterialSelection = null,
+        NativeDialogueAuthorization? nativeDialogueAuthorization = null,
+        SemanticRecallResult? semanticRecall = null, SemanticRecallTrace? semanticTrace = null,
+        bool sourceEnvelopeForRequest = false,
+        Action<string, IReadOnlyList<RequestSourceBody>>? onSceneBodyReferences = null,
+        Action<ExperienceBodyView>? onContextBodySources = null, Action<GeneratedReplyMaterial>? onGeneratedReplyMaterial = null,
+        bool reviewAuthorized = false, Action<string, string>? onRecallBoundary = null,
+        IReadOnlyList<GeneratedReplySnapshot>? carriedExpressions = null)
     {
         string retrievalQuery = recallQueryOverride ?? state.LastUserText;
+        bool? paperReader = PaperReader(participant, memory, state, config, retrievalQuery, playerDirected, participationKind);
+        bool deferDays = !playerDirected && string.IsNullOrWhiteSpace(retrievalQuery)
+            && participationKind is "quiet_presence" or "mid_session_linger"
+            && participant is { PersonalTime: true, SharedTurn: null, ScopedParticipationRead: true,
+                ReviewToolEnabled: true, CanStartReviewRead: true, NativeTools: true, ReviewCurrentText.Length: 0 }
+            && ReferenceEquals(participant.ReviewStore, memory) && participant.ReviewSessionIdentity == memory.ReviewSessionIdentity
+            && participant.ReviewDataRoot == DataPaths.Root() && participant.ReviewConfigRoot == config.DataDirectory
+            && memory.CanReviewDayArtifacts(config);
         if ((!config.SemanticRecallEnabled && !config.ContextRelevanceEnabled) || !playerDirected) semanticRecall = null;
         semanticTrace?.BindQuery(retrievalQuery);
         if (semanticRecall != null && semanticTrace == null)
@@ -124,6 +227,27 @@ internal static class ContextBuilder
         // auto-recall that the controller used to append after Build.
         string materialBranch = attributionIsolation ? "attribution"
             : config.RuntimeContextCleanupEnabled ? "clean" : "legacy";
+        bool skipRecall = MemorySemantics.SkipAutomaticRecall(retrievalQuery);
+        string Complete(string raw, ContextMaterialSelection selected)
+        {
+            string context = FinishContext(raw, config, selected, onMaterialSelection, memory, state, requestHistory, sourceEnvelopeForRequest);
+            if (config.InterventionInquiryEnabled && onRecallBoundary != null)
+            {
+                // Report the decision the composer used, not a later reading
+                // of the player's words. This is scoped to the two recall lanes.
+                string decision = attributionIsolation ? "归属隔离模式未使用这两栏"
+                    : skipRecall ? (MemorySemantics.DeclinesArchiveRecall(retrievalQuery)
+                        ? "程序将本轮措辞识别为不查旧记录，跳过自动召回"
+                        : "程序将本轮措辞识别为不提旧事，跳过自动召回")
+                    : !config.LongTermMemoryEnabled || !config.ExperienceArchiveEnabled ? "经历档案供给未开"
+                    : (config.ContinuityRuntimeMode ?? "").Trim().ToLowerInvariant() is "chronological_lean" or "ondemand_recall"
+                        ? "当前模式未自动附上这两栏"
+                    : string.IsNullOrWhiteSpace(retrievalQuery) ? "无主题检索词"
+                    : "本轮允许自动选取，空栏不能说明没有往事";
+                onRecallBoundary(context, decision);
+            }
+            return context;
+        }
         string querySource = DescribeQuerySource(recallQueryOverride);
         ContextMaterialSelection selection;
         try
@@ -152,20 +276,19 @@ internal static class ContextBuilder
             // for that branch before it is serialized: the candidates stay
             // recorded, but nothing appears as supplied that this request never
             // sends. The recorded reason says why they were excluded.
-            return FinishContext(BuildAttributionContext(
+            return Complete(BuildAttributionContext(
                 memory,
                 state,
                 config,
                 onRecall,
                 recallSource,
                 retrievalQuery,
-                requestTime),
-                config, selection.WithoutMaterialSupply(), onMaterialSelection, memory, state, requestHistory, sourceEnvelopeForRequest);
+                requestTime, skipRecall), selection.WithoutMaterialSupply());
         }
 
         if (config.RuntimeContextCleanupEnabled)
         {
-            return FinishContext(BuildCleanContext(
+            return Complete(BuildCleanContext(
                 memory,
                 state,
                 config,
@@ -181,8 +304,8 @@ internal static class ContextBuilder
                 requestTime,
                 requestHistory, includeVisionStatus, selection,
                 playerDirected ? semanticRecall : null, semanticTrace, playerDirected,
-                sourceEnvelopeForRequest, onSceneBodyReferences, onContextBodySources, onGeneratedReplyMaterial, reviewAuthorized),
-                config, selection, onMaterialSelection, memory, state, requestHistory, sourceEnvelopeForRequest);
+                sourceEnvelopeForRequest, onSceneBodyReferences, onContextBodySources, onGeneratedReplyMaterial, reviewAuthorized, skipRecall, carriedExpressions, deferDays, paperReader),
+                selection);
         }
 
         // The view belongs to whichever builder this request actually ships: the
@@ -261,7 +384,12 @@ internal static class ContextBuilder
             builder.AppendLine(sceneSummary);
         }
 
-        var memories = memory.FilterMentionSupply(memory.GetRecentMemories(12));
+        var memories = skipRecall ? Array.Empty<MemoryTurn>() : memory.FilterMentionSupply(memory.GetRecentMemories(12));
+        // In the legacy layout this receipt travels as an interaction event.
+        // Keep the persisted event; use only the qualified paper projection here.
+        if (paperReader.HasValue)
+            memories = memories.Where(t => t.Kind != "interaction.memory" || t.Role != "lilith"
+                || !t.Text.EndsWith(" [note_supplement]", StringComparison.Ordinal)).ToArray();
         if (memories.Count > 0)
         {
             MethodRuntimeEvidence.Observe(memories);
@@ -294,12 +422,14 @@ internal static class ContextBuilder
         // than something the player said. Her thoughts now reach the conversation
         // only through the labelled projection further down (BuildReflectionRecallContext).
 
-        var recalled = config.AutonomousMemoryEnabled && !string.IsNullOrWhiteSpace(retrievalQuery)
+        var recalled = config.AutonomousMemoryEnabled && !string.IsNullOrWhiteSpace(retrievalQuery) && !skipRecall
             ? (recallSource != null
                 ? recallSource.GetRecallCandidates(retrievalQuery, config.MemoryRecallMaxEntries)
                 : memory.GetRecallCandidates(retrievalQuery, config.MemoryRecallMaxEntries))
             : Array.Empty<MemoryTurn>();
-        recalled = memory.FilterMentionSupply(recalled).Where(t => !IsHistorySummary(t)).ToArray();
+        var suppliedHistory = memory.GetRequestHistorySelection(config, requestHistory);
+        recalled = DistinctRecall(memory, state, config, recalled, suppliedHistory,
+            playerDirected && sourceEnvelopeForRequest && requestHistory != null);
         MethodRuntimeEvidence.Observe(recalled);
         if (recalled.Count > 0)
         {
@@ -338,13 +468,13 @@ internal static class ContextBuilder
         }
 
         AppendExperienceAndReflectionMaterial(builder, memory, state, config,
-            suppliedMemories, profile, recalled, retrievalQuery, requestHistory,
+            suppliedMemories, profile, recalled, retrievalQuery, suppliedHistory,
             allowReflectionChatProjection, onReflectionProjectionObservation,
             experienceSelection, semanticRecall, semanticTrace, playerDirected,
             sourceEnvelopeForRequest ? onContextBodySources : null, onGeneratedReplyMaterial,
-            sourceEnvelopeForRequest, onSceneBodyReferences, reviewAuthorized);
+            sourceEnvelopeForRequest, onSceneBodyReferences, reviewAuthorized, skipRecall, carriedExpressions);
 
-        if (config.MemoryCompressionEnabled && config.HistoryCompactionMode == "auxiliary_extracts")
+        if (!skipRecall && config.MemoryCompressionEnabled && config.HistoryCompactionMode == "auxiliary_extracts")
         {
             var summaries = HistoryAuxiliaries(memory, config);
             suppliedMemories.AddRange(summaries);
@@ -358,7 +488,7 @@ internal static class ContextBuilder
             }
         }
 
-        if (config.MemoryDreamsEnabled)
+        if (!skipRecall && !deferDays && config.MemoryDreamsEnabled)
         {
             var dreams = memory.FilterMentionSupply(memory.GetDreams(2));
             suppliedMemories.AddRange(dreams);
@@ -377,7 +507,7 @@ internal static class ContextBuilder
             builder.AppendLine();
             builder.AppendLine("[眼前环境（程序观察，非你的记忆）] " + belief);
         }
-        else if (state.ForegroundApp != null)
+        else if (!config.WorldBeliefEnabled && config.AppAwarenessEnabled && state.ForegroundApp != null)
         {
             builder.AppendLine();
             builder.AppendLine("[桌面观察，只保留少量，不要压过玩家动作]");
@@ -449,21 +579,21 @@ internal static class ContextBuilder
         {
             // Memo context is optional and must never break a request.
         }
-        AppendPaperTracesBlock(builder, state, memory);
+        AppendPaperTracesBlock(builder, state, memory, paperReader);
         AppendWorkingDeskAndWidgetsBlock(builder, state, memory, config, imageAttached == true);
 
         if (includeVisionStatus) AppendVisionLine(builder, config, imageAttached);
 
         memory.AppendMentionBoundaryContext(builder);
         PublishSupplied(config, suppliedMemories, onRecall);
-        return FinishContext(builder.ToString(), config, selection, onMaterialSelection, memory, state, requestHistory, sourceEnvelopeForRequest);
+        return Complete(builder.ToString(), selection);
     }
 
     private static void AppendLastScene(StringBuilder builder, MemoryStore memory, SessionState state,
         List<MemoryTurn> suppliedMemories, BridgeConfig config, IReadOnlyList<MemoryTurn>? requestHistory,
         bool sourceEnvelopeForRequest, Action<string, IReadOnlyList<RequestSourceBody>>? onSceneBodyReferences)
     {
-        if (state.HasStartedConversation() && !state.AsksAboutPreviousSession()) return;
+        if (state.OpeningHandled && !state.AsksAboutPreviousSession()) return;
         LastSceneSummary? scene = memory.GetLastSceneSummary();
         if (scene == null || !memory.IsNativeSupplyAllowed(new MemoryTurn { SourceEventIds = scene.SourceEventIds })) return;
         string reply = memory.ResolveLastSceneReply(scene, out var supplied);
@@ -481,6 +611,152 @@ internal static class ContextBuilder
             builder.AppendLine();
             builder.Append(block);
         }
+    }
+
+    // Read the desktop once on its owning thread. Only these two sections
+    // query Unity or the mutable desk in the clean player layout. They keep
+    // their original places in the prompt even when the archive runs later.
+    internal static SessionState CapturePlayerView(MemoryStore memory, SessionState state, BridgeConfig config,
+        string retrievalQuery, bool imageAttached, IContextEnvironment? environment)
+        => CaptureSubmissionView(memory, state, config, retrievalQuery, imageAttached, environment, null);
+
+    internal static SessionState CaptureSubmissionView(MemoryStore memory, SessionState state, BridgeConfig config,
+        string retrievalQuery, bool imageAttached, IContextEnvironment? environment, DialogueRequest? owner)
+    {
+        var actions = new StringBuilder();
+        var present = new StringBuilder();
+        AppendActions(actions,state,config,environment);
+        AppendPresent(present,memory,state,config,environment,retrievalQuery,imageAttached,false,
+            PaperReader(owner, memory, state, config, retrievalQuery, true, ""));
+        return state.ForReading(actions.ToString(),present.ToString());
+    }
+
+    private static void AppendActions(StringBuilder builder, SessionState state, BridgeConfig config, IContextEnvironment? environment)
+    {
+        if (config.ActionCapabilityEnabled)
+        {
+            string pose = ActionCapability.DescribePose(state);
+            string clothing = environment != null
+                ? environment.ReadClothing()
+                : ReadClothing();
+            string capability = environment != null
+                ? environment.BuildActionCapability(pose, clothing)
+                : RuntimeActionCapabilityResolver.BuildDirectPromptList(
+                    pose,
+                    clothing);
+            builder.AppendLine();
+            builder.AppendLine("[当前可用动作] " + capability);
+        }
+    }
+
+    private static void AppendPresent(StringBuilder builder, MemoryStore memory, SessionState state, BridgeConfig config,
+        IContextEnvironment? environment, string retrievalQuery, bool? imageAttached, bool includeVisionStatus,
+        bool? paperReader)
+    {
+        // Instantaneous time, live posture and desktop state sit near the end
+        // (closest to the current user turn) so volatile fields do not bust KV prefixes.
+        builder.AppendLine();
+        string nativeState = state.Native.Describe();
+        if (nativeState.Length == 0)
+            nativeState = "idle";
+        builder.AppendLine("[当前莉莉丝状态] " + nativeState + " | " + state.DescribeState());
+        builder.AppendLine("[原生状态] dialogue=" + state.NativeDialogueActive
+            + ";options=" + state.PlayerOptionsShowing
+            + ";busy=" + state.BusyOrAwaitingResponse);
+
+        if (config.PersonaDecisionEnabled)
+        {
+            PersonaDecisionHint decision = PersonaStateEngine.Evaluate(state, config);
+            string decisionText = PersonaStateEngine.DescribeForPrompt(decision, state);
+            if (decisionText.Length > 0)
+            {
+                builder.AppendLine();
+                builder.AppendLine(decisionText.TrimEnd());
+            }
+        }
+
+        string belief = config.WorldBeliefEnabled ? state.Belief.Describe() : "";
+        if (belief.Length > 0)
+        {
+            builder.AppendLine();
+            builder.AppendLine("[眼前环境（程序观察，非你的记忆）] " + belief);
+        }
+        else if (!config.WorldBeliefEnabled && config.AppAwarenessEnabled && state.ForegroundApp != null)
+        {
+            builder.AppendLine();
+            builder.AppendLine("[桌面观察，只保留少量，不要压过玩家动作]");
+            builder.AppendLine("foreground=" + state.ForegroundApp.DescribeRedacted());
+        }
+
+        try
+        {
+            builder.AppendLine("[native_desktop] "
+                + (environment != null
+                    ? environment.DescribeNativeState()
+                    : NativeStateInspector.Describe()));
+        }
+        catch
+        {
+            // Native state enrichment is optional.
+        }
+        if (!string.IsNullOrWhiteSpace(state.ScreenPlacementLine))
+        {
+            string placement = state.ScreenPlacementLine.Trim();
+            if (placement.Length > SpatialStageDirector.MaxPlacementLineChars)
+                placement = placement[..SpatialStageDirector.MaxPlacementLineChars];
+            builder.AppendLine(placement);
+        }
+        if (!string.IsNullOrWhiteSpace(state.RoomDynamicNotice))
+        {
+            builder.AppendLine(state.RoomDynamicNotice.Trim());
+        }
+        if (ShouldIncludeDesktopIconCount(config, retrievalQuery))
+        {
+            try
+            {
+                int iconCount = environment != null
+                    ? environment.DesktopIconCount()
+                    : NativeStateInspector.DesktopIconCount;
+                if (iconCount >= 0)
+                    builder.AppendLine("[desktop_icon_count] " + iconCount);
+            }
+            catch
+            {
+                // Desktop icon count is optional.
+            }
+        }
+        if (config.DesktopArrangeEnabled && ShouldIncludeDesktopIconCount(config, retrievalQuery))
+        {
+            try
+            {
+                builder.AppendLine(DesktopArrangePolicy.Describe(config));
+            }
+            catch
+            {
+                builder.AppendLine("[desktop_arrange_state] auto_propose_allowed=false;reason=policy_unavailable");
+            }
+        }
+
+        try
+        {
+            string memo = environment != null
+                ? environment.BuildNativeMemo()
+                : NativeMemoContext.BuildForTurn(retrievalQuery, config.MemoAlwaysInjectFull);
+            if(environment!=null && memo.Length>0)MethodRuntimeEvidence.Untracked();
+            if (memo.Length > 0)
+            {
+                builder.AppendLine();
+                builder.AppendLine("[native_memo] " + memo);
+            }
+        }
+        catch
+        {
+            // Memo context is optional and must never break a request.
+        }
+        AppendPaperTracesBlock(builder, state, memory, paperReader);
+        AppendWorkingDeskAndWidgetsBlock(builder, state, memory, config, imageAttached == true);
+
+        if (includeVisionStatus) AppendVisionLine(builder, config, imageAttached);
     }
 
     private static string BuildCleanContext(
@@ -507,17 +783,18 @@ internal static class ContextBuilder
         Action<string, IReadOnlyList<RequestSourceBody>>? onSceneBodyReferences = null,
         Action<ExperienceBodyView>? onContextBodySources = null,
         Action<GeneratedReplyMaterial>? onGeneratedReplyMaterial = null,
-        bool reviewAuthorized = false)
+        bool reviewAuthorized = false,
+        bool skipRecall = false,
+        IReadOnlyList<GeneratedReplySnapshot>? carriedExpressions = null,
+        bool deferDays = false, bool? paperReader = null)
     {
         // A proactive turn must not inherit the player's last finished topic as
         // its retrieval query; the caller passes the topic it actually wants
         // (or an empty string for "no query-driven retrieval").
         string retrievalQuery = recallQueryOverride ?? state.LastUserText;
         string contMode = (config.ContinuityRuntimeMode ?? "default").Trim().ToLowerInvariant();
-        bool suppressAutoExperienceRecall = contMode is "chronological_lean" or "ondemand_recall";
-        bool suppressReflectionSupply = contMode == "chronological_lean"
-            || (contMode == "ondemand_recall" && !config.AssociativeSparkEnabled);
-        bool queryRetrieval = !string.IsNullOrWhiteSpace(retrievalQuery) && !suppressAutoExperienceRecall;
+        bool queryRetrieval = !string.IsNullOrWhiteSpace(retrievalQuery) && !skipRecall
+            && contMode is not ("chronological_lean" or "ondemand_recall");
         var factTexts = new HashSet<string>(StringComparer.Ordinal);
         IReadOnlyList<MemoryTurn> profile = memory.FilterMentionSupply(memory.GetProfileEntries(8));
         IReadOnlyList<MemoryTurn> recalled = config.AutonomousMemoryEnabled
@@ -531,7 +808,9 @@ internal static class ContextBuilder
                 ? memory.GetUserRequestedMemories(retrievalQuery, config.MemoryRecallMaxEntries)
                 : Array.Empty<MemoryTurn>())
             .GroupBy(FactIdentity).Select(g => g.First()).ToList();
-        recalled = memory.FilterMentionSupply(recalled).Where(t => !IsHistorySummary(t)).ToArray();
+        var suppliedHistory = memory.GetRequestHistorySelection(config, requestHistory);
+        recalled = DistinctRecall(memory, state, config, recalled, suppliedHistory,
+            playerDirected && sourceEnvelopeForRequest && requestHistory != null);
         MethodRuntimeEvidence.Observe(recalled);
 
         var builder = new StringBuilder();
@@ -540,20 +819,8 @@ internal static class ContextBuilder
         // improves prefix KV cache hits across turns without omitting any material.
         builder.AppendLine("[身份] 你就是玩家桌面上的那个莉莉丝；下面出现的莉莉丝、截图里的角色和原生状态里的 Lilith 都是你本人。");
 
-        if (config.ActionCapabilityEnabled)
-        {
-            string pose = ActionCapability.DescribePose(state);
-            string clothing = environment != null
-                ? environment.ReadClothing()
-                : ReadClothing();
-            string capability = environment != null
-                ? environment.BuildActionCapability(pose, clothing)
-                : RuntimeActionCapabilityResolver.BuildDirectPromptList(
-                    pose,
-                    clothing);
-            builder.AppendLine();
-            builder.AppendLine("[当前可用动作] " + capability);
-        }
+        if (state.CapturedView is { } view) builder.Append(view.Actions);
+        else AppendActions(builder,state,config,environment);
 
         string personaStatic = "";
         string personaDynamic = "";
@@ -599,7 +866,7 @@ internal static class ContextBuilder
 
         string timeline;
         using (PreparationTiming.Measure("ctx.recent_scene"))
-            timeline = BuildRecentSceneContext(state, memory);
+            timeline = BuildRecentSceneContext(state, memory, paperReader.HasValue);
         if (timeline.Length > 0)
         {
             builder.AppendLine();
@@ -611,14 +878,14 @@ internal static class ContextBuilder
         // after stable session material and live posture/desktop blocks to preserve
         // KV cache prefixes across topic shifts.
         MemoryTurn? pendingDream = null;
-        if (config.MemoryDreamsEnabled)
+        if (!skipRecall && !deferDays && config.MemoryDreamsEnabled)
         {
             using var _dayTiming = PreparationTiming.Measure("ctx.day_artifacts");
             var dayArtifacts = memory.FilterMentionSupply(memory.GetDayArtifacts(16));
             var (consolidation, dream) = memory.SelectDayArtifactsForChat(dayArtifacts, retrievalQuery);
             if (consolidation != null)
             {
-                builder.AppendLine("[你离线时对这段日子的整理：归拢，不是新事实]");
+                builder.AppendLine(ConsolidationHeader);
                 builder.AppendLine(consolidation.Text);
                 string attr = memory.DescribeSourceAttribution(consolidation);
                 if (attr.Length > 0) builder.AppendLine(attr);
@@ -634,7 +901,7 @@ internal static class ContextBuilder
         // own explicit summary identity so it cannot read as a new verbatim fact.
         IReadOnlyList<MemoryTurn> summaryRecalls;
         using (PreparationTiming.Measure("ctx.summaries"))
-            summaryRecalls = HistoryAuxiliaries(memory, config);
+            summaryRecalls = skipRecall ? Array.Empty<MemoryTurn>() : HistoryAuxiliaries(memory, config);
 
         if (profile.Count + recalled.Count > 0)
         {
@@ -677,110 +944,8 @@ internal static class ContextBuilder
         suppliedMemories.AddRange(summaryRecalls);
         AppendStoryMaterial(builder, selection);
 
-        // Instantaneous time, live posture and desktop state sit near the end
-        // (closest to the current user turn) so volatile fields do not bust KV prefixes.
-        builder.AppendLine();
-        string nativeState = state.Native.Describe();
-        if (nativeState.Length == 0)
-            nativeState = "idle";
-        builder.AppendLine("[当前莉莉丝状态] " + nativeState + " | " + state.DescribeState());
-        builder.AppendLine("[原生状态] dialogue=" + state.NativeDialogueActive
-            + ";options=" + state.PlayerOptionsShowing
-            + ";busy=" + state.BusyOrAwaitingResponse);
-
-        if (config.PersonaDecisionEnabled)
-        {
-            PersonaDecisionHint decision = PersonaStateEngine.Evaluate(state, config);
-            string decisionText = PersonaStateEngine.DescribeForPrompt(decision, state);
-            if (decisionText.Length > 0)
-            {
-                builder.AppendLine();
-                builder.AppendLine(decisionText.TrimEnd());
-            }
-        }
-
-        string belief = config.WorldBeliefEnabled ? state.Belief.Describe() : "";
-        if (belief.Length > 0)
-        {
-            builder.AppendLine();
-            builder.AppendLine("[眼前环境（程序观察，非你的记忆）] " + belief);
-        }
-        else if (state.ForegroundApp != null)
-        {
-            builder.AppendLine();
-            builder.AppendLine("[桌面观察，只保留少量，不要压过玩家动作]");
-            builder.AppendLine("foreground=" + state.ForegroundApp.DescribeRedacted());
-        }
-
-        try
-        {
-            builder.AppendLine("[native_desktop] "
-                + (environment != null
-                    ? environment.DescribeNativeState()
-                    : NativeStateInspector.Describe()));
-        }
-        catch
-        {
-            // Native state enrichment is optional.
-        }
-        if (!string.IsNullOrWhiteSpace(state.ScreenPlacementLine))
-        {
-            string placement = state.ScreenPlacementLine.Trim();
-            if (placement.Length > SpatialStageDirector.MaxPlacementLineChars)
-                placement = placement[..SpatialStageDirector.MaxPlacementLineChars];
-            builder.AppendLine(placement);
-        }
-        if (!string.IsNullOrWhiteSpace(state.RoomDynamicNotice))
-        {
-            builder.AppendLine(state.RoomDynamicNotice.Trim());
-        }
-        if (ShouldIncludeDesktopIconCount(config, retrievalQuery))
-        {
-            try
-            {
-                int iconCount = environment != null
-                    ? environment.DesktopIconCount()
-                    : NativeStateInspector.DesktopIconCount;
-                if (iconCount >= 0)
-                    builder.AppendLine("[desktop_icon_count] " + iconCount);
-            }
-            catch
-            {
-                // Desktop icon count is optional.
-            }
-        }
-        if (config.DesktopArrangeEnabled && ShouldIncludeDesktopIconCount(config, retrievalQuery))
-        {
-            try
-            {
-                builder.AppendLine(DesktopArrangePolicy.Describe(config));
-            }
-            catch
-            {
-                builder.AppendLine("[desktop_arrange_state] auto_propose_allowed=false;reason=policy_unavailable");
-            }
-        }
-
-        try
-        {
-            string memo = environment != null
-                ? environment.BuildNativeMemo()
-                : NativeMemoContext.BuildForTurn(retrievalQuery, config.MemoAlwaysInjectFull);
-            if(environment!=null && memo.Length>0)MethodRuntimeEvidence.Untracked();
-            if (memo.Length > 0)
-            {
-                builder.AppendLine();
-                builder.AppendLine("[native_memo] " + memo);
-            }
-        }
-        catch
-        {
-            // Memo context is optional and must never break a request.
-        }
-        AppendPaperTracesBlock(builder, state, memory);
-        AppendWorkingDeskAndWidgetsBlock(builder, state, memory, config, imageAttached == true);
-
-        if (includeVisionStatus) AppendVisionLine(builder, config, imageAttached);
+        if (state.CapturedView is { } here) builder.Append(here.Present);
+        else AppendPresent(builder,memory,state,config,environment,retrievalQuery,imageAttached,includeVisionStatus,paperReader);
 
         if (pendingDream != null)
         {
@@ -793,11 +958,11 @@ internal static class ContextBuilder
         }
 
         AppendExperienceAndReflectionMaterial(builder, memory, state, config,
-            suppliedMemories, profile, recalled, retrievalQuery, requestHistory,
+            suppliedMemories, profile, recalled, retrievalQuery, suppliedHistory,
             allowReflectionChatProjection, onReflectionProjectionObservation,
             experienceSelection, semanticRecall, semanticTrace, playerDirected,
             sourceEnvelopeForRequest ? onContextBodySources : null, onGeneratedReplyMaterial,
-            sourceEnvelopeForRequest, onSceneBodyReferences, reviewAuthorized);
+            sourceEnvelopeForRequest, onSceneBodyReferences, reviewAuthorized, skipRecall, carriedExpressions);
 
         AppendRealTimeLine(builder, requestTime);
         memory.AppendMentionBoundaryContext(builder);
@@ -812,17 +977,17 @@ internal static class ContextBuilder
         MemoryStore memory, SessionState state, BridgeConfig config,
         List<MemoryTurn> suppliedMemories, IReadOnlyList<MemoryTurn> profile,
         IReadOnlyList<MemoryTurn> recalled, string retrievalQuery,
-        IReadOnlyList<MemoryTurn>? requestHistory, bool allowReflectionChatProjection,
+        IReadOnlyList<MemoryTurn> suppliedHistory, bool allowReflectionChatProjection,
         Action<ReflectionProjectionObservation>? onReflectionProjectionObservation,
         IReadOnlyList<MemoryTurn>? experienceSelection,
         SemanticRecallResult? semanticRecall, SemanticRecallTrace? semanticTrace,
         bool playerDirected, Action<ExperienceBodyView>? onContextBodySources, Action<GeneratedReplyMaterial>? onGeneratedReplyMaterial,
         bool sourceEnvelopeForRequest, Action<string,IReadOnlyList<RequestSourceBody>>? onSceneBodyReferences,
-        bool reviewAuthorized)
+        bool reviewAuthorized, bool skipRecall, IReadOnlyList<GeneratedReplySnapshot>? carriedExpressions)
     {
         string contMode = (config.ContinuityRuntimeMode ?? "default").Trim().ToLowerInvariant();
-        bool suppressAutoExperienceRecall = contMode is "chronological_lean" or "ondemand_recall";
-        bool suppressReflectionSupply = contMode == "chronological_lean"
+        bool suppressAutoExperienceRecall = skipRecall || contMode is "chronological_lean" or "ondemand_recall";
+        bool suppressReflectionSupply = skipRecall || contMode == "chronological_lean"
             || (contMode == "ondemand_recall" && !config.AssociativeSparkEnabled);
         bool queryRetrieval = !string.IsNullOrWhiteSpace(retrievalQuery) && !suppressAutoExperienceRecall;
         ContextRelevancePlan? relevancePlan=null;
@@ -846,9 +1011,6 @@ internal static class ContextBuilder
                 +"。本次既有近期对话窗口保留原文；未选入不等于没有相关历史。关联材料不等于事实支持，也不要求提及。");
             relevancePlan=plan;
         }
-        // What the request actually supplies, not the wider fetch window: the
-        // projection may drop or join records before they reach the payload.
-        IReadOnlyList<MemoryTurn> suppliedHistory = memory.GetRequestHistorySelection(config, requestHistory);
         var generatedCoveredIds = new HashSet<string>(StringComparer.Ordinal);
         GeneratedReplyMaterial? generatedForRationales=null;
         if (onGeneratedReplyMaterial != null)
@@ -856,7 +1018,8 @@ internal static class ContextBuilder
             using var _genTiming = PreparationTiming.Measure("ctx.generated_reply");
             var generated = memory.BuildGeneratedReplyMaterial(retrievalQuery,config,suppliedHistory,
                 playerDirected ? state.LastUserEventId : "", playerDirected ? state.LastUserText : "",
-                semanticRecall,sourceEnvelopeForRequest && playerDirected && onSceneBodyReferences != null,relevanceActive);
+                semanticRecall,sourceEnvelopeForRequest && playerDirected && onSceneBodyReferences != null,relevanceActive,
+                carriedExpressions);
             onGeneratedReplyMaterial(generated);
             generatedForRationales=generated;
             if(generated.CoveredOriginals is {} originals) {
@@ -913,7 +1076,8 @@ internal static class ContextBuilder
                 builder.AppendLine();
                 builder.AppendLine("[关联召回的过往原话（历史片段，非当前事实）]");
                 var sparkIds = (experiences as LogicalDialogueSelection)?.SparkEventIds;
-                var view = MemoryStore.RenderExperienceBodyView(experiences, "lexical", directRanks.Keys, lexicalAnchorIds, sparkIds, includeHeader: false);
+                var view = MemoryStore.RenderExperienceBodyView(experiences, "lexical", directRanks.Keys, lexicalAnchorIds, sparkIds, includeHeader: false,
+                    includeOpportunities: config.InterventionInquiryEnabled);
                 onContextBodySources?.Invoke(view);
                 builder.AppendLine(view.Block.TrimEnd());
             }
@@ -923,6 +1087,12 @@ internal static class ContextBuilder
         {
             // Build's public entry requires the caller to retain this same trace.
             IReadOnlyList<MemoryTurn> semantic;
+            // An exact player turn already supplied verbatim need not be
+            // included twice. It can still lead to a later part of the story.
+            semanticTrace!.AlreadyInView.Clear();
+            if (semanticRecall.Companions.Count>0)
+                foreach(var turn in experiences.Concat(suppliedHistory))
+                    if(turn.Role=="user")semanticTrace.AlreadyInView.Add(turn.EventId);
             using (PreparationTiming.Measure("ctx.sem_experiences"))
                 semantic = memory.SelectSemanticExperiences(retrievalQuery, semanticRecall,
                 suppliedExperienceIds.Concat(generatedCoveredIds).Concat(suppliedMemories.Select(t => t.EventId))
@@ -937,7 +1107,8 @@ internal static class ContextBuilder
                 suppliedMemories.AddRange(semantic);
                 var sparkIds = (semantic as LogicalDialogueSelection)?.SparkEventIds;
                 var probeIds = (semantic as LogicalDialogueSelection)?.ProbeEventIds;
-                var view = MemoryStore.RenderExperienceBodyView(semantic, "semantic", semanticTrace!.DirectRanks.Keys, sparkEventIds: sparkIds, includeHeader: false, probeEventIds: probeIds);
+                var view = MemoryStore.RenderExperienceBodyView(semantic, "semantic", semanticTrace!.DirectRanks.Keys, sparkEventIds: sparkIds, includeHeader: false, probeEventIds: probeIds,
+                    includeOpportunities: config.InterventionInquiryEnabled);
                 onContextBodySources?.Invoke(view);
                 builder.AppendLine();
                 builder.AppendLine("[语义与联想参考（过往片段，可自由决定是否提及）]");
@@ -992,8 +1163,7 @@ internal static class ContextBuilder
             using (PreparationTiming.Measure("ctx.reflection_recall"))
                 thoughts = memory.BuildReflectionRecallContextForMode(retrievalQuery, suppliedExperienceIds,
                 list => { suppliedMemories.AddRange(list); if (semanticTrace != null) semanticTrace.Dependents.AddRange(list.Select(t => t.Copy())); },
-                config.ReflectionRecallInChat && allowReflectionChatProjection && (!string.IsNullOrWhiteSpace(retrievalQuery))
-                    && !MemorySemantics.DeclinesArchiveRecall(retrievalQuery),
+                config.ReflectionRecallInChat && allowReflectionChatProjection && !string.IsNullOrWhiteSpace(retrievalQuery),
                 observe, directRanks,semanticRecall,
                 memory.SelectReflectionFocus(suppliedHistory, includeCurrentInput: playerDirected
                     && suppliedHistory.LastOrDefault(t => t.Role == "user")?.Text == MemoryStore.Clean(state.LastUserText))
@@ -1029,7 +1199,9 @@ internal static class ContextBuilder
     private static string BuildPersonaContextWithReading(MemoryStore memory,
         SessionState state, BridgeConfig config, Action<MemoryTurn> supplied, MemoryTurn? reading, bool playerDirected)
     {
-        string persona = string.Join(Environment.NewLine, state.BuildPersonaContext(playerDirected)
+        bool currentTopic = playerDirected && state.LastUserEventId.Length > 0
+            && state.ConversationTopicEventId == state.LastUserEventId;
+        string persona = string.Join(Environment.NewLine, state.BuildPersonaContext(playerDirected, !currentTopic)
             .Split('\n').Where(memory.IsMentionTextAllowed));
         if (!config.PerspectiveProjectionEnabled
             || string.Equals(config.ContinuityRuntimeMode, "chronological_lean", StringComparison.OrdinalIgnoreCase)
@@ -1048,7 +1220,7 @@ internal static class ContextBuilder
             + (sourceContext.Length > 0 ? Environment.NewLine + sourceContext : "");
     }
 
-    private static string BuildRecentSceneContext(SessionState state, MemoryStore memory)
+    private static string BuildRecentSceneContext(SessionState state, MemoryStore memory, bool hasPaperReader)
     {
         var lines = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -1116,7 +1288,9 @@ internal static class ContextBuilder
                     lastWasTouch = false;
                     break;
                 case SceneEventKind.NoteWritten:
-                    lines.Add(time + " 莉莉丝已留下小纸条，没有当面说: " + sceneEvent.Details);
+                    // Keep the event, not a second copy of its body. The
+                    // paper store owns the current permission and inbox state.
+                    lines.Add(time + " 莉莉丝已留下小纸条，没有当面说" + (hasPaperReader ? "。" : ": " + sceneEvent.Details));
                     lastWasTouch = false;
                     break;
                 case SceneEventKind.PaperIntent:
@@ -1135,7 +1309,7 @@ internal static class ContextBuilder
         Action<IReadOnlyList<MemoryTurn>>? onRecall,
         IRecallSource? recallSource,
         string retrievalQuery,
-        DateTime? requestTime)
+        DateTime? requestTime, bool skipRecall)
     {
         var builder = new StringBuilder();
         var suppliedMemories = new List<MemoryTurn>();
@@ -1143,7 +1317,7 @@ internal static class ContextBuilder
         builder.AppendLine("[身份] 你就是玩家桌面上的那个莉莉丝；下面出现的莉莉丝、截图里的角色和原生状态里的 Lilith 都是你本人。");
         builder.AppendLine("[当前莉莉丝状态] " + state.DescribeState());
 
-        IReadOnlyList<MemoryTurn> recalled = config.AutonomousMemoryEnabled && !string.IsNullOrWhiteSpace(retrievalQuery)
+        IReadOnlyList<MemoryTurn> recalled = !skipRecall && config.AutonomousMemoryEnabled && !string.IsNullOrWhiteSpace(retrievalQuery)
             ? (recallSource != null
                 ? recallSource.GetRecallCandidates(retrievalQuery, config.MemoryRecallMaxEntries)
                 : memory.GetRecallCandidates(retrievalQuery, config.MemoryRecallMaxEntries))
@@ -1305,13 +1479,13 @@ internal static class ContextBuilder
         return context;
     }
 
-    private static void AppendPaperTracesBlock(StringBuilder builder, SessionState state, MemoryStore memory)
+    private static void AppendPaperTracesBlock(StringBuilder builder, SessionState state, MemoryStore memory, bool? paperReader)
     {
         try
         {
             if (state.PaperTraces == null) return;
             state.PaperTraces.SyncReadFromNativeTicks(NativeNoteSupplement.TryReadNativeLastReadTicks());
-            string block = state.PaperTraces.BuildContextBlock(memory, 3);
+            string block = state.PaperTraces.BuildForTurn(memory, 3, paperReader);
             if (block.Length > 0)
             {
                 builder.AppendLine();
@@ -1328,6 +1502,10 @@ internal static class ContextBuilder
     {
         try
         {
+            string actions = state.WorkingDesk.RecentActionBlock(config);
+            if (actions.Length > 0) builder.AppendLine().AppendLine(actions);
+            string programs = state.WorkingDesk.ProgramBlock(config, memory);
+            if (programs.Length > 0) builder.AppendLine().AppendLine(programs);
             string desk = state.WorkingDesk.BuildContextBlock(memory, imageAttached);
             if (desk.Length > 0)
             {

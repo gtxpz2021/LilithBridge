@@ -11,8 +11,9 @@ namespace LilithSetup
 {
     public static class WizardProvisioning
     {
-        public const string WorkerHash = "aa41f9ae6b60a553442aded87d054da026fc7f20cdc06d4b774e041726411f0c";
+        public const string WorkerHash = "c83fb1ec29049e769bc518d0ca51f8f43f19d7c68eeb6d476e20d5b357c9252d";
         public static readonly string[] PreviousWorkerHashes = new[] {
+            "aa41f9ae6b60a553442aded87d054da026fc7f20cdc06d4b774e041726411f0c",
             "6ef8145e129c4399150367df4a6f41490349203c00eab898a0948eb6725d4036",
             "1840abe925f29e85cc2cdf4aab60246b7632dfb2af0f3df6e7bed5dbd287cdc0",
             "684462f4735d21511b4188018f269de68bcf1de644967b727a0733d811d54979"
@@ -144,10 +145,11 @@ namespace LilithSetup
         public static string PrepareWheels(IEnumerable<DownloadSpec> wheels, string package, string cache, string offline, bool network, Action<string, long, long> progress, CancellationToken cancel)
         {
             string verified = PathIn(cache, "wheelhouse");
+            var batch = new TrustedDownloads.Batch();
             foreach (var wheel in wheels)
             {
                 cancel.ThrowIfCancellationRequested();
-                string input = TrustedDownloads.Acquire(wheel, verified, offline, network, progress, cancel, package, "wheelhouse");
+                string input = TrustedDownloads.AcquireResource(wheel, verified, offline, network, progress, cancel, package, "wheelhouse", batch);
                 string target = PathIn(verified, wheel.Name);
                 if (SetupCore.Same(input, target)) continue;
                 Directory.CreateDirectory(verified); SetupCore.NoReparse(target);
@@ -163,11 +165,12 @@ namespace LilithSetup
         {
             string manifest = Path.Combine(package, "model-manifest.json"), target = PathIn(components, "models/bge-small-zh-v1.5");
             var specs = TrustedDownloads.Model(manifest); var rows = (object[])DataJson.Read(File.ReadAllText(manifest))["files"];
+            var batch = new TrustedDownloads.Batch();
             for (int i = 0; i < specs.Count; i++)
             {
                 cancel.ThrowIfCancellationRequested(); string dest = PathIn(target, (string)((Dictionary<string, object>)rows[i])["file"]);
                 if (File.Exists(dest)) { SetupCore.Require(TrustedDownloads.Matches(dest, specs[i]), "LBWIZ_EXISTING_MODEL_CHANGED"); continue; }
-                string input = TrustedDownloads.Acquire(specs[i], PathIn(cache, "model"), offline, network, progress, cancel, package, "model"); CopyVerified(input, dest, specs[i].Hash);
+                string input = TrustedDownloads.AcquireResource(specs[i], PathIn(cache, "model"), offline, network, progress, cancel, package, "model", batch); CopyVerified(input, dest, specs[i].Hash);
             }
             new ModelValidator(manifest).Verify(target, text => { if (progress != null) progress(text, 0, 0); }); return target;
         }

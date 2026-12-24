@@ -5,8 +5,40 @@ using System.Text.Json;
 
 namespace LilithBridge;
 
+// Counts and carrier kinds only. No prompts, bodies, search terms, archive
+// handles, hidden reasoning or inferred effects. A prepared base is not proof
+// of delivery. Only the native tool call returned for that base can use it.
+internal sealed record DialoguePresentation(bool LegacyShaping, bool EverydayStyle, bool DepthAnchor,
+    bool Arranged, object History, string? RecallBoundary, object[] Recall, object Continuity, bool EncounterNotice)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal WordingSources? Words { get; init; }
+}
+
+
 internal sealed partial class DialogueRequest
 {
+    internal DialoguePresentation? PreparedPresentation { get; set; }
+    private string _recallBase = "";
+    private string _recallBoundary = "";
+
+    internal void BindRecallBoundary(string context, string decision)
+    {
+        lock (_b1Ownership)
+        {
+            if (_disposed || !CanObserveTurn) return;
+            _recallBase = context;
+            _recallBoundary = decision;
+        }
+    }
+
+    internal string? RecallBoundaryFor(string nativeContext)
+    {
+        lock (_b1Ownership)
+            return _recallBase.Length > 0 && nativeContext.StartsWith(_recallBase, StringComparison.Ordinal)
+                ? _recallBoundary : null;
+    }
+
     // Only the program's renderer can install this transient view. No model
     // response, user text, stored free text or parser can grant a body alias.
     private readonly List<ExperienceBodyView> _contextBodyViews = new();
@@ -15,7 +47,38 @@ internal sealed partial class DialogueRequest
         if (view.Block.Length == 0 || view.ProgramBlockId.Length == 0 || view.Units.Count == 0 || view.Bodies.Count == 0) return;
         lock (_b1Ownership)
             if (!_contextBodyViews.Any(v => v.Block == view.Block && v.ProgramBlockId == view.ProgramBlockId))
-                _contextBodyViews.Add(view with { Bodies = view.Bodies.ToArray(), Units = view.Units.ToArray(), DirectEventIds = view.DirectEventIds.ToArray(), AnchorEventIds = view.AnchorEventIds.ToArray(), SparkEventIds = view.SparkEventIds.ToArray() });
+                _contextBodyViews.Add(view with { Bodies = view.Bodies.ToArray(), Units = view.Units.ToArray(), DirectEventIds = view.DirectEventIds.ToArray(), AnchorEventIds = view.AnchorEventIds.ToArray(), SparkEventIds = view.SparkEventIds.ToArray(), ProbeEventIds = view.ProbeEventIds.ToArray() });
+    }
+
+    // Under _b1Ownership. The three consumers must agree about which render
+    // survived a refresh. Never infer an association from quoted heading text.
+    private IEnumerable<ExperienceBodyView> PresentViews(string context)
+    {
+        foreach (var view in _contextBodyViews)
+        {
+            int start = context.IndexOf(view.Block, StringComparison.Ordinal);
+            if (start < 0 || start != context.LastIndexOf(view.Block, StringComparison.Ordinal)
+                || _contextBodyViews.Any(other => other.ProgramBlockId == view.ProgramBlockId && other.Block != view.Block
+                    && context.Contains(other.Block, StringComparison.Ordinal))) continue;
+            yield return view;
+        }
+    }
+
+    // These are the supplied logical messages, not the number of retrieval
+    // candidates or the number of bodies qualified to be B1 aliases.
+    internal object[] PresentedRecall(string context)
+    {
+        lock (_b1Ownership)
+            return PresentViews(context).Where(v => v.ProgramBlockId is "lexical" or "semantic")
+                .Select(v => (object)new
+                {
+                    path = v.ProgramBlockId,
+                    messages = v.Units.Count,
+                    source_records = v.Units.Sum(u => u.Members.Count),
+                    spark_messages = v.Units.Count(u => u.Members.Any(m => v.SparkEventIds.Contains(m.EventId, StringComparer.Ordinal))),
+                    comparison_messages = v.Units.Count(u => u.Members.Any(m => v.ProbeEventIds.Contains(m.EventId, StringComparer.Ordinal))
+                        && !u.Members.Any(m => v.SparkEventIds.Contains(m.EventId, StringComparer.Ordinal)))
+                }).ToArray();
     }
 
     internal IReadOnlyList<RequestSourceBody> ContextSourceBodiesFor(string actualContext)
@@ -23,15 +86,9 @@ internal sealed partial class DialogueRequest
         lock (_b1Ownership)
         {
             var result = new List<RequestSourceBody>();
-            foreach (var view in _contextBodyViews.Where(v => actualContext.Contains(v.Block, StringComparison.Ordinal)))
+            foreach (var view in PresentViews(actualContext))
             {
                 string blockId = view.ProgramBlockId;
-                if (blockId.Length == 0
-                    || actualContext.IndexOf(view.Block, StringComparison.Ordinal)
-                        != actualContext.LastIndexOf(view.Block, StringComparison.Ordinal)
-                    || _contextBodyViews.Any(other => !ReferenceEquals(other, view) && other.Block != view.Block
-                        && actualContext.Contains(other.Block, StringComparison.Ordinal)
-                        && other.ProgramBlockId == blockId)) continue;
                 var units = view.Units;
                 var verified = new List<RequestSourceBody>();
                 foreach (var body in view.Bodies)

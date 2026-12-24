@@ -29,6 +29,8 @@ internal sealed partial class BridgeController
     }
     private void BeginPreparationFrame()
     {
+        if (_requestPending && _activeDialogue is { IsCancelled: false } owner)
+            owner.SamplePreparingUpdate();
         if((_config.PreparationTimingTurns<=0||_preparationTurns==0)
             &&_activeDialogue?.PreparationTrace is not {IsObservation:true,Closed:false})return;
         _preparationUpdate=Stopwatch.GetTimestamp();

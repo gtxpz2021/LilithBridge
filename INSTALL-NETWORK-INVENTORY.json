@@ -16,7 +16,7 @@
       "bytes": 7056607,
       "sha256": null,
       "catalog": "setup/loader-files-mono5.json",
-      "catalog_sha256": "1769ddb8b2675ad1bc574f796800ab5a7f64f7fae74cf3d27bfdb211f65a9607",
+      "catalog_sha256": "67da3709bfd79420f80b892b47cc9a600d4106e043528de8d0afbb1dd38f9d6a",
       "official_url": null,
       "domestic_url": null,
       "bundled": true,
@@ -29,8 +29,8 @@
       "sha256": "12f70b8d7489c0931de5dada591b0e2eb6dc9d16a17161fe15f4144912f8924f",
       "official_url": "https://builds.bepinex.dev/projects/bepinex_be/769/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.769%2B32fb12f.zip",
       "domestic_url": null,
-      "bundled": true,
-      "note": "Reused offline-cache/reference only; the v0.5.2-beta Mono flow does not download or install it. Old IL2CPP games stay on v0.5.1-beta; loader pins are retained in loader-files-mono5.json old_il2cpp."
+      "bundled": false,
+      "note": "Reference only. Setup and thin omit this archive and never fetch it. Migration still checks existing legacy files against the old_il2cpp hashes in the Mono catalog."
     },
     {
       "kind": "wheelhouse",
@@ -449,22 +449,51 @@
       "bundled": true
     }
   ],
-  "all_existing_locks_unchanged": true,
+  "all_existing_locks_unchanged": false,
   "mono_loader_notes": [
-    "v0.5.2-beta is Mono-only: the Mono loader (36 files) is embedded in Setup/thin and never downloaded; old IL2CPP loader materials are reference-only.",
+    "v0.5.3-beta targets Mono only. The 36 Mono loader files are embedded. Migrating an existing IL2CPP loader does not require the old archive.",
     "BCL overlay provenance/redistribution review is pending: System.dll/System.Core.dll come from a Unity 2022.3.14f1 BCL, System.Net.Http.dll/Mono.Security.dll from Unity 2021.3.45 corlibs; compile refs use corlibs-2021.3.45.",
     "BepInEx 5.4.23.6 (MIT, with BepInEx.Harmony), Doorstop 4.6.0 (LGPL-2.1), HarmonyX 2.9.0, MonoMod 22.1.29.1, Mono.Cecil 0.10.4 and 9 .NET companion libraries (MIT) license texts/sources are included in this repository and THIRD-PARTY-SOURCES/MonoLoader/README.md.",
-    "Legacy BepInEx 6 archive transitive component notices/sources are not fully closed; BepInEx 6 itself is LGPL-2.1 and its source/license are in THIRD-PARTY-SOURCES/BepInEx/.",
-    "Old installers cannot self-update on the Mono game; users must download the new Setup manually."
+    "Legacy BepInEx 6 be.769 archive omitted from Setup and thin. Legacy transitive notices remain under review. BepInEx 6 source/license (LGPL-2.1) are in THIRD-PARTY-SOURCES/BepInEx/.",
+    "v0.5.1-beta and earlier installers cannot self-update on the Mono game. Download the new Setup manually."
   ],
   "first_use_gaps": [
     "Mono BCL overlay provenance and redistribution permission not reviewed/cleared; legacy BepInEx 6 archive transitive notices not fully closed; original corpus and optional voice/model terms not cleared",
-    "Mono final artifact not re-run in a real game window; installer GUI/full upgrade matrix not completed",
+    "Coverage of real-game setup and all legacy upgrade paths is not established by this inventory.",
     "ChatGPT branch, TTS/STT/vision and third-party IL2CPP mods not fully covered on Mono",
     "Unity base libraries (legacy IL2CPP reference only): exact version/sha/domestic route/redistribution not bound for old flow",
     "Framework4.8 and full native runtime coverage not bootstrapped",
     "GitHub optional updates have no deployed domestic origin",
     "ChatGPT/OpenAI official account endpoints cannot be mirrored"
   ],
-  "network_connectivity_or_runtime_tested_in_this_task": false
+  "network_connectivity_or_runtime_tested_in_this_task": true,
+  "installer": {
+    "version": "0.1.5.36",
+    "installer_schema": 21,
+    "manifest_id": "lilithbridge-0.5.3-beta-c07095aa",
+    "plugin_sha256": "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334"
+  },
+  "recall_download_policy": {
+    "scope": "Installer recall resources. Check local, offline and cached artifacts before downloading missing files. Require the same length and SHA-256 from each source.",
+    "domestic_first": {
+      "pypi": "mirrors.tuna.tsinghua.edu.cn",
+      "torch_cpu": "mirrors.sjtug.sjtu.edu.cn",
+      "bge": "modelscope.cn"
+    },
+    "response_timeout_seconds": {
+      "multi_source_first_attempt_per_origin": 12,
+      "single_source_or_retry": 45
+    },
+    "read_write_timeout_seconds": 45,
+    "batch_fallback": "After two consecutive transport failures at one mirror with successful official fallback, prefer the official origin for up to four files from that mirror. A single 404 does not cause a batch switch.",
+    "resume": "Append only on a matching partial response. Verify complete file length and SHA-256.",
+    "torch_cpu_relay": "HTTPS ftp.sjtu.edu.cn, default port, same locked torch wheel path and digest only. The final SJTUG object host is s3.jcloud.sjtu.edu.cn."
+  },
+  "lock_changes": "Mono catalog updated for c07095aa. Downloaded dependency URLs, lengths and SHA-256 values are unchanged. Legacy be.769 archive is no longer bundled.",
+  "connectivity_scope": {
+    "method": "Representative public HTTPS metadata checks on one network. No full file transfer, live SHA-256 verification or installer run.",
+    "tuna": "networkx-3.7-py3-none-any.whl HEAD 200, Content-Length 2142205",
+    "sjtug": "torch wheel HEAD 302 to ftp.sjtu.edu.cn, HEAD 301 to s3.jcloud.sjtu.edu.cn. Final TLS handshake failed on this network.",
+    "modelscope": "model.safetensors HEAD 200, no Content-Length"
+  }
 }

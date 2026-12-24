@@ -11,18 +11,23 @@ internal sealed partial class MemoryStore
     {
         internal readonly MemoryStore Owner;
         internal readonly Dictionary<string, GeneratedReplySnapshot?> Loaded = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, MethodSource[]> SourceLists = new(StringComparer.Ordinal);
         internal readonly Dictionary<GeneratedQualificationKey, GeneratedQualificationMemo> Qualified = new();
-        internal readonly HashSet<MethodPermissionKey> Methods = new();
+        internal readonly Dictionary<MethodPermissionKey, bool> Methods = new();
         internal readonly List<GeneratedQualificationFrame> Frames = new();
+        // Only set when a single archive lookup has two different readers of
+        // the same disk snapshot. Each still resolves its own source policy.
+        internal GeneratedReplySnapshot[]? CompleteScan;
+        internal HashSet<string>? Denied;
         internal long Revision;
         internal SourceValidationState(MemoryStore owner) => Owner = owner;
-        internal void Clear() { Loaded.Clear(); Qualified.Clear(); Methods.Clear(); Revision++; }
+        internal void Clear() { Loaded.Clear(); SourceLists.Clear(); Qualified.Clear(); Methods.Clear(); CompleteScan = null; Denied = null; Revision++; }
     }
     private sealed record GeneratedQualificationKey(string Key, string Version, string Body,
         object? MentionPolicy, object? NativePolicy, BridgeConfig? Config, string DataRoot);
     private sealed record GeneratedQualificationMemo(GeneratedReplyQualification Result,
         DateTimeOffset? Deadline, int PublicDepth);
-    private sealed record MethodPermissionKey(MethodSource Source, string Query, BridgeConfig? Config,
+    private readonly record struct MethodPermissionKey(MethodSource Source, string Query, BridgeConfig? Config,
         object? MentionPolicy, object? NativePolicy);
     private sealed class GeneratedQualificationFrame
     {

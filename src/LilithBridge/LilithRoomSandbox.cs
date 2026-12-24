@@ -47,7 +47,12 @@ internal sealed record RoomFileBaseline(
     public bool HasIdentityGuard => Exists && (CreationTimeUtcTicks > 0 || LastWriteTimeUtcTicks > 0 || FileIndex > 0);
 }
 
-internal sealed record RoomReadResult(bool Ok, string Status, string RelativePath, bool IsImage, string TextContent, long ByteSize, string Sha256, string Error);
+internal sealed record RoomReadResult(bool Ok, string Status, string RelativePath, bool IsImage, string TextContent, long ByteSize, string Sha256, string Error)
+{
+    internal bool CallsPlay { get; init; }
+    internal string ReadingRange { get; init; } = "";
+    internal object? GameSections { get; set; }
+}
 
 internal sealed record RoomDiffResult(bool HasChanges, string SingleLineSummary, IReadOnlyList<string> ModifiedByPlayer, IReadOnlyList<string> AddedByPlayer);
 
@@ -56,6 +61,11 @@ internal sealed record PendingRoomFileCommit(string RelativePath, string Sha256,
 internal sealed record PendingRoomChangeBatch(RoomDiffResult Diff, IReadOnlyList<PendingRoomFileCommit> Commits)
 {
     public IReadOnlyList<string> PrunedMissingPaths { get; init; } = Array.Empty<string>();
+}
+
+internal sealed record RoomListedFile(string path, long bytes, string last_author, string modified_utc)
+{
+    internal string KnownSha { get; init; } = "";
 }
 
 internal sealed record RoomListPageResult(
@@ -70,7 +80,7 @@ internal sealed record RoomListPageResult(
 /// Canonical physical sandbox cage for LilithRoom/ plus tangible-continuity SHA-256 manifest diffing
 /// and drafts/ sovereignty review tracking.
 /// </summary>
-internal sealed class LilithRoomSandbox
+internal sealed partial class LilithRoomSandbox
 {
     public const int MaxFileBytes = 256 * 1024;          // 256 KB per text file
     public const long MaxReadImageBytes = 4L * 1024 * 1024; // 4 MB per read-only image
@@ -237,6 +247,11 @@ internal sealed class LilithRoomSandbox
 
         normalizedRel = string.Join("/", segments);
         string ext = Path.GetExtension(normalizedRel);
+        if (forWrite && normalizedRel.StartsWith(EditionFolder + "/", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "shared_edition_read_only";
+            return false;
+        }
         if (forWrite)
         {
             if (!WritableExtensions.Contains(ext))
@@ -613,7 +628,8 @@ internal sealed class LilithRoomSandbox
             manifest.Files[chosenRel] = new RoomManifestEntry
             {
                 Sha256 = newHash,
-                ReportedSha256 = string.Equals(author, "lilith", StringComparison.OrdinalIgnoreCase) ? newHash : "",
+                ReportedSha256 = string.Equals(author, "lilith", StringComparison.OrdinalIgnoreCase)
+                    || author == "bridge_example" ? newHash : "",
                 LastModifiedUtc = diskMtimeUtc,
                 LastAuthor = author
             };
@@ -967,7 +983,35 @@ internal sealed class LilithRoomSandbox
         return ms.ToArray();
     }
 
+    // Recognize both the advertised form and ordinary local JS bindings
+    // (also in a comma-separated declaration). A generic .play() might be
+    // an audio element. Only an actual reference to this bridge opts in.
+    internal static bool OffersLivePlay(string text)
+    {
+        if (text.IndexOf("lilithStage",StringComparison.Ordinal)<0)return false;
+        if (text.IndexOf("lilithStage.play",StringComparison.Ordinal)>=0
+            || text.IndexOf("lilithStage?.play",StringComparison.Ordinal)>=0)return true;
+        var names=new HashSet<string>(StringComparer.Ordinal) { "lilithStage" };
+        const string assign=@"(?<![\w$])([$\w]{1,64})\s*=\s*(?:window\s*\.\s*)?lilithStage\b(?=\s*[,;\r\n}])";
+        const string play=@"(?<![\w$])([$\w]{1,64})\s*\??\.\s*play\b";
+        foreach (Match m in Regex.Matches(text,assign))names.Add(m.Groups[1].Value);
+        foreach (Match m in Regex.Matches(text,play))
+            if (names.Contains(m.Groups[1].Value))return true;
+        return false;
+    }
+
     public RoomReadResult ReadFile(string relativePath, bool markDraftReviewed = true)
+        => ReadPart(relativePath, markDraftReviewed, "");
+
+    internal RoomReadResult ReadPart(string relativePath, bool markDraftReviewed, string query)
+        => ReadRoomText(relativePath, markDraftReviewed, query, false);
+
+    // A private program may work against all bytes of an edition already
+    // opened in this request. Ordinary inspect/preview replies stay paged.
+    internal RoomReadResult ReadProgramPage(string relativePath)
+        => ReadRoomText(relativePath, false, "", true);
+
+    private RoomReadResult ReadRoomText(string relativePath, bool markDraftReviewed, string query, bool program)
     {
         if (!ResolveSafePath(relativePath, forWrite: false, out string fullPath, out string normRel, out string error))
             return new RoomReadResult(false, "rejected", relativePath ?? "", false, "", 0, "", error);
@@ -1010,9 +1054,46 @@ internal sealed class LilithRoomSandbox
             return new RoomReadResult(true, "ok", normRel, true, $"[图片文件：{normRel}，大小 {bytes.Length} 字节]", bytes.Length, hash, "");
 
         string text = Encoding.UTF8.GetString(bytes);
-        if (text.Length > MaxReadTextChars)
-            text = text[..MaxReadTextChars] + "\n...[已截断]";
-        return new RoomReadResult(true, "ok", normRel, false, text, bytes.Length, hash, "");
+        // Identify the interface on the exact bytes served, before making a
+        // reading excerpt. Hand-drawn art may precede all the rules and JS.
+        bool page = ext.Equals(".html", StringComparison.OrdinalIgnoreCase);
+        bool callsPlay = page && OffersLivePlay(text);
+        string range = "";
+        int length = text.Length;
+        bool script = page && query.Trim() == "script";
+        if (script && text.IndexOf("<script", StringComparison.OrdinalIgnoreCase) is int start && start >= 0)
+        {
+            int at = Math.Max(start, length - MaxReadTextChars);
+            range = $"作品脚本所在的末段，第 {at+1} 到 {length} 字。";
+            text = text[at..];
+        }
+        else if (!program && length > MaxReadTextChars)
+        {
+            int last = (length - 1) / MaxReadTextChars + 1;
+            if (query.StartsWith("page=",StringComparison.Ordinal) && int.TryParse(query[5..].Trim(), out int number) && number >= 1 && number <= last)
+            {
+                int at = (number-1)*MaxReadTextChars, end = Math.Min(length,at+MaxReadTextChars);
+                if (at > 0 && char.IsLowSurrogate(text[at])) at--;
+                if (end < length && char.IsLowSurrogate(text[end])) end--;
+                text = text[at..end];
+                range = $"第 {number} 页，共 {last} 页。可以用 content=page=页码 接着翻。";
+            }
+            else if (page)
+            {
+                int first = MaxReadTextChars/2-40, tail = text.Length-first;
+                if (char.IsLowSurrogate(text[first])) first--;
+                if (char.IsLowSurrogate(text[tail])) tail--;
+                text = text[..first] + "\n...[省去中段]...\n" + text[tail..];
+                range = $"这是开头和末尾。共 {last} 页，想细看可以用 content=page=页码 或 script 单看脚本。";
+            }
+            else
+            {
+                text = text[..MaxReadTextChars] + "\n...[已截断]";
+                range = $"第 1 页，共 {last} 页。可以用 content=page=2 接着翻。";
+            }
+        }
+        return new RoomReadResult(true, "ok", normRel, false, text, bytes.Length, hash, "")
+            { CallsPlay = callsPlay, ReadingRange = range };
     }
 
     /// <summary>
@@ -1078,7 +1159,7 @@ internal sealed class LilithRoomSandbox
         return true;
     }
 
-    private static bool TryValidateImageHeader(string ext, byte[] bytes, out string mime, out int width, out int height)
+    internal static bool TryValidateImageHeader(string ext, byte[] bytes, out string mime, out int width, out int height)
     {
         mime = "";
         width = 0;
@@ -1254,13 +1335,9 @@ internal sealed class LilithRoomSandbox
                 try { fi = new FileInfo(file); }
                 catch { continue; }
                 manifest.Files.TryGetValue(rel, out RoomManifestEntry? entry);
-                results.Add(new
-                {
-                    path = rel,
-                    bytes = fi.Exists ? fi.Length : 0,
-                    last_author = entry?.LastAuthor ?? "player",
-                    modified_utc = fi.Exists ? fi.LastWriteTimeUtc.ToString("O") : ""
-                });
+                results.Add(new RoomListedFile(rel, fi.Exists ? fi.Length : 0,
+                    entry?.LastAuthor ?? "unknown", fi.Exists ? fi.LastWriteTimeUtc.ToString("O") : "")
+                    { KnownSha = entry?.Sha256 ?? "" });
             }
             bool hasMore = safeOffset + results.Count < total;
             return new RoomListPageResult(results, total, results.Count, safeOffset, hasMore, subCounts);
@@ -1453,13 +1530,14 @@ internal sealed class LilithRoomSandbox
         return $"{(int)Math.Round(delta.TotalDays)} 天前";
     }
 
-    private IEnumerable<string> EnumerateSafeFiles(string dir)
+    private IEnumerable<string> EnumerateSafeFiles(string dir, bool includeEditions = false)
     {
         var stack = new Stack<string>();
         stack.Push(dir);
         while (stack.Count > 0)
         {
             string cur = stack.Pop();
+            if (!includeEditions && string.Equals(cur, Path.Combine(_canonicalRoot, EditionFolder), StringComparison.OrdinalIgnoreCase)) continue;
             if (HasReparsePointOnPath(cur)) continue;
             string[] files;
             try { files = Directory.GetFiles(cur); }
@@ -1484,7 +1562,7 @@ internal sealed class LilithRoomSandbox
     private long ComputeTotalRoomBytesLocked()
     {
         long total = 0;
-        foreach (string f in EnumerateSafeFiles(_canonicalRoot))
+        foreach (string f in EnumerateSafeFiles(_canonicalRoot, includeEditions: true))
         {
             try { total += new FileInfo(f).Length; }
             catch { }

@@ -23,5 +23,5 @@ All binaries, GGUF models, LoRA weights, ONNX weights, and reference audio MUST 
 ## Running Tests
 
 ```powershell
-& "C:\Projects\LilithBridge\sensory-sidecar\.venv\Scripts\python.exe" -B -m unittest discover -s optional\tts-worker -p "test_tts_worker.py" -v
+python -B -m unittest discover -s optional\tts-worker -p "test_tts_worker.py" -v
 ```

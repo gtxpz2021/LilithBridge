@@ -271,7 +271,16 @@ internal sealed partial class MemoryStore
         if (TryGetRequestReadMemo<List<MemoryTurn>>("superseded_notes", out var cached))
             return cached.TakeLast(Math.Max(0, max)).Select(t => t.Copy()).ToList();
         HashSet<string> available = GetExperienceValidationTurns().Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
-        HashSet<string> availableDays = _dreams.Where(IsDerivedMemoryVisible).Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
+        // Use the settled-note graph evaluator just for this selection.
+        // It memoizes by day ID, so keep individual checks for ambiguous
+        // imports. No graph is needed until the first mentionable day.
+        var seenDays = new HashSet<string>(StringComparer.Ordinal);
+        bool ambiguous = _dreams.Any(t => t.Kind is (DayConsolidationKind or DayDreamKind) && !seenDays.Add(t.EventId));
+        Func<MemoryTurn, bool>? isDayCurrent = null;
+        HashSet<string> availableDays = _dreams.Where(t => !ambiguous && t.Kind is (DayConsolidationKind or DayDreamKind)
+                ? IsMentionAllowed(t) && (isDayCurrent ??= CreateDayArtifactCurrentEvaluator())(t)
+                : IsDerivedMemoryVisible(t))
+            .Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
         var superseded = _reflectionNotes
             .Where(t => IsMentionAllowed(t) && IsSupersededLifecycle(t) && t.Origin == "reflection"
                 && t.SourceEventIds.Length > 0 && t.SourceEventIds.All(available.Contains)
@@ -512,7 +521,7 @@ internal sealed partial class MemoryStore
                 exchange_delivery = t.Role == "user" ? ReflectionDeliveryDescription(t) : "",
                 source_label = t.Origin == LocalFallbackOrigin
                     ? "本地程序生成并实际显示的兜底台词，不代表模型当时的思考、意图或自发决定。"
-                    : ""
+                    : UtteranceAttribution.InputSource(t) ?? ""
             }),
             generated_public_context = generated.Projection,
             note_history = history.Projection,
@@ -1659,7 +1668,7 @@ internal sealed partial class MemoryStore
         pool.AddRange(GetSupersededNotes(int.MaxValue));
         if (!_retrospectiveLessons || MemorySemantics.IsHistoricalThoughtQuery(query))
             pool.AddRange(GetReflectionLessons(int.MaxValue));
-        pool=pool.Where(IsNativeSupplyAllowed).DistinctBy(t=>t.EventId).ToList();
+        pool = FilterMentionSupply(pool).DistinctBy(t => t.EventId).ToList();
         if (pool.Count == 0)
             return Array.Empty<MemoryTurn>();
         string topic = ThoughtTopic(query);
@@ -1678,20 +1687,44 @@ internal sealed partial class MemoryStore
             .DistinctBy(t=>t.EventId).ToList();
         PreparationTiming.Current?.Value("semantic_thought_candidates",typed.Count);
         PreparationTiming.Current?.Value("semantic_thought_rejected",Math.Max(0,(semantic?.Candidates.Count(c=>c.Kind is "note" or "lesson")??0)-typed.Count));
+        return SelectVisibleThoughtVersions(ranked, pool);
+    }
+
+    // All candidates have passed both permission gates. Never jump across
+    // an absent intermediate version. Reserve room for each direct match
+    // and its last visible revision before filling in its neighbours.
+    internal static IReadOnlyList<MemoryTurn> SelectVisibleThoughtVersions(
+        IReadOnlyList<MemoryTurn> ranked, IReadOnlyList<MemoryTurn> pool)
+    {
         var chosen = new List<MemoryTurn>();
+        var byId = pool.Where(t => t.EventId.Length > 0).ToDictionary(t => t.EventId, StringComparer.Ordinal);
+        var next = pool.Where(t => t.SourceEventId.Length > 0 && t.EventId.Length > 0)
+            .GroupBy(t => (t.SourceEventId, t.Kind))
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(t => t.Revision).ThenByDescending(t => t.Timestamp).First());
         void Add(MemoryTurn? turn)
         {
-            if (turn != null && chosen.Count < ThoughtVersionMax
-                && chosen.All(t => t.EventId != turn.EventId))
+            if (turn != null && chosen.Count < ThoughtVersionMax && chosen.All(t => t.EventId != turn.EventId))
                 chosen.Add(turn);
         }
-        foreach (MemoryTurn turn in ranked.Take(ThoughtVersionChains))
+        var roots = ranked.Where(t => byId.ContainsKey(t.EventId)).Take(ThoughtVersionChains)
+            .Select(t => byId[t.EventId]).ToArray();
+        foreach (var root in roots)
         {
-            Add(turn);
-            Add(ResolveVersionParent(turn, pool));
-            Add(ResolveVersionChild(turn, pool));
+            Add(root);
+            var last = root;
+            while (next.TryGetValue((last.EventId, last.Kind), out var child)
+                && child.Revision > last.Revision && child.Timestamp >= last.Timestamp)
+                last = child;
+            Add(last);
         }
-        return chosen.OrderBy(t => t.Timestamp).ToList();
+        foreach (var root in roots)
+        {
+            Add(ResolveVersionParent(root, pool));
+            if (next.TryGetValue((root.EventId, root.Kind), out var child)
+                && child.Revision > root.Revision && child.Timestamp >= root.Timestamp)
+                Add(child);
+        }
+        return chosen.OrderBy(t => t.Timestamp).ThenBy(t => t.Revision).ToList();
     }
 
     private bool SemanticThoughtQueryScope(string query,MemoryTurn thought)
@@ -1709,13 +1742,8 @@ internal sealed partial class MemoryStore
     private static MemoryTurn? ResolveVersionParent(MemoryTurn turn, IReadOnlyList<MemoryTurn> pool) =>
         turn.SourceEventId.Length == 0
             ? null
-            : pool.FirstOrDefault(t => t.EventId == turn.SourceEventId);
-
-    /// <summary>The newest version that revised this one, when there is one.</summary>
-    private static MemoryTurn? ResolveVersionChild(MemoryTurn turn, IReadOnlyList<MemoryTurn> pool) =>
-        pool.Where(t => t.SourceEventId == turn.EventId)
-            .OrderByDescending(t => t.Revision).ThenByDescending(t => t.Timestamp)
-            .FirstOrDefault();
+            : pool.FirstOrDefault(t => t.EventId == turn.SourceEventId && t.Kind == turn.Kind
+                && t.Revision < turn.Revision && t.Timestamp <= turn.Timestamp);
 
     /// <summary>
     /// One natural-language version line for main chat recall. Retains time,
@@ -1773,9 +1801,17 @@ internal sealed partial class MemoryStore
         if (relevant.Count == 0)
             return "[旧想法检索结果] 没有找回你当时留下的想法记录。原始对话只能证明当时说了什么。可以从现在的视角重新理解，但不能把现在的推想说成当时确实想过的内容。";
         var builder = new StringBuilder(ThoughtBlockHeader + "：含现行、曾收起或已被更替的版本，是当时记下的理解，不是玩家证言]\n");
-        builder.AppendLine("这些是当时回看时写下的理解（若有「曾收起」或「已被更替」仅表示当时的记录状态，你仍可坚持、延伸、重拾或推翻改口；未展开的对应原话附在后面）。");
+        builder.AppendLine("时间是你记下想法的时刻。后来的修订只说明当时改过主意。现在怎么想，由你自己说。已有的原话不重贴，其余能核对的放在后面。");
         foreach (MemoryTurn note in relevant)
+        {
             builder.AppendLine(DescribeThoughtVersion(note, relevant));
+            // Relate only two versions actually visible here. Keep the exact
+            // body line stable for CaptureRevisitBaseTargets and withdrawals.
+            if (ResolveVersionParent(note, relevant) is { } parent && parent.Timestamp != default)
+                builder.AppendLine("这条接着你在 " + parent.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + " 记下的那一版。");
+            else if (note.Revision > 1)
+                builder.AppendLine("这里没有展开它的上一版。");
+        }
         var ids = relevant.SelectMany(t => t.SourceEventIds).ToHashSet(StringComparer.Ordinal);
         ids.ExceptWith(suppliedEventIds ?? Array.Empty<string>());
         var raw = ReadExperiences().Where(t => ids.Contains(t.EventId) && IsNativeSupplyAllowed(t)).ToList();
@@ -1983,7 +2019,7 @@ internal sealed partial class MemoryStore
         }
         if (chosen.Count == 0 && lesson == null) return "";
         var builder = new StringBuilder();
-        builder.AppendLine("下面是你过往留下的理解与相处心得，供这次交流参考。知道这些记录不等于眼前非要照搬；是否采用、换个主意或放到一边，由你结合眼前的气氛自己拿主意。");
+        builder.AppendLine("这是你以前的想法。时间是写下它的时刻，眼前你仍可以有不同看法。");
         if (chosen.Any(IsSettledLifecycle))
             builder.AppendLine("注：标记「曾收起」的想法只代表当时先放下了，如今仍可重新斟酌。");
         int appendedCount = 0;
@@ -2019,7 +2055,8 @@ internal sealed partial class MemoryStore
                 : "";
             string header = IsSettledLifecycle(note) ? SettledNoteHeader : ChatNoteHeader;
             string headerPrefix = header != lastNoteHeader ? header + Environment.NewLine : "";
-            string displayedLine = "[" + time + settleTag + handleTag + "] " + note.Text + revisitTag;
+            string version = note.Revision > 1 ? " | 修订过" : "";
+            string displayedLine = "[" + time + settleTag + version + handleTag + "] " + note.Text + revisitTag;
             string fragment = headerPrefix + displayedLine
                 + (sourceAttr.Length > 0 ? Environment.NewLine + sourceAttr : "")
                 + sharedSourceHint

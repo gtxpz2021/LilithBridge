@@ -31,6 +31,13 @@ internal sealed record RequestSourceBody(string Kind, string EventId, string Tex
         return matches.Length == 1 ? matches[0] : null;
     }
 
+    // A received player record can carry program-supplied words (clicks or
+    // gestures). Preserve the existing attribution beside its exact body.
+    internal string? InputEvidence { get; init; }
+
+    internal string ExperienceLabel { get; init; } = "";
+    internal string ExperienceLine { get; init; } = "";
+
     internal object Reference() => new { location = Location, start_char = TextStart, char_count = Chars,
         source_kind = Kind, source_event_id = EventId, sha256 = Sha256,
         qualification = "exact_source_version_body_already_in_this_request" };

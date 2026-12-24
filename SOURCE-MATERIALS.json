@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "stage": "local unpublished automatic-resource candidate",
+  "stage": "LilithBridge v0.5.3-beta Mono",
   "original_corpus": {
     "schema": 1,
     "file": "first-game.collection.jsonl",
@@ -47,9 +47,9 @@
   "redistribution_permission_evidence": "not_established",
   "embedded_original_excerpts": "PersonaDefaults.cs DefaultPrompt; original-work portions excluded from MIT",
   "third_party": "Mono.Cecil 0.11.4 (installer; MIT) and 0.10.4 (loader; MIT); Mono loader: BepInEx 5.4.23.6 MIT with BepInEx.Harmony submodule (source + license included), Doorstop 4.6.0 LGPL-2.1 (source + license included), HarmonyX 2.9.0 / MonoMod 22.1.29.1 / Mono.Cecil 0.10.4 MIT (license texts included), 4 BCL overlay DLLs (cross-version Unity BCL provenance/redistribution review pending), LilithBridge.MonoPublicizer.dll (project MIT; source in tools/mono-publicizer/), 9 System.Text.Json/BCL companion DLLs (MIT). See THIRD-PARTY-SOURCES/MonoLoader/README.md and THIRD-PARTY-SOURCES/BepInEx5/ + UnityDoorstop/.",
-  "corpus_delivery": "installer ZIP only; clean source contains notices/metadata",
+  "corpus_delivery": "Setup and update ZIP include the corpus. Clean source includes notices and metadata only.",
   "runtime_preparation_resources": {
-    "normal_single_exe": "Python, legacy BepInEx 6 archive (reused offline-cache, Mono flow does not use), 36-file Mono loader payload (BepInEx 5.4.23.6 + Doorstop 4.6.0 + BCL overlay + publicizer + 9 companions), 25 small wheels, 10 small model files",
+    "normal_single_exe": "Python, 36-file Mono loader payload (BepInEx 5.4.23.6 + Doorstop 4.6.0 + BCL overlay + publicizer + 9 companions), 25 small wheels, 10 small model files",
     "thin_update_zip": "Python and the 36-file Mono loader payload",
     "clean_source_zip": "no runtime binaries/wheels/models/Mono loader payload; loader-files-mono5.json catalog, BepInEx 6 and BepInEx 5 + Doorstop upstream source/licenses, and the source tree only",
     "exact_rows": "INSTALL-NETWORK-INVENTORY.json",
@@ -60,6 +60,7 @@
     "mono_loader_mit_components_license_texts_complete": true,
     "legacy_bepinex6_archive_transitive_notice_review_complete": false,
     "mono_publicizer_source_in_repo": true,
-    "publicized_reference_generator_in_repo": true
+    "publicized_reference_generator_in_repo": true,
+    "legacy_bepinex6_binary_cache_included": false
   }
 }

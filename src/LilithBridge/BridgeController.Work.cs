@@ -22,12 +22,15 @@ internal sealed partial class BridgeController
         owner.WorkPrototype = work; _workPlayback = new NativeWorkPlayback(work);
     }
     [HideFromIl2Cpp]
-    private TemporaryWorkCarry CaptureTemporaryCarry(DialogueRequest? owner)
+    private TemporaryWorkCarry CaptureTemporaryCarry(DialogueRequest? owner, TemporaryWorkCarry? fromArchive = null)
     {
         if (owner == null) return new("", () => true);
         using var validationScope = SourcePermissionScope.Enter();
-        var recovered = _memory.RecoverPublicExpressionCarry(_config,owner.ReviewCurrentText);
-        var carry = _temporaryExpressions.Capture(recovered.ArchiveSources?.Select(s=>s.Metadata.PublicExpression!.SegmentId).ToArray(), recovered);
+        var recovered = fromArchive ?? _memory.RecoverPublicExpressionCarry(_config,owner.ReviewCurrentText,
+            settled:_temporaryExpressions.SettledVersions);
+        var archived = (recovered.ArchiveSources ?? Array.Empty<GeneratedReplySnapshot>())
+            .Select(s => s.ReadMetadata.PublicExpression!.SegmentId).Concat(_temporaryExpressions.SettledSegments).ToArray();
+        var carry = _temporaryExpressions.Capture(archived, recovered);
         owner.PublicExpressionCarrySources = recovered.ArchiveSources??Array.Empty<GeneratedReplySnapshot>();
         owner.PublicExpressionCarryTracked = carry.Context.Length==0; // session-only final drafts/unknown fragments remain conservative
         string text = carry.Context+(recovered.Context.Length>0?"\n"+recovered.Context:"");
@@ -43,7 +46,8 @@ internal sealed partial class BridgeController
     private void RetainAndStopTemporaryWork(string reason)
     {
         if (_workPlayback is not { } playback) return;
-        playback.ObserveAppearance(NativeAppearanceClock.MonotonicSeconds(), Time.frameCount, atCancellation: true);
+        var clock = NativeBubblePresenter.AppearanceClock();
+        playback.ObserveAppearance(clock.Time, clock.Frame, atCancellation: true);
         playback.Stop(reason == "request_cancelled" ? "cancelled" : reason);
         _temporaryExpressions.Retain(playback.Work, playback.FinalDraft);
         _workPlayback = null;

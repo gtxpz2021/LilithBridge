@@ -100,7 +100,7 @@ internal sealed partial class BridgeController
         NativeBubblePresenter.FlushObservedAppearance();
         bool wasActiveOrUnfinished = _activeDialogue != null && (_requestPending || _queuedReply != null
             || _aiSpeechActive || NativeBubblePresenter.HasPendingReply
-            || _reviewHandoff.HasRunning || !_activeDialogue.DeliveryCompleted);
+            || _reviewHandoff.HasRunning || !(_activeDialogue.DeliveryCompleted || _activeDialogue.SettledWithoutReply));
         if(!preserveReview)_reviewHandoff.Stop();
         _activeDialogue?.PreparationTrace?.Finish("cancelled");
         CloseActiveTrialSessionBestEffort("dialogue_cancelled_" + reason);
@@ -131,7 +131,7 @@ internal sealed partial class BridgeController
         if (wasActiveOrUnfinished)
         {
             _memory.EndReflectionDelivery(cancelled.UserEventId, cancelled.Id, "cancelled", false);
-            NativeEventLog.Trace("dialogue.cancelled", "mod", reason == "sleep" ? "system" : "player", "ordinary dialogue cancelled",
+            NativeEventLog.Trace("dialogue.cancelled", "mod", reason is "sleep" or "session_end" ? "system" : "player", "ordinary dialogue cancelled",
                 "request_id=" + cancelled.Id + ";http_attempts=" + cancelled.HttpAttempts + ";reason=" + reason);
         }
     }

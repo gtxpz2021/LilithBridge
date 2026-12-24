@@ -23,8 +23,15 @@ internal sealed partial class MemoryStore
     internal Func<SemanticDiscoveryRequest,CancellationToken,Task<SemanticRecallResult>>? SemanticDiscovery {get;set;}
     // Installed with the existing controller worker. No extra process or cache.
     internal Func<string, bool>? SemanticIndexCurrent { get; set; }
-    internal async Task<SemanticRecallResult> DiscoverSemanticAsync(string owner,long generation,string query,
+    internal Task<SemanticRecallResult> DiscoverSemanticAsync(string owner,long generation,string query,
         SemanticDomain domains,DateTimeOffset deadline,CancellationToken token,
+        IReadOnlyList<string>? recentWireIds=null,string sceneText="",bool enableGeometry=false,
+        IReadOnlyList<string>? probeWireIds=null,string queryWireId="")
+        => DiscoverCore(owner,generation,query,domains,deadline,token,null,recentWireIds,
+            sceneText,enableGeometry,probeWireIds,queryWireId);
+
+    private async Task<SemanticRecallResult> DiscoverCore(string owner,long generation,string query,
+        SemanticDomain domains,DateTimeOffset deadline,CancellationToken token,ArchiveOpening? opening,
         IReadOnlyList<string>? recentWireIds=null,string sceneText="",bool enableGeometry=false,
         IReadOnlyList<string>? probeWireIds=null,string queryWireId="")
     {
@@ -40,7 +47,20 @@ internal sealed partial class MemoryStore
                 return new(owner,SemanticTextHash(query),SemanticRecallWorker.ModelRevision,"none",Array.Empty<SemanticRecallCandidate>(),
                     "semantic_deadline_snapshot",false,_root,_sessionId,domains,Generation:generation);
             IReadOnlyList<SemanticIndexRecord> snapshot;
-            using(PreparationTiming.Measure("semantic.snapshot"))snapshot=CaptureSemanticIndexSnapshot();
+            using(PreparationTiming.Measure("semantic.snapshot"))
+            {
+                // Capture mutable lists here. The detached catalogue and retained
+                // rows can be projected on the pool. Generated-file I/O reuses
+                // the store's locked readers, never a Unity API or cached grant.
+                SemanticBasis basis;
+                using (PreparationTiming.Measure("semantic.read_basis"))
+                    basis = CaptureSemanticBasis();
+                token.ThrowIfCancellationRequested();
+                if (DateTimeOffset.UtcNow >= deadline)
+                    return new(owner,SemanticTextHash(query),SemanticRecallWorker.ModelRevision,"none",Array.Empty<SemanticRecallCandidate>(),
+                        "semantic_deadline_snapshot",false,_root,_sessionId,domains,Generation:generation);
+                snapshot = await Task.Run(() => ProjectSemanticSnapshot(basis, token, opening), token).ConfigureAwait(false);
+            }
             captured=true;PreparationTiming.Current?.Value("snapshot_records",snapshot.Count);
             // The synchronous read is not preemptible. Recheck immediately on
             // return so expired/cancelled work never enters the worker queue.

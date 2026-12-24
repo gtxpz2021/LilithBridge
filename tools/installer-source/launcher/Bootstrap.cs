@@ -13,7 +13,7 @@ using System.Windows.Forms;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 [assembly: AssemblyTitle("LilithBridge Setup")]
-[assembly: AssemblyVersion("0.1.5.35")]
+[assembly: AssemblyVersion("0.1.5.36")]
 [assembly: ComVisible(false)]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 namespace LilithSetupLauncher
@@ -134,16 +134,26 @@ namespace LilithSetupLauncher
         CancellationTokenSource cancel; bool busy, closing;
         public PreparationForm()
         {
-            Text = "LilithBridge 安装 · 一键版 v0.5.2-beta / 5703512a"; ClientSize = new Size(540, 190); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; Font = new Font("Microsoft YaHei UI", 10F);
+            Text = "LilithBridge 安装 · 一键版 v0.5.3-beta / c07095aa"; ClientSize = new Size(540, 190); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; Font = new Font("Microsoft YaHei UI", 10F);
             status.SetBounds(20, 20, 500, 62); status.Text = "正在准备安装向导…"; Controls.Add(status);
             progress.SetBounds(20, 90, 500, 24); Controls.Add(progress);
             action.SetBounds(395, 132, 125, 34); action.Text = "取消"; Controls.Add(action);
             action.Click += async (s, e) => { if (busy) { closing = true; cancel.Cancel(); status.Text = "正在取消…"; } else await Start(); };
             FormClosing += (s, e) => { if (busy) { e.Cancel = true; closing = true; cancel.Cancel(); } };
-            Shown += async (s, e) => await Start();
+            Opacity = 0;
+            ShowInTaskbar = false;
+            Shown += async (s, e) => {
+                using (var delay = new System.Windows.Forms.Timer { Interval = 700 })
+                {
+                    delay.Tick += (sender, args) => { delay.Stop(); Reveal(); };
+                    delay.Start();
+                    await Start();
+                }
+            };
         }
         void Report(string text, int value)
         { if (IsDisposed) return; if (InvokeRequired) { BeginInvoke(new Action<string, int>(Report), text, value); return; } status.Text = text; progress.Value = Math.Max(0, Math.Min(100, value)); }
+        void Reveal() { if (!IsDisposed && !closing) { ShowInTaskbar = true; Opacity = 1; } }
         async Task Start()
         {
             busy = true; closing = false; cancel = new CancellationTokenSource(); action.Text = "取消";
@@ -156,7 +166,7 @@ namespace LilithSetupLauncher
                 closing = true;
             }
             catch (OperationCanceledException) { closing = true; }
-            catch (Exception error) { status.Text = "安装向导尚未打开，游戏和存档未操作。可重试；若仍失败，请反馈此信息：\r\n" + error.Message; action.Text = "重试"; }
+            catch (Exception error) { Reveal(); status.Text = "安装向导尚未打开，游戏和存档未操作。可重试；若仍失败，请反馈此信息：\r\n" + error.Message; action.Text = "重试"; }
             finally { busy = false; cancel.Dispose(); cancel = null; if (closing) Close(); }
         }
     }

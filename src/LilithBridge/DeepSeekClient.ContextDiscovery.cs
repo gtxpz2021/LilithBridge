@@ -43,24 +43,40 @@ internal sealed partial class DeepSeekClient
             return ReviewProcess.Empty("unavailable", "discovery_owner_mismatch");
         if (MemorySemantics.DeclinesArchiveRecall(request.ReviewCurrentText))
             return ReviewProcess.Empty("unavailable", "archive_discovery_not_allowed");
-        string query = args.Query.Length > 0 ? args.Query : args.Question;
-        SemanticRecallResult? semantic = null;
-        if (config.SemanticRecallEnabled)
+        var exchange = args.Discovery.ExchangeRef;
+        ReviewToolOutcome Scene(ContextDiscoverySnapshot? hits)
         {
-            var deadline = DateTimeOffset.UtcNow.AddMilliseconds(config.SemanticQueryTimeoutMs);
-            if (request.ReviewBudget is {} operation && operation.Deadline < deadline) deadline = operation.Deadline;
-            // Reuse the controller's installed worker. No auxiliary completion,
-            // relevance judgment, persistent write or new model process is added.
-            semantic = await owner.DiscoverSemanticAsync(request.ReviewBudget?.Id ?? request.Id, 0,
-                query, SemanticDomain.Events, deadline, token).ConfigureAwait(false);
+            ReviewCandidateHandle? handle = null;
+            if (exchange?.Length > 0 && (!request.TryResolveReviewHandle(exchange, out handle)
+                || handle is not {Mode: "discover"}))
+                return ReviewProcess.Empty("unavailable", "no_exchange_on_this_page");
+            var packet = owner.HearAgain(request,config,hits,handle,token, args.Mode == "discover");
+            if (packet == null) return ReviewProcess.Empty("unavailable", "no_such_exchange");
+            var sources = new ReviewSourceSnapshot(config,request,owner,args.Question,
+                Array.Empty<MemoryTurn>(),derived,offer,logicalMessage:packet);
+            if (!sources.IsPermitted()) return ReviewProcess.Empty("unavailable","source_changed");
+            string result = packet.Json;
+            return new(result,0,0,0,0,0,0,false,SourceSnapshot:sources,
+                ReadDataVersion:MemoryStore.SemanticTextHash(result),LogicalMessage:packet,MethodSourcesTracked:false);
         }
-        var page = owner.CaptureContextDiscovery(request.ReviewCurrentText, query, config, semantic, args.Discovery, token, out string reason);
+        if (exchange != null && (exchange.Length > 0 || args.Query.Length == 0)) return Scene(null);
+        string query = args.Query.Length > 0 ? args.Query : args.Question;
+        var deadline = DateTimeOffset.UtcNow.AddMilliseconds(config.SemanticQueryTimeoutMs);
+        if (request.ReviewBudget is {} operation && operation.Deadline < deadline) deadline = operation.Deadline;
+        var (page, reason) = await owner.OpenArchiveAsync(request.ReviewBudget?.Id ?? request.Id,
+            request.ReviewCurrentText, query, config,
+            args.Discovery with { Initial = request.UnseenAtFirst }, deadline, token).ConfigureAwait(false);
         if (page == null) return ReviewProcess.Empty("unavailable", reason);
+        if (exchange != null) return Scene(page);
         var snapshot = new ReviewSourceSnapshot(config, request, owner, args.Question,
             Array.Empty<MemoryTurn>(), derived, offer, contextDiscovery: page);
         if (!snapshot.IsPermitted()) return ReviewProcess.Empty("unavailable", "discovery_source_changed");
-        return new(page.Json, 0, 0, 0, 0, 0, 0, false, SourceSnapshot: snapshot,
-            ReadDataVersion: MemoryStore.SemanticTextHash(page.Json), MethodSourcesTracked: false, ContextDiscovery: page);
+        if (page.Reading)
+            page = page with { ShortRefs = page.Items.ToDictionary(i => i.Reference,
+                i => request.RegisterReviewHandle("discover", i.Reference, versionFingerprint: i.Version), StringComparer.Ordinal) };
+        string body = page.Json;
+        return new(body, 0, 0, 0, 0, 0, 0, false, SourceSnapshot: snapshot,
+            ReadDataVersion: MemoryStore.SemanticTextHash(body), MethodSourcesTracked: false, ContextDiscovery: page);
     }
 
     private static ReviewToolOutcome FitContextDiscoveryOutcome(BridgeConfig config,
@@ -74,6 +90,6 @@ internal sealed partial class DeepSeekClient
         // Preserve the exact starting cursor. An omission is not a completed
         // search or evidence of absence; MAIN can ask for a smaller page later.
         string json = outcome.ContextDiscovery.Render(omitted: true);
-        return outcome with { Json = json, ReadDataVersion = MemoryStore.SemanticTextHash(json) };
+        return outcome with { Json = json, InspectionBodiesOmitted = true, ReadDataVersion = MemoryStore.SemanticTextHash(json) };
     }
 }

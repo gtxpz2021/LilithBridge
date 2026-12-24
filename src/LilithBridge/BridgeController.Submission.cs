@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using UnityEngine;
 namespace LilithBridge;
 internal sealed partial class BridgeController
 {
@@ -10,7 +9,7 @@ internal sealed partial class BridgeController
         string userEventId = "", UserMemoryOperationResult? memoryOperation = null,
         bool reviewAuthorized = false, VisionImage? attachedImage = null, bool autonomousImpulse = false,
         bool skipNaturalMemory = false, PocketDiscovery? suppliedDiscovery = null,
-        PendingCraftReveal? suppliedCraftReveal = null)
+        PendingCraftReveal? suppliedCraftReveal = null, ManuscriptExcerpt? submittedPage = null, CellInput? submittedFile = null)
     {
         if (_requestPending || _storyRecallInProgress)
         {
@@ -66,11 +65,17 @@ internal sealed partial class BridgeController
             ? BeginDialogueRequest(requestConfig, userEventId, text, reviewAuthorized: reviewAuthorized, sensoryHint: sensoryHint)
             : autonomousImpulse ? BeginAutonomousImpulseRequest(requestConfig, text)
             : BeginOrdinaryParticipation(requestConfig, text);
+        // Quiet review should see the same delivered editions and inbox
+        // receipts as the current context, not a second view loaded from disk.
+        if (dialogueRequest is { PersonalTime: true, ScopedParticipationRead: true }
+            && _activeProactiveKind is "quiet_presence" or "mid_session_linger" or "reflection_idea")
+            dialogueRequest.PaperTraces = _paperTraces;
         if (dialogueRequest != null && skipNaturalMemory)
             dialogueRequest.SkipNaturalMemory = true;
         if (dialogueRequest != null && !_proactiveRequest && _lastTurnConsumedChoiceFeedback.Length > 0)
         {
             dialogueRequest.ConsumedChoiceFeedback = _lastTurnConsumedChoiceFeedback;
+            dialogueRequest.ConsumedChoiceKind = _lastTurnChoiceKind;
             _lastTurnConsumedChoiceFeedback = "";
         }
         if (dialogueRequest != null && sensorySnapshot.Available && sensorySnapshot.TailText.Length > 0)
@@ -78,31 +83,75 @@ internal sealed partial class BridgeController
             dialogueRequest.SensoryTailText = sensorySnapshot.TailText;
             dialogueRequest.SensoryConsumedSeq = sensorySnapshot.MaxBufferSeq;
         }
+        if (dialogueRequest != null && !_proactiveRequest && submittedFile != null)
+            dialogueRequest.SubmittedFile = submittedFile;
+        if (dialogueRequest != null && !_proactiveRequest && submittedPage != null)
+        {
+            extraContext += submittedPage.Bind(dialogueRequest)
+                ? submittedPage.Context(submittedPage.GestureOnly)
+                : "\n[玩家指向的稿页现已不可用，未带入引文]";
+        }
         BindPreparationObservation(dialogueRequest);
-        var temporaryCarry = CaptureTemporaryCarry(dialogueRequest);
-        if (temporaryCarry.Context.Length > 0) extraContext += Environment.NewLine + temporaryCarry.Context;
+        dialogueRequest?.SamplePreparingUpdate();
+        void BindCarry(TemporaryWorkCarry? recovered)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var carry = PreparationTiming.Run("input.recover_public", () => CaptureTemporaryCarry(dialogueRequest, recovered));
+            if (dialogueRequest != null) dialogueRequest.RecoveryMs = (int)watch.ElapsedMilliseconds;
+            if (carry.Context.Length > 0) extraContext += Environment.NewLine + carry.Context;
+        }
         if (memoryOperation != null)
             dialogueRequest?.BindMemoryOperation(userEventId, memoryOperation);
         long submissionGeneration=_conversationGeneration;
         if(!_proactiveRequest&&requestConfig.SemanticRecallEnabled&&dialogueRequest!=null&&userEventId.Length>0)
         {
             QueueSemanticDialogue(dialogueRequest,submissionGeneration,recallQuery,
-                ()=>QueueContextRelevance(dialogueRequest,submissionGeneration,recallQuery,requestConfig,
-                    ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage,suppliedDiscovery,suppliedCraftReveal)));
+                recovered=>
+                {
+                    BindCarry(recovered);
+                    void Next() => QueueContextRelevance(dialogueRequest,submissionGeneration,recallQuery,requestConfig,
+                        ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage,suppliedDiscovery,suppliedCraftReveal));
+                    if (dialogueRequest.RecoveryMs >= 8 && !SemanticWorkerTestMode)
+                        DeferAfterRecovery(dialogueRequest, submissionGeneration, Next);
+                    else Next();
+                });
             return;
         }
+        BindCarry(null);
         if(!_proactiveRequest&&requestConfig.ContextRelevanceEnabled&&dialogueRequest!=null)
             QueueContextRelevance(dialogueRequest,submissionGeneration,recallQuery,requestConfig,
                 ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage,suppliedDiscovery,suppliedCraftReveal));
         else ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage,suppliedDiscovery,suppliedCraftReveal);
     }
 
+    // Keep source and Unity access on the owner. A long recovery should not
+    // run context composition in the same Update. No callback can outlive
+    // its original player turn, even if another submission wins between frames.
+    private Action? _afterRecovery;
+    private void DeferAfterRecovery(DialogueRequest owner, long generation, Action next)
+    {
+        var store = _memory;
+        _afterRecovery = () =>
+        {
+            if (_endingSession || _semanticDestroyed || owner.IsCancelled
+                || generation != _conversationGeneration || !IsCurrentDialogue(owner)) return;
+            if (!ReferenceEquals(store, _memory) || owner.ReviewSessionIdentity != store.ReviewSessionIdentity
+                || owner.ReviewDataRoot != DataPaths.Root()) { CancelPendingDialogue(); return; }
+            using var timing = PreparationTiming.Use(owner.PreparationTrace);
+            next();
+        };
+    }
+
     private void ContinueSubmittedRequest(string text,string extraContext,string userEventId,BridgeConfig requestConfig,
         DialogueRequest? dialogueRequest,string recallQuery,string recallQuerySource,long submissionGeneration,
-        VisionImage? attachedImage = null, PocketDiscovery? suppliedDiscovery = null, PendingCraftReveal? suppliedCraftReveal = null)
+        VisionImage? attachedImage = null, PocketDiscovery? suppliedDiscovery = null, PendingCraftReveal? suppliedCraftReveal = null,
+        bool forceInline = false)
     {
         using var preparationCompose=PreparationTiming.MeasureOn(dialogueRequest?.PreparationTrace,"request.compose");
         var semanticComposeWatch=System.Diagnostics.Stopwatch.StartNew();
+        var ownerWatch = System.Diagnostics.Stopwatch.StartNew();
+        var store = _memory;
+        var sourceStamp = store.ContextMutationStamp;
         if(!IsCurrentDialogue(dialogueRequest)||submissionGeneration!=_conversationGeneration)return;
         var semanticTrace=dialogueRequest?.SemanticMaterial!=null?new SemanticRecallTrace():null;
         using var experienceMatching = _memory.BeginExperienceMatchingPreparation();
@@ -126,7 +175,8 @@ internal sealed partial class BridgeController
         // Local buffer per Build call: one request may build more than once, and
         // the two chains must never be joined. Correlation stays here.
         var reflectionObservations = new List<ReflectionProjectionObservation>();
-        using var b1Capture = B1Continuity.BeginCapture(dialogueRequest?.B1HostFootprint ?? new List<MemoryTurn>());
+        var footprint = new List<MemoryTurn>();
+        using var b1Capture = B1Continuity.BeginCapture(footprint);
         using var methodRuntime = MethodRuntimeEvidence.Begin(true);
         using var memoCapture = new NativeMemoCapture(enabled: requestConfig.MemoWriteEnabled && requestConfig.MemoAnnotationEnabled);
         dialogueRequest?.BeginInitialExperiencePreparation();
@@ -149,157 +199,257 @@ internal sealed partial class BridgeController
         }
         var initialRoomSnapshot = new RoomDeliverySnapshot(
             pendingRoomBatch, consumedStageLine, consumedStageSeq, consumedPocketDiscovery, consumedCraftReveal);
-        string context;
-        using (_memory.BeginDeferredSparkScope())
-            context = ContextBuilder.Build(
-            _memory,
-            _sessionState,
-            requestConfig,
-            list => recallUsed = list,
-            environment: SemanticEnvironmentForTests,
-            allowReflectionChatProjection: !_proactiveRequest,
-            reviewAuthorized: dialogueRequest?.ReviewAuthorizedTurn == true,
-            recallQueryOverride: recallQuery,
-            imageAttached: vision is { DataUrl.Length: > 0 },
-            onReflectionProjectionObservation: reflectionObservations.Add,
-            playerDirected: !_proactiveRequest, requestHistory: finalRequestHistory,
-            includeVisionStatus: dialogueRequest == null,
-            semanticRecall: dialogueRequest?.SemanticMaterial?.Result, semanticTrace: semanticTrace,
-            sourceEnvelopeForRequest: dialogueRequest?.SourceEnvelope == true,
-            onSceneBodyReferences: dialogueRequest == null ? null : dialogueRequest.BindSceneBodyReferences,
-            onContextBodySources: dialogueRequest == null ? null : dialogueRequest.BindContextSourceBodies,
-            onGeneratedReplyMaterial: dialogueRequest == null ? null : material =>
-                dialogueRequest.BindGeneratedReplyMaterial(_memory,material,recallQuery,requestConfig));
-        context += Environment.NewLine + _sessionState.VisualSupply.Describe(
-            _memory.GetRequestHistorySelection(requestConfig, finalRequestHistory));
-        if (dialogueRequest != null)
+        // Capture the live room once. No Unity calls, live widget enumeration or
+        // owner mutation belong to the archive reader. Bind its receipts only
+        // when the same submission is still current on the game thread.
+        var playerDirected = !_proactiveRequest;
+        var environment = SemanticEnvironmentForTests;
+        var hasImage = vision is { DataUrl.Length: > 0 };
+        var reviewAuthorized = dialogueRequest?.ReviewAuthorizedTurn == true;
+        var sourceEnvelope = dialogueRequest?.SourceEnvelope == true;
+        var semantic = dialogueRequest?.SemanticMaterial?.Result;
+        var carried = dialogueRequest?.CarriedExpressionsIn(extraContext);
+        var bindings = new List<Action<DialogueRequest>>();
+        DateTime requestTime = DateTime.Now;
+        int? archiveMs = null;
+
+        (string, ThoughtRecallBoundary, ClaimRecallBoundary, PaperSourceSnapshot) ReadArchive(SessionState view)
         {
-            dialogueRequest.SuppliedSparkNoteId = reflectionObservations
-                .FirstOrDefault(o => o.NoteAddedToProjection && string.Equals(o.SupplyReason, "associative_spark", StringComparison.Ordinal))
-                ?.NoteId ?? "";
-        }
-        RefreshPlacementAfterDialogueTurn();
-        try
-        {
-            ReflectionProjectionTrace.Write(
-                userEventId.Length > 0 ? userEventId : "request-" + Guid.NewGuid().ToString("N"),
-                reflectionObservations,
-                context);
-        }
-        catch
-        {
-            // Observation is a bypass; it never changes what the chat receives.
-        }
-        if (_desktopArrangeProposePending
-            && Time.unscaledTime - _desktopArrangeProposalAt
-                <= _config.DesktopArrangeProposalExpirySeconds)
-        {
-            extraContext = "玩家正在回应莉莉丝刚才提出的桌面整理建议。如果玩家同意整理，就在自然回复里附带 <desktop_arrange:confirm>；如果拒绝，附加 <desktop_arrange:cancel>；如果话题已经换掉，什么标签都不要加。" + extraContext;
-        }
-        NativeEventLog.Trace("context.preview", "mod", "system",
-            "context preview",
-            context.Length > 2400 ? context[..2400] : context);
-        if (!string.IsNullOrWhiteSpace(extraContext))
-        {
-            string contextLabel = _proactiveRequest
-                ? ""
-                : "[程序自动观察] ";
-            context += Environment.NewLine + contextLabel + extraContext;
-        }
-        if(dialogueRequest!=null)
-        {
-            context += PrivateLineForTurn(dialogueRequest);
-            dialogueRequest.MethodRuntimeTracked=methodRuntime.Available&&dialogueRequest.PublicExpressionExtraContextTracked(extraContext);
-            dialogueRequest.MethodRuntimeSources=methodRuntime.Sources;
-            dialogueRequest.MemoAnnotationTarget=memoCapture.Target;
-        }
-        // The automatic story-archive recall that used to be appended here now
-        // travels inside ContextBuilder.Build's single material selection
-        // (ContextMaterialSelection): it is one decision with the story block the
-        // request already carries, so this old bypass would append a second copy.
-        // The explicit, model-requested story recall below is a different path and
-        // remains unchanged.
-        NativeEventLog.Trace("deepseek.request", "mod", "system",
-            "request started",
-            (vision?.DataUrl.Length > 0 ? "vision=yes" : "vision=no")
-                + ";proactive=" + _proactiveRequest
-                + ";recall_query_source=" + recallQuerySource);
-        ObservePlayerClaim(text, userEventId);
-        ThoughtRecallBoundary thoughtBoundary = _memory.CaptureThoughtRecallBoundary(text,
-            requestConfig.ReflectionEnabled,dialogueRequest?.SemanticMaterial?.Result);
-        // Every recognized historical-claim question carries original source
-        // candidates. Similarity selects material but never establishes support.
-        ClaimRecallBoundary claimBoundary = _memory.CaptureClaimBoundary(text);
-        long conversationGeneration = submissionGeneration;
-        NativeLinkageAttempt? nativeAttempt = NativeAttemptForRequest;
-        string requestPurpose = _proactiveRequest ? "proactive" : "dialogue";
-        if (claimBoundary.Sources.Count > 0)
-            recallUsed = (recallUsed ?? Array.Empty<MemoryTurn>()).Concat(claimBoundary.Sources)
-                .GroupBy(t => t.EventId).Select(g => g.First()).ToList();
-        PaperSourceSnapshot paperSources = _memory.CapturePaperSources(
-            methodRuntime.Sources.Concat(_memory.GetRequestHistorySelection(requestConfig, finalRequestHistory)).Concat(claimBoundary.Sources),
-            _sessionState.RecentEvents, text, !_proactiveRequest);
-        dialogueRequest?.ReplaceSuppliedReflections(recallUsed);
-        dialogueRequest?.PrepareRecalledInitialExperience(_memory,text,recallQuery,context,finalRequestHistory,
-            recallUsed??Array.Empty<MemoryTurn>(),semanticTrace);
-        context+=dialogueRequest?.InitialExperiencePreparationNote??"";
-        if(dialogueRequest?.SemanticMaterial!=null)
-            BindSemanticMaterial(dialogueRequest,conversationGeneration,recallQuery,requestConfig,extraContext,
-                context,finalRequestHistory,semanticTrace!,recallUsed??Array.Empty<MemoryTurn>(),thoughtBoundary,claimBoundary,paperSources,initialRoomSnapshot);
-        LastRequestComposeMs=semanticComposeWatch.Elapsed.TotalMilliseconds;
-        ParticipationSnapshot? participationSnapshot = _proactiveRequest
-            ? _sessionState.CaptureParticipationSnapshot() : null;
-        SharedActivitySupply? sharedSupply = _proactiveRequest ? null
-            : CaptureSharedActivitySupply(dialogueRequest?.Id ?? Guid.NewGuid().ToString("N"));
-        NativeMemoTarget? memoTarget = memoCapture.Target;
-        // Release request compose scopes before Task.Run captures ExecutionContext
-        // so the sender never carries this turn's read policies into carry-chain
-        // checks or background refreshes.
-        experienceMatching.Dispose();
-        nativeDialogueScope.Dispose();
-        mentionScope.Dispose();
-        bool isProactiveSubmission = _proactiveRequest;
-        string proactiveSubmissionKind = _activeProactiveKind;
-        Task.Run(async () =>
-        {
-            if (submissionGeneration != _conversationGeneration) return;
-            var images = vision is { DataUrl.Length: > 0 }
-                ? new List<VisionImage> { vision }
-                : null;
-            ApiResult result = await _client.SendAsync(
+            using var matching = store.BeginExperienceMatchingPreparation();
+            string context;
+            using (store.BeginDeferredSparkScope())
+                context = ContextBuilder.BuildForSubmission(
+                dialogueRequest, playerDirected ? "" : _activeProactiveKind,
+                store,
+                view,
                 requestConfig,
-                text,
-                context,
-                images,
-                nativeAttempt?.Cancellation.Token ?? System.Threading.CancellationToken.None,
-                finalRequestHistory, thoughtBoundary: thoughtBoundary,
-                claimBoundary: claimBoundary, requestPurpose: requestPurpose,
-                dialogueRequest: dialogueRequest, historyOwner: _memory,
-                participationSnapshot: participationSnapshot, requestId: sharedSupply?.RequestId,
-                sharedActivitySupply: sharedSupply, requestSourcePermission: dialogueRequest?.WorkCarryPermission,
-                proactiveContinuityQuery: requestPurpose == "proactive" ? recallQuery : null).ConfigureAwait(false);
-            SubmittedMaterialBinding.Apply(result, dialogueRequest, paperSources, memoTarget, initialRoomSnapshot);
-            result.IsProactiveTurn = isProactiveSubmission;
-            result.ProactiveCandidateKind = proactiveSubmissionKind;
-            result.SkipNaturalMemory = dialogueRequest?.SkipNaturalMemory == true;
-            result.NativeLinkage = nativeAttempt;
-            result.ConversationGeneration = conversationGeneration;
-            _mainThread.Enqueue(() =>
+                list => recallUsed = list,
+                environment: environment,
+                allowReflectionChatProjection: playerDirected,
+                reviewAuthorized: reviewAuthorized,
+                recallQueryOverride: recallQuery,
+                imageAttached: hasImage, requestTime: requestTime,
+                onReflectionProjectionObservation: reflectionObservations.Add,
+                playerDirected: playerDirected, requestHistory: finalRequestHistory,
+                includeVisionStatus: dialogueRequest == null,
+                semanticRecall: semantic, semanticTrace: semanticTrace,
+                sourceEnvelopeForRequest: sourceEnvelope,
+                onSceneBodyReferences: dialogueRequest == null ? null : (block, refs) =>
+                    bindings.Add(owner => owner.BindSceneBodyReferences(block, refs)),
+                onRecallBoundary: dialogueRequest == null ? null : (body, decision) =>
+                    bindings.Add(owner => owner.BindRecallBoundary(body, decision)),
+                onContextBodySources: dialogueRequest == null ? null : (sources) =>
+                    bindings.Add(owner => owner.BindContextSourceBodies(sources)),
+                carriedExpressions: carried,
+                onGeneratedReplyMaterial: dialogueRequest == null ? null : material =>
+                    bindings.Add(owner => owner.BindGeneratedReplyMaterial(store,material,recallQuery,requestConfig)));
+            ThoughtRecallBoundary thoughtBoundary = store.CaptureThoughtRecallBoundary(text,
+                requestConfig.ReflectionEnabled,semantic);
+            // Every recognized historical-claim question carries original source
+            // candidates. Similarity selects material but never establishes support.
+            ClaimRecallBoundary claimBoundary = store.CaptureClaimBoundary(text);
+            PaperSourceSnapshot paperSources = store.CapturePaperSources(
+                methodRuntime.Sources.Concat(store.GetRequestHistorySelection(requestConfig, finalRequestHistory)).Concat(claimBoundary.Sources),
+                view.RecentEvents, text, playerDirected);
+            return (context, thoughtBoundary, claimBoundary, paperSources);
+        }
+
+        if (playerDirected && dialogueRequest != null && requestConfig.RuntimeContextCleanupEnabled && !forceInline)
+        {
+            var owner = dialogueRequest;
+            var view = ContextBuilder.CaptureSubmissionView(store, _sessionState, requestConfig, recallQuery, hasImage, environment, owner);
+            RefreshPlacementAfterDialogueTurn();
+            var resume = store.CaptureRequestReadScopes();
+            ownerWatch.Stop();
+            Task.Run(() =>
             {
-                if (!IsCurrentDialogue(dialogueRequest) || !NativeLinkageAllows(result)) return;
-                if(result.Error.Length==0 && dialogueRequest?.SensoryConsumedSeq > 0)
-                    _sensoryClient.AcknowledgeConsumed(requestConfig, dialogueRequest.SensoryConsumedSeq);
-                if(result.Error.Length==0&&dialogueRequest?.SemanticMaterial is { } materialState)
+                if (owner.IsCancelled) return;
+                (string, ThoughtRecallBoundary, ClaimRecallBoundary, PaperSourceSnapshot) reading = default;
+                string failed = "";
+                try
                 {
-                    foreach(var sent in materialState.HttpAudit.Where(a=>a.Outcome.StartsWith("accepted",StringComparison.Ordinal)))
-                        _memory.RecordRecall(recallQuery,_memory.ResolveSemanticAudit(sent.Sources),"main_chat");
+                    using var timing = PreparationTiming.MeasureOn(owner.PreparationTrace, "ctx.archive_background");
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    reading = ReadArchive(view);
+                    archiveMs = (int)watch.ElapsedMilliseconds;
                 }
-                else if (recallUsed != null && recallUsed.Count > 0 && result.Error.Length == 0)
-                    for (int i=0; i<result.SuccessfulModelRequests; i++)
-                        _memory.RecordRecall(recallQuery, recallUsed, "main_chat");
-                OnApiResult(result);
+                catch (Exception error) { failed = error.GetType().Name; }
+                _mainThread.Enqueue(() =>
+                {
+                    if (_endingSession || _semanticDestroyed || owner.IsCancelled ||
+                        submissionGeneration != _conversationGeneration || !IsCurrentDialogue(owner)) return;
+                    if (!ReferenceEquals(store, _memory) || owner.ReviewSessionIdentity != store.ReviewSessionIdentity
+                        || owner.ReviewDataRoot != DataPaths.Root()) { CancelPendingDialogue(); return; }
+                    using var timing = PreparationTiming.Use(owner.PreparationTrace);
+                    if (failed.Length > 0 || store.ContextMutationStamp != sourceStamp)
+                    {
+                        // This read had no commit. A withdrawal or a crossing write
+                        // gets one fresh assembly under the current permissions.
+                        NativeEventLog.Trace("context.rebuild", "mod", "system", "refresh before dispatch",
+                            failed.Length == 0 ? "source_changed" : failed);
+                        ContinueSubmittedRequest(text, extraContext, userEventId, requestConfig, owner,
+                            recallQuery, recallQuerySource, submissionGeneration, attachedImage, suppliedDiscovery,
+                            suppliedCraftReveal, forceInline: true);
+                        return;
+                    }
+                    ownerWatch.Start();
+                    using var finalStage = PreparationTiming.Measure("ctx.owner_finish");
+                    using var reads = resume();
+                    using var matching = store.BeginExperienceMatchingPreparation();
+                    Complete(reading, () => { matching.Dispose(); reads.Dispose(); });
+                });
             });
+            return;
+        }
+
+        var inline = ReadArchive(_sessionState);
+        RefreshPlacementAfterDialogueTurn();
+        Complete(inline, () =>
+        {
+            experienceMatching.Dispose();
+            nativeDialogueScope.Dispose();
+            mentionScope.Dispose();
         });
+
+        void Complete((string, ThoughtRecallBoundary, ClaimRecallBoundary, PaperSourceSnapshot) reading, Action releaseScopes)
+        {
+            var (context, thoughtBoundary, claimBoundary, paperSources) = reading;
+            if (dialogueRequest != null)
+            {
+                dialogueRequest.B1HostFootprint.AddRange(footprint);
+                foreach (var bind in bindings) bind(dialogueRequest);
+            }
+            context += Environment.NewLine + _sessionState.VisualSupply.Describe(
+                _memory.GetRequestHistorySelection(requestConfig, finalRequestHistory));
+            if (dialogueRequest != null)
+            {
+                dialogueRequest.SuppliedSparkNoteId = reflectionObservations
+                    .FirstOrDefault(o => o.NoteAddedToProjection && string.Equals(o.SupplyReason, "associative_spark", StringComparison.Ordinal))
+                    ?.NoteId ?? "";
+            }
+            try
+            {
+                ReflectionProjectionTrace.Write(
+                    userEventId.Length > 0 ? userEventId : "request-" + Guid.NewGuid().ToString("N"),
+                    reflectionObservations,
+                    context);
+            }
+            catch
+            {
+                // Observation is a bypass; it never changes what the chat receives.
+            }
+            if (!_proactiveRequest && userEventId.Length > 0 && _desktopArrangeProposePending
+                && RuntimeClock() - _desktopArrangeProposalAt
+                    <= _config.DesktopArrangeProposalExpirySeconds)
+            {
+                extraContext = "先前提过桌面整理。如果玩家同意整理，就在自然回复里附带 <desktop_arrange:confirm>；如果拒绝，附加 <desktop_arrange:cancel>；如果话题已经换掉，什么标签都不要加。" + extraContext;
+            }
+            NativeEventLog.Trace("context.preview", "mod", "system",
+                "context preview",
+                context.Length > 2400 ? context[..2400] : context);
+            if (!string.IsNullOrWhiteSpace(extraContext))
+            {
+                string contextLabel = _proactiveRequest
+                    ? ""
+                    : "[程序自动观察] ";
+                context += Environment.NewLine + contextLabel + extraContext;
+            }
+            if(dialogueRequest!=null)
+            {
+                context += PrivateLineForTurn(dialogueRequest);
+                dialogueRequest.MethodRuntimeTracked=methodRuntime.Available&&dialogueRequest.PublicExpressionExtraContextTracked(extraContext);
+                dialogueRequest.MethodRuntimeSources=methodRuntime.Sources;
+                dialogueRequest.MemoAnnotationTarget=memoCapture.Target;
+            }
+            // The automatic story-archive recall that used to be appended here now
+            // travels inside ContextBuilder.Build's single material selection
+            // (ContextMaterialSelection): it is one decision with the story block the
+            // request already carries, so this old bypass would append a second copy.
+            // The explicit, model-requested story recall below is a different path and
+            // remains unchanged.
+            NativeEventLog.Trace("deepseek.request", "mod", "system",
+                "request started",
+                (vision?.DataUrl.Length > 0 ? "vision=yes" : "vision=no")
+                    + ";proactive=" + _proactiveRequest
+                    + ";recall_query_source=" + recallQuerySource);
+            ObservePlayerClaim(text, userEventId);
+            long conversationGeneration = submissionGeneration;
+            NativeLinkageAttempt? nativeAttempt = NativeAttemptForRequest;
+            string requestPurpose = _proactiveRequest ? "proactive" : "dialogue";
+            if (claimBoundary.Sources.Count > 0)
+                recallUsed = (recallUsed ?? Array.Empty<MemoryTurn>()).Concat(claimBoundary.Sources)
+                    .GroupBy(t => t.EventId).Select(g => g.First()).ToList();
+            dialogueRequest?.ReplaceSuppliedReflections(recallUsed);
+            dialogueRequest?.PrepareRecalledInitialExperience(_memory,text,recallQuery,context,finalRequestHistory,
+                recallUsed??Array.Empty<MemoryTurn>(),semanticTrace);
+            context+=dialogueRequest?.InitialExperiencePreparationNote??"";
+            if(dialogueRequest?.SemanticMaterial!=null)
+                BindSemanticMaterial(dialogueRequest,conversationGeneration,recallQuery,requestConfig,extraContext,
+                    context,finalRequestHistory,semanticTrace!,recallUsed??Array.Empty<MemoryTurn>(),thoughtBoundary,claimBoundary,paperSources,initialRoomSnapshot);
+            LastRequestComposeMs=semanticComposeWatch.Elapsed.TotalMilliseconds;
+            if (dialogueRequest != null)
+            {
+                dialogueRequest.ComposeMs = (int)LastRequestComposeMs;
+                dialogueRequest.ArchiveComposeMs = archiveMs;
+                dialogueRequest.OwnerComposeMs = (int)(ownerWatch.Elapsed.TotalMilliseconds);
+            }
+            ParticipationSnapshot? participationSnapshot = _proactiveRequest
+                ? _sessionState.CaptureParticipationSnapshot() : null;
+            SharedActivitySupply? sharedSupply = _proactiveRequest ? null
+                : CaptureSharedActivitySupply(dialogueRequest?.Id ?? Guid.NewGuid().ToString("N"));
+            NativeMemoTarget? memoTarget = memoCapture.Target;
+            // Release request compose scopes before Task.Run captures ExecutionContext
+            // so the sender never carries this turn's read policies into carry-chain
+            // checks or background refreshes.
+            releaseScopes();
+            bool isProactiveSubmission = _proactiveRequest;
+            string proactiveSubmissionKind = _activeProactiveKind;
+            Task.Run(async () =>
+            {
+                if (submissionGeneration != _conversationGeneration) return;
+                var images = vision is { DataUrl.Length: > 0 }
+                    ? new List<VisionImage> { vision }
+                    : null;
+                ApiResult result;
+                try
+                {
+                    result = await _client.SendAsync(
+                        requestConfig,
+                        text,
+                        context,
+                        images,
+                        nativeAttempt?.Cancellation.Token ?? System.Threading.CancellationToken.None,
+                        finalRequestHistory, thoughtBoundary: thoughtBoundary,
+                        claimBoundary: claimBoundary, requestPurpose: requestPurpose,
+                        dialogueRequest: dialogueRequest, historyOwner: _memory,
+                        participationSnapshot: participationSnapshot, requestId: sharedSupply?.RequestId,
+                        sharedActivitySupply: sharedSupply, requestSourcePermission: dialogueRequest?.WorkCarryPermission,
+                        proactiveContinuityQuery: requestPurpose == "proactive" ? recallQuery : null).ConfigureAwait(false);
+                }
+                finally { ReturnSharedTurn(dialogueRequest); }
+                SubmittedMaterialBinding.Apply(result, dialogueRequest, paperSources, memoTarget, initialRoomSnapshot);
+                result.IsProactiveTurn = isProactiveSubmission;
+                result.ProactiveCandidateKind = proactiveSubmissionKind;
+                result.SkipNaturalMemory = dialogueRequest?.SkipNaturalMemory == true;
+                result.NativeLinkage = nativeAttempt;
+                result.ConversationGeneration = conversationGeneration;
+                _mainThread.Enqueue(() =>
+                {
+                    if (!IsCurrentDialogue(dialogueRequest) || !NativeLinkageAllows(result)) return;
+                    if(result.Error.Length==0 && dialogueRequest?.SensoryConsumedSeq > 0)
+                        _sensoryClient.AcknowledgeConsumed(requestConfig, dialogueRequest.SensoryConsumedSeq);
+                    if(result.Error.Length==0&&dialogueRequest?.SemanticMaterial is { } materialState)
+                    {
+                        _memory.RecordRecallBatch(recallQuery, materialState.HttpAudit
+                            .Where(a => a.Outcome.StartsWith("accepted", StringComparison.Ordinal))
+                            .Select(a => _memory.ResolveSemanticAudit(a.Sources)), "main_chat");
+                    }
+                    else if (recallUsed != null && recallUsed.Count > 0 && result.Error.Length == 0 && result.SuccessfulModelRequests > 0)
+                        _memory.RecordRecallBatch(recallQuery, Enumerable.Repeat(recallUsed, result.SuccessfulModelRequests), "main_chat");
+                    OnApiResult(result);
+                });
+            });
+        }
     }
 
 }

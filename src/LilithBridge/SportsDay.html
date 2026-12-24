@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>星期八运动会 · 影子跳远</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#133c39;--red:#ed583a;--page:#fff9e9;--green:#0c7668;--sun:#ffcc4b}
+body{margin:0;background-color:#e6eed9;background-image:radial-gradient(#1c75661f .8px,transparent 1px);background-size:8px 8px;color:var(--ink);font:16px "Microsoft YaHei UI","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation;background:transparent;border:none;padding:0;transition:background .13s,transform .13s}
+button:focus-visible,input:focus-visible{outline:3px solid #e55533;outline-offset:3px}
+button:disabled{opacity:.6;cursor:default}
+button:active:not(:disabled){transform:translateY(2px)}
+main{width:min(100%,840px);min-height:min(100vh,700px);padding:14px 19px 10px;margin:auto}
+header,nav,.flex,.aside,footer,.banner,.actions{display:flex;align-items:center;gap:10px}
+header{justify-content:space-between;margin:0 0 11px}
+.logo{display:flex;align-items:center;gap:10px}
+.logo svg{width:43px;height:44px;transform:rotate(-9deg)}
+h1,h2,p{margin:0}
+h1{font-size:23px;letter-spacing:.08em;line-height:1.2;font-weight:900}
+.logo small{font:bold 10px Consolas,monospace;letter-spacing:2px;color:#327366}
+nav{gap:0;background:#cedfcb;padding:4px;border-radius:13px;box-shadow:inset 1px 2px 1px #40786121}
+nav button{border-radius:10px;color:#355d4f;font-size:14px;font-weight:bold;padding:9px 16px;position:relative}
+nav .here{background:var(--page);color:var(--ink);box-shadow:0 1px 4px #2c694838}
+#watch.ready::after{position:absolute;content:"";border-radius:50%;width:7px;height:7px;right:6px;top:5px;background:var(--red)}
+.book{background:var(--page);border:2px solid var(--ink);border-radius:23px;overflow:hidden;box-shadow:0 5px var(--ink)}
+.land{position:relative;background:#8ee0d4;overflow:hidden}
+.land>svg{display:block;width:100%;height:clamp(130px,min(32vh,29vw),234px)}
+.tag{position:absolute;top:15px;left:17px;display:flex;gap:7px;align-items:center;padding:5px 11px;border-radius:6px;background:var(--ink);color:#fff8dc;transform:rotate(-3deg);font-size:13px;font-weight:800;letter-spacing:2px}
+.tag:before{content:"";height:6px;width:6px;background:#ffd766;border-radius:50%}
+section{padding:15px 22px 14px}
+.banner{justify-content:space-between}
+h2{font-size:clamp(21px,3.7vw,28px);letter-spacing:.04em;font-weight:900}
+#step{font-size:13px;color:#287362;font-weight:700;white-space:nowrap;display:flex;gap:5px;align-items:center}
+#step i{width:17px;height:6px;background:#d5e4cf;display:inline-block;transform:skew(-20deg)}
+#step i.on{background:var(--red)}
+#scene,#call{font-size:clamp(16px,2.35vw,19px);line-height:1.72;margin:8px 0 13px}
+.actions{gap:15px;align-items:stretch}
+.actions button,.solid{font-weight:800;display:flex;align-items:center;gap:12px;padding:12px 16px;flex:1;font-size:clamp(15px,2.22vw,18px);line-height:1.45;text-align:left;background:#ffcf56;border:2px solid var(--ink);border-radius:13px;box-shadow:0 3px var(--ink)}
+.actions button:nth-child(2){background:#bfe5d7}
+.actions button:before{content:attr(data-idx);display:grid;place-items:center;font:italic bold 20px Georgia,serif;flex:0 0 32px;height:32px;color:#fffce6;background:var(--ink);border-radius:50%}
+.actions button:after{content:"↗";margin-left:auto;font-size:19px;font-weight:normal}
+.actions button:hover,.solid:hover{background:#ffe08f}
+.aside{justify-content:space-between;flex-wrap:wrap;gap:9px;margin-top:14px}
+.minor{color:var(--green);padding:4px 0;font-weight:bold;font-size:14px;border-bottom:1px dashed currentColor}
+.minor:hover{color:#b53527}
+#route{color:#597268;font-size:13px;line-height:1.65;max-width:100%;flex:1}
+#route span{background:#f2ecd8;border-radius:5px;padding:3px 7px;color:#174d43}
+#route button{display:inline-block;margin:3px 5px 3px 0;text-align:left;border-bottom:1px solid #b6c7b7}
+#route button:hover{color:var(--red)}
+#told{background:#efe9c9;padding:13px 17px;border-radius:12px;border-left:5px solid #ffad39;margin-bottom:12px;font-weight:650;line-height:1.7}
+#call{margin:10px 0;font-size:16px}
+#ask{display:flex;gap:10px;padding-top:6px}
+#entry{flex:1;min-width:0;background:white;border:2px solid var(--ink);border-radius:11px;padding:10px}
+#send{flex:none;padding:10px 15px}
+#seats{border-top:2px dashed #bdbb9e;padding:10px 24px;font-size:14px;display:flex;gap:12px;justify-content:space-between;align-items:center}
+#seats p{flex:1;line-height:1.65}
+#seats strong{font-size:16px}
+footer{justify-content:space-between;margin:11px 3px 0;font-size:13px;color:#386659}
+footer button{font-weight:bold;padding:6px;flex-shrink:0}
+footer button:hover{background:#fff7db;border-radius:7px}
+[hidden]{display:none!important}
+.wave{transform-origin:100% 30%;animation:w 4.8s ease-in-out infinite alternate}
+@keyframes w{to{transform:translate(8px,0)}}
+@media(min-width:860px){main{padding-top:clamp(28px,5vh,86px)}}
+@media(max-height:610px) and (min-width:581px){main{padding:9px 15px}header{margin-bottom:9px}.land>svg{height:clamp(141px,28vh,175px)}section{padding:12px 21px}.aside{margin-top:12px}#scene{margin:7px 0 10px;line-height:1.65}.actions button{padding:7px 11px}footer{margin-top:10px}}
+@media(max-width:580px){main{padding:12px}header{gap:8px;margin-bottom:11px}.logo{gap:6px}.logo svg{width:30px;height:34px}.logo small{font-size:8px;letter-spacing:.6px}h1{font-size:17px;letter-spacing:.03em}nav button{padding:8px 10px;font-size:13px}.land>svg{height:clamp(118px,29vw,158px)}.tag{font-size:11px;top:8px;left:8px;padding:4px 7px}section{padding:15px 16px}.actions{flex-direction:column;gap:11px}.actions button{padding:9px 13px}.actions button:before{height:27px;flex-basis:27px;font-size:17px}.aside{align-items:flex-start;flex-direction:column}#scene{margin:8px 0 13px;line-height:1.68}#step i{width:11px}#seats{padding:10px 16px}#ask{flex-wrap:wrap}footer{font-size:12px}}
+@media(max-width:385px){.logo svg{display:none}.logo small{letter-spacing:0}nav button{padding:8px}}
+@media(prefers-reduced-motion:reduce){.wave{animation:none}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div class="logo"><svg viewBox="0 0 53 55" aria-hidden="true"><path d="M8 52V7" stroke="#133c39" stroke-width="5" stroke-linecap="round"/><path d="M8 7Q20 0 32 6T51 6L42 19L48 31Q36 34 27 29T8 31Z" stroke="#133c39" fill="#f7714f" stroke-width="2.5"/><text x="18" y="25" font-size="22" fill="#fffceb" font-family="Georgia" font-weight="bold" font-style="italic">8</text></svg>
+ <div><h1>星期八运动会</h1><small>SUNDAY + 1　/　08</small></div></div>
+ <nav aria-label="看谁的比赛"><button id="run" class="here">我来跑</button><button id="watch">看她的</button></nav>
+</header>
+<div class="book">
+ <div class="land" id="photo"></div>
+ <section aria-live="polite">
+  <div class="banner"><h2 id="title"></h2><div id="step"></div></div>
+  <p id="scene"></p><div id="told" hidden></div>
+  <div id="actions" class="actions"></div>
+  <p id="call" hidden></p>
+  <form id="ask" hidden><input id="entry" maxlength="108" autocomplete="off" required><button class="solid" id="send">交给裁判</button></form>
+  <div class="aside"><div id="route"></div><button id="wild" class="minor">我有别的办法</button><button id="other" class="minor" hidden>换条路试试</button></div>
+ </section>
+ <div id="seats" hidden><p id="together"></p><button class="minor" id="keep">留一份赛报</button></div>
+</div>
+<footer><span id="tip"></span><button id="again">↺　从头再来</button></footer>
+</main>
+<script id="sport-book" type="application/json">{
+  "title":"星期八运动会",
+  "tag":"太阳好得很。请穿平底鞋参赛，顺便带把勺子。",
+  "start":"sand",
+  "pages":{
+    "sand":{
+      "title":"沙坑那头有个瓜",
+      "scene":"太阳把沙子晒得金灿灿的。裁判往沙坑那头放了个冰西瓜，拿鞋尖在这头划条线。「脚不许过线。谁的影子挨到瓜，谁就能吃。影子连成一片的，一起吃。」器材处只剩两件东西。",
+      "motif":"sun",
+      "actions":[{"text":"领一把沙滩大阳伞","to":"shade"},{"text":"领一根伸缩钓竿","to":"cast"}]
+    },
+    "shade":{
+      "title":"差两根手指",
+      "scene":"伞一撑开，沙坑里多了半个黑月亮。月亮离瓜还差两根手指。卖刨冰的大叔瞧瞧自己的手，悄悄把两根手指伸了过来。看台上，铜管乐队正鼓起腮帮子吸气。",
+      "motif":"umbrella",
+      "actions":[{"text":"跟大叔拉个钩","to":"ice"},{"text":"伞口迎着乐队，借点风","to":"wind"}]
+    },
+    "cast":{
+      "title":"一根好竿",
+      "scene":"钓竿一节节伸出去，竿尖的影子正好点在瓜皮上。一只八哥落上竿尖，钓竿弯成个大问号，黑点缩回来足足半米。八哥用裁判的嗓子说「脚不许过线」。裁判抬头看看它的脚。",
+      "motif":"rod",
+      "actions":[{"text":"抖抖竿，请它起飞","to":"flight"},{"text":"顺势把竿弯得更低","to":"bend"}]
+    },
+    "ice":{
+      "title":"顺藤摸瓜",
+      "scene":"伞柄往肩上一搁，腾出小指一钩，大叔的食指影刚好摸到瓜。裁判沿着影子往回走，走过大叔，走过刨冰车，走过排队买冰的十四个人，还在走。大叔猛地想起车上的遮阳篷是能卷起来的。",
+      "motif":"melon",
+      "actions":[{"text":"请他赶快卷篷","to":"thin"},{"text":"请裁判报一下队尾","to":"queue"}]
+    },
+    "wind":{
+      "title":"降一个调",
+      "scene":"大号吹出一个低音，伞面噗地翻了过去。伞骨的影子扎进瓜里一寸，两只鞋跟也离了地。指挥举着棒子看过来，左手翻开《野马狂奔》，右手压着《蜗牛进城》。",
+      "motif":"shoe",
+      "actions":[{"text":"点《野马狂奔》","to":"gallop"},{"text":"点《蜗牛进城》","to":"snail"}]
+    },
+    "flight":{
+      "title":"离地三寸",
+      "scene":"八哥一飞，竿尖弹回，瓜上又有了小黑点。可八哥的影子还在竿影上往返踱步。裁判把刀搁在瓜上，问它究竟参不参加。八哥说「究竟参不参加」。这可有得谈了。",
+      "motif":"bird",
+      "actions":[{"text":"把竿往旁边挪半寸","to":"solo"},{"text":"学一声西瓜裂开的响动","to":"crack"}]
+    },
+    "bend":{
+      "title":"沙地上的拱门",
+      "scene":"竿尖卡在沙地的一道小缝里，弓起的竿影和白线围成了个半圆。八哥沿着竿子走上最高处。隔壁赛道的六只赛鸭一看有门，立刻改道。领头那只的脖子伸得真长啊。",
+      "motif":"rod",
+      "actions":[{"text":"抬竿放鸭通行","to":"ducks"},{"text":"趁八哥站稳，扭竿脱缝","to":"launch"}]
+    },
+    "thin":{
+      "title":"大叔的小指",
+      "scene":"篷子卷起，队伍断开，沙地上只剩两个人手拉手。大叔熟练地把整只瓜刨成两座粉红的雪山，问要不要加红豆。裁判把勺子插进雪山，挖出一枚冻得梆硬的铜牌。原来还有颁奖。",
+      "motif":"melon",
+      "end":"双人刨冰季军"
+    },
+    "queue":{
+      "title":"最后一位买冰的",
+      "scene":"队尾是个举着小旗的导游。他的影子搭在游览车上。车刚从动物园开出来，敞篷，满座。大叔掏出喷壶，把瓜榨成汁。每位乘客仰起脸，各领一场三秒的太阳雨。",
+      "motif":"sun",
+      "end":"西瓜有局部阵雨"
+    },
+    "gallop":{
+      "title":"全场起立",
+      "scene":"第一匹马刚跑出来，伞就把人拔走了。两只鞋整整齐齐留在线内。裁判翻遍规程，遗憾地判了脚过线。隔壁跳高组倒是派了三个人，举着横杆追到停车场，想再量一回。",
+      "motif":"shoe",
+      "end":"跳高组的编外纪录"
+    },
+    "snail":{
+      "title":"一个很长的音",
+      "scene":"鞋跟轻轻落回沙地。伞骨稳稳指着瓜。裁判刚切下头一片，吹大号的就憋红了脸。全场轮流接着哼那个音，一直哼到瓜吃完。指挥翻过一页。蜗牛这才进城门。",
+      "motif":"umbrella",
+      "end":"前奏吃掉一只瓜"
+    },
+    "solo":{
+      "title":"独享",
+      "scene":"竿影贴着瓜边，恰好躲开鸟影。裁判送来整只西瓜和一把银勺。第一勺下去，左边树上传来一声清脆的「咔嚓」。第二勺，右边树上「咔嚓」。吃到瓜底，八哥已经学会了吐籽。",
+      "motif":"bird",
+      "end":"一人吃瓜，双声道"
+    },
+    "crack":{
+      "title":"咔",
+      "scene":"八哥抢着接了个「嚓」。裁判以为瓜开了，赶紧伸手去接，手影搭上竿影。照章三家平分。八哥挑走瓜心，裁判挑走靠皮那块，拿小刀刻了个哨子。一吹，八哥也响。",
+      "motif":"bird",
+      "end":"本场有两名裁判"
+    },
+    "ducks":{
+      "title":"六个逗号",
+      "scene":"鸭子一个接一个穿过拱门，竿影擦着最后一只的尾巴，头一只的嘴影碰到瓜。裁判刚举起刀，六张嘴已经在瓜皮上打好了孔。大叔送来七根吸管。最长那根能一直通到白线这边。",
+      "motif":"melon",
+      "end":"七人份的冷饮"
+    },
+    "launch":{
+      "title":"判得漂亮",
+      "scene":"钓竿弹直，竿影落在西瓜上，八哥在半空翻了两个跟头，用裁判的声音大喊「脚过线！」全场嘘声四起。裁判指指回放。过线的是八哥的两只脚。它落地以后，冲自己嘘了一声，又去给吃瓜的人配音。",
+      "motif":"rod",
+      "end":"八哥取消自己的资格"
+    }
+  }
+}</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const data=JSON.parse($('sport-book').textContent), pages=data.pages;
+const demo=null;
+const live=!!window.lilithStage?.play;
+const melon='<g stroke="#173e33" stroke-width="2.8"><ellipse cx="0" cy="0" rx="45" ry="40" fill="#85c641"/><path d="M0-40 C-6-23 7 6-1 39 M-9-39 C-40-12-16 25-11 38 M11-37 Q39-12 14 37 M-20-35 Q-57-7-27 29 M21-34Q50-10 29 28" fill="none" stroke="#208355" stroke-width="8"/><path d="M-3-39q3-14 15-14q8 0 4 6t-7-3" fill="none" stroke-width="3"/><path d="M-25-18q5-6 11-6" fill="none" stroke="#fffbce" stroke-width="5" stroke-linecap="round"/></g>';
+const wedge='<path d="M-49-8H49A50 50 0 0 1-49-8" fill="#4f9845" stroke="#143733" stroke-width="3"/><path d="M-41-7H41A41 41 0 0 1-41-7" fill="#f7eb97"/><path d="M-36-7H36A36 36 0 0 1-36-7" fill="#fb6243"/><g fill="#172b28"><ellipse cx="-17" cy="5" rx="2" ry="4" transform="rotate(22 -17 5)"/><ellipse cx="1" cy="12" rx="2" ry="4"/><ellipse cx="17" cy="3" rx="2" ry="4" transform="rotate(-22 17 3)"/></g>';
+const bird='<path d="M-18 4L-46-1L-35 14L-19 13Q-8 25 8 19Q28 10 19-8Q30-32 4-29L-4-36L-3-28Q-16-24-12-9Z" fill="#213e48"/><path d="M-10-4Q-14 9-31 8Q-6 19 6 1" fill="#44758a"/><circle cx="10" cy="-18" r="5" fill="#fff9eb"/><circle cx="12" cy="-18" r="2.6" fill="#173e33"/><path d="M19-17L35-11L18-11Z" fill="#f6a127"/><path d="M-5 16L-6 25H0M6 17L8 25H14" stroke="#5f4c2e" fill="none" stroke-width="3"/>';
+const parasol='<path d="M0-10V110" stroke="#6c5037" stroke-width="6"/><path d="M0-11V100" stroke="#fff7ca" stroke-width="2"/><path d="M0-49V-41" stroke="#0e5955" stroke-width="5" stroke-linecap="round"/><path d="M-103 17Q-68-53 0-43Q73-45 103 17Z" fill="#f45e3c" stroke="#193e38" stroke-width="3"/><path fill="#fff9df" d="M-68 17Q-52-25-8-42Q-32-21-34 17M68 17Q52-25 8-42Q32-21 34 17"/><path d="M-102 17Q-85 44-68 17Q-51 44-34 17Q-17 44 0 17Q17 44 34 17Q51 44 68 17Q85 44 102 17Z" fill="#d44029" stroke="#193e38" stroke-width="2"/><path d="M-68 17Q-51 44-34 17M34 17Q51 44 68 17" fill="#ffdfb4"/>';
+const shoe='<path d="M-50-23Q-57-7-52 6L49 7Q50-8 29-11C20-12 9-25-7-32L-26-19Z" fill="#fa6548" stroke="#173b36" stroke-width="3"/><path fill="#fffbd9" d="M-53 4H50V14H-53Z" stroke="#173b36" stroke-linejoin="round" stroke-width="3"/><path stroke="#fffadd" d="M-40-9Q-27 1-12-14M-5-20L4-29M6-15L14-24M16-10L23-18" fill="none" stroke-width="4"/>';
+function place(item,x,y,z=1,angle=0){return '<g transform="translate('+x+' '+y+') rotate('+angle+') scale('+z+')">'+item+'</g>'}
+function art(code){
+ const motif=pages[code].motif,done=!!pages[code].end;
+ let scene='<svg viewBox="0 0 760 220" preserveAspectRatio="none" aria-hidden="true">'+
+ '<rect width="760" height="220" fill="#93dfdc"/><circle cx="552" cy="67" r="50" fill="#ffdb53"/><g class="wave" fill="#fff8d9"><path d="M47 75Q57 56 89 60Q113 29 136 62Q160 61 171 75Z"/><path d="M277 57Q295 35 312 44Q331 2 362 40Q382 33 405 56Z"/><path d="M510 67Q526 52 555 55Q573 35 599 55Q635 52 647 68Z"/></g>'+
+ '<path d="M0 129Q89 55 158 111Q256 28 340 115Q385 76 450 115Q566 55 651 114Q721 61 760 90V152H0Z" fill="#54b6a6"/>'+
+ '<path d="M0 125Q54 89 87 119Q118 97 175 126Q225 82 286 122Q349 95 406 121Q470 100 522 129Q596 109 632 126Q696 90 760 108V155H0Z" fill="#258873"/>'+
+ '<path d="M0 129H760V163H0Z" fill="#e06a46"/><path stroke="#ffe1ae" stroke-width="2.8" d="M0 134H760M0 143H760"/><path fill="#ffdb82" d="M0 149H760V220H0Z"/><path stroke="#fffbe1" d="M276 146L225 220" stroke-width="9"/>'+
+ '<path stroke="#197264" fill="none" stroke-width="2" d="M390-7Q585 71 778-12"/>';
+ for(let i=0;i<12;i++){
+  const x=408+i*30,y=31-((x-580)/31)**2;
+  scene+=place('<path d="M0 0L12 25L24 0Z" fill="'+['#ff673e','#fff5d9','#ffc448','#006f65'][i%4]+'"/>',x,y,1,(580-x)*.12)
+ }
+ for(let i=0;i<81;i++)scene+='<ellipse cx="'+(i*231%754)+'" cy="'+(157+(i*143%62))+'" rx="'+(2+i%5)+'" ry="1.3" fill="#df9e47" opacity=".45"/>';
+ for(let i=0;i<16;i++){
+  let z=1-(i%3)*.085;
+  scene+=place('<path d="M-8 21V11Q0 2 8 11V21" fill="'+['#f4dba9','#ef6946','#103b32','#e8a520'][i%4]+'"/><circle r="6" fill="'+['#333931','#884941','#c57542'][i%3]+'"/>',i<6?80+i*21:335+(i-6)*18,110+(i%2)*2,z);
+ }
+ scene+='<g transform="translate(664 155)"><path d="M0 18V-66" stroke="#09504a" stroke-width="4"/><path d="M0-65H42L32-52L42-40H0Z" fill="#e85838"/><text x="10" y="-46" fill="#fffbe3" font-size="18" font-family="Georgia" font-weight="bold">8</text></g><ellipse cx="574" cy="179" rx="66" ry="10" fill="#af7731" opacity=".43"/>';
+ scene+=place(done&&motif!=='bird'?wedge:melon,569,done?145:145,1.01,done?-8:10);
+ scene+='<ellipse cx="165" cy="186" rx="83" ry="9" fill="#735836" opacity=".35"/>';
+ if(code==='sand'){
+   scene+='<path d="M146 166 Q307 159 426 166 Q490 174 413 178L169 188Z" fill="#705f48" opacity=".5"/>';
+   scene+=place(parasol,226,79,.86,22)+place(shoe,167,171,.9,-5)+place(bird,481,108,.72,-9);
+ }else if(motif==='umbrella'||code==='ice'||motif==='shoe'||code==='queue'){
+   scene+='<ellipse cx="407" cy="176" rx="153" ry="11" fill="#735836" opacity=".45"/>';
+   scene+=place(shoe,157,177,.88,0)+place(shoe,156,146,.76,5);
+   scene+=place(parasol,329,68,1.12,code==='gallop'?-44:code==='wind'?170:31);
+   if(motif==='shoe')scene+='<text x="408" y="100" transform="rotate(8 408 100)" fill="#134239" font-size="38" font-weight="bold">♫</text>';
+ }else{
+   const bent=['bend','ducks'].includes(code);
+   scene+=place(shoe,162,175,.95,0);
+   scene+='<path fill="none" stroke="#173d34" stroke-width="6" stroke-linecap="round" d="M189 151Q354 '+(bent?-47:-25)+' 511 '+(bent?172:70)+'"/><path fill="none" d="M187 184L546 175" stroke="#846342" opacity=".7" stroke-width="5"/>';
+   if(!bent)scene+='<path d="M511 70Q502 118 530 154" stroke="#2a5a53" stroke-width="1.6" fill="none"/><circle cx="530" cy="155" r="5" fill="#f65f3d"/>';
+   scene+=place(bird,code==='cast'?502:348,code==='cast'?44:bent?38:54,1.07,code==='launch'?29:0);
+   if(bent)for(let i=0;i<6;i++)scene+=place('<path d="M-15-4Q-16 11 3 10Q13 8 12-7L6-12L1 1Z" fill="#fffcda" stroke="#95552d" stroke-width="1.6"/><circle cx="9" cy="-9" r="7" fill="#fffcd9"/><path d="M16-11L25-8L15-6" fill="#ee6435"/><circle cx="11" cy="-11" r="1.8" fill="#12382e"/>',266+i*44,162+8*(i%2),.9)
+ }
+ if(done)for(let i=0;i<17;i++)scene+=place('<rect width="5" height="12" rx="1" fill="'+['#fa5e35','#fff6d9','#ffc23e'][i%3]+'"/>',110+i*33,10+(i*47)%74,1,i*59);
+ $('photo').innerHTML=scene+'</svg><span class="tag">影子跳远</span>';
+}
+const html=(t,c)=>{const el=document.createElement(t);el.textContent=c;return el};
+function path(route){
+ const steps=[];
+ let id=data.start;
+ for(const k of route){
+  const opt=pages[id].actions?.[Number(k)-1];if(!opt)return null;
+  steps.push(opt.text);id=opt.to
+ }
+ return {id,page:pages[id],steps}
+}
+let me='',her=demo?.route??'',herExtra=demo?.idea??'',watch=false;
+let proposed='',myCall='',herCall='',waiting=false,wild=false,present=!!demo, kept=false;
+let revealed=false,replay=-1,runId='';
+function note(s){$('tip').textContent=s}
+function refresh(){
+ $('run').classList.toggle('here',!watch);$('watch').classList.toggle('here',watch);
+ $('run').setAttribute('aria-pressed',!watch);$('watch').setAttribute('aria-pressed',watch);
+ $('watch').classList.toggle('ready',!watch&&!!(her||herExtra));
+ const visited=watch?her:me,here=watch&&replay>=0?her.slice(0,replay):visited;
+ const {id,page,steps}=path(here),old=watch&&here.length<visited.length;
+ const stop=!!page.end,extra=watch?herExtra:proposed,free=extra&&!old;
+ const say=watch?myCall:herCall;
+ const intro=watch&&!present;
+ const ended=stop||free&&say;
+ art(id);
+ $('title').textContent=intro?'看台上的好位置':free?'临时加赛':stop?page.end:page.title;
+ $('scene').textContent=intro?'她还没上场。你先玩一场也行，决定权在你手里。':page.scene;
+ $('step').replaceChildren(document.createTextNode(ended?'完赛':free?'加赛':watch?'她的赛道':'你的赛道'));
+ for(let i=0;i<3;i++){
+  const bar=html('i','');if(i<here.length)bar.className='on';$('step').append(bar)
+ }
+ $('actions').replaceChildren();
+ function option(label,fn,n){
+  const button=html('button',label);button.dataset.idx=n;button.onclick=fn;button.disabled=waiting;$('actions').append(button)
+ }
+ $('told').hidden=!free;$('told').textContent=(watch?'莉莉丝的招数　':'你的招数　')+extra;
+ $('call').hidden=!say||!free;
+ $('call').textContent=(watch?'你判给她的　':'莉莉丝的判词　')+say;
+ $('ask').hidden=!(watch?free&&!say&&!demo:!stop&&wild&&!say);
+ if(!$('ask').hidden){
+   $('send').textContent=waiting?'裁判在琢磨…':watch?'我来判':'请她判';
+   $('entry').placeholder=watch?'怎么判由你说了算':'不在选项里的招数，也算数。';
+   $('entry').setAttribute('aria-label',$('entry').placeholder);
+   $('entry').disabled=$('send').disabled=waiting;
+ }
+ if(watch){
+  if(old)option('再看她走一步',()=>{if(++replay>=her.length)replay=-1;refresh()},'›');
+  else if(ended||!present)option(me?'回到我的赛道':'换我来试试',()=>switchSeat(false),'↺');
+  else if(!free)$('actions').append(html('strong','她还没选下一步。你随时可以先跑自己的。'));
+ }else if(!stop&&!wild){
+   page.actions.forEach((act,i)=>option(act.text,()=>{me+=String(i+1);refresh()},'AB'[i]));
+ }
+ $('wild').hidden=watch||stop||waiting||!live||!!say;
+ $('wild').textContent=wild?'还是选一件吧':'我有别的办法';
+ $('other').hidden=watch||(!stop&&!say);$('other').textContent='换条路试试';
+ $('route').replaceChildren();
+ if(steps.length){
+  if(!watch&&!waiting)$('route').append('回到　');
+  steps.forEach((name,i)=>{
+   const label=html(watch?'span':'button',name);
+   if(!watch){label.disabled=waiting;label.onclick=()=>rewind(i)}
+   $('route').append(label);
+   if(i!==steps.length-1)$('route').append(' › ')
+  })
+ }else $('route').textContent=watch?(demo?'她在试演场上走过这条路。':'她选过的路会留在这里。'):'选三次就能跑完一场。';
+ const both=!!((path(me).page.end||herCall)&&(path(her).page.end||myCall));
+ if(watch&&!old&&ended)revealed=true;
+ $('seats').hidden=!both||!revealed;
+ if(both){
+  let same=0;while(same<me.length&&me[same]===her[same])same++;
+  const msg=herCall||myCall?'有一招是临时发明的。':me===her?'一模一样，连最后一步都没走岔。':'头一次分开在第'+'一二三'[same]+'步。';
+  $('together').textContent=msg+'　你得了「'+(path(me).page.end||'场外奖')+'」，她得了「'+(path(her).page.end||'场外奖')+'」。'
+ }
+ $('keep').hidden=!live||!both;$('keep').textContent=kept?'已收藏':'留一份赛报';$('keep').disabled=kept;
+ $('again').disabled=waiting;
+ $('again').textContent=watch?'↺　再看一遍':'↺　从头再来';
+ if(watch)note(demo?'隔离试演中的莉莉丝亲自选了这条路。':present?'她的比赛由她自己来，换看台不影响比赛。':'等她自己出发。');
+ else note(demo?'你先选。想知道她当时怎么选，再去看台。':live?'她和你各跑各的，先跑完再看也行。':'和朋友轮流跑一场吧。')
+}
+function switchSeat(other){
+ if(waiting)return;
+ watch=other;wild=false;replay=other&&!revealed&&her.length?0:-1;$('entry').value='';refresh();
+ if(other)$('watch').classList.remove('ready')
+}
+function rewind(n){me=me.slice(0,n);wild=false;herCall=proposed='';kept=false;$('entry').value='';refresh()}
+$('watch').onclick=()=>switchSeat(true);$('run').onclick=()=>switchSeat(false);
+$('again').onclick=()=>{if(watch){replay=0;refresh()}else rewind(0)};
+$('other').onclick=()=>rewind(0);
+$('wild').onclick=()=>{wild=!wild;if(!wild)proposed='';refresh();if(wild)$('entry').focus()};
+$('ask').onsubmit=async e=>{
+ e.preventDefault();
+ const words=$('entry').value.trim();if(waiting||!words||!live)return;
+ const ref=watch;
+ if(ref)myCall=words;else proposed=words;
+ waiting=true;refresh();
+ let ans;
+ try{
+  ans=await window.lilithStage.play({
+   rules:'星期八运动会，影子跳远。脚不能过线。谁的影子挨到瓜，谁就能吃。影子连起来就一起吃。只管这一招，你们都可以使点坏。',
+   state:ref?('你在这一幕另出了一招。'+path(her).page.scene+' 你的招数「'+herExtra+'」 对方这样判「'+words+'」'):
+   ('现在你是裁判。'+path(me).page.scene+' 选手另有一招「'+words+'」'),
+   write:ref?'选手有什么话想留在赛报上？一两句就好。':'吹一声哨，判个让人记得住的结果，连着后面发生的事一起说。'
+  });
+ }catch{}
+ waiting=false;
+ if(ans?.line){
+  if(ref)myCall+='　她说「'+ans.line+'」';else herCall=ans.line;
+  $('entry').value='';kept=false;
+ }
+ refresh();
+ if(!ans?.line)note(ref?'你的判词留在这儿了，她还没答。':'哨声还没响。可以重新送出，也可以回去选别的。');
+};
+$('keep').onclick=async()=>{
+ const text='影子跳远。我的路线　'+path(me).steps.join(' → ')+'。'+(herCall?'我出的招「'+proposed+'」 她判「'+herCall+'」':path(me).page.end)+'。莉莉丝的路线　'+path(her).steps.join(' → ')+'。'+(myCall?'她出的招「'+herExtra+'」 我的判词与回音「'+myCall+'」':path(her).page.end)+'。';
+ try{kept=!!(await window.lilithStage.keep(text.slice(0,1024)))?.ok}catch{}
+ refresh();note(kept?'赛报已放进你们的合玩信笺。':'这张没收进去，场上还留着。')
+};
+// The host reports only completed moves from this production. A visit to
+// the other lane never projects the player's choices back into the request.
+function arrive(run,route,idea){
+ if(!/^[a-z0-9]{32}$/i.test(run)||!/^[12]{0,3}$/.test(route)||!path(route)||typeof idea!=='string'||idea.length>120)return false;
+ if(run!==runId){her='';herExtra=myCall='';replay=-1;revealed=false;runId=run}
+ if(!route.startsWith(her)||herExtra&&idea!==herExtra)return false;
+ present=true;her=route;herExtra=idea;kept=false;refresh();return true
+}
+if(live)window.receiveRelay=arrive;
+$('watch').hidden=!live&&!demo;
+refresh();
+</script>
+</body>
+</html>

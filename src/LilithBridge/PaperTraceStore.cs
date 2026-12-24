@@ -390,6 +390,11 @@ internal sealed class PaperTraceStore
     }
 
     public string BuildContextBlock(MemoryStore memory, int maxItems = 3)
+        => BuildForTurn(memory, maxItems, null);
+
+    // null means that this turn has no verified paper reader. Preserve the
+    // previous presentation for background requests and unsupported clients.
+    internal string BuildForTurn(MemoryStore memory, int maxItems, bool? slimReader)
     {
         List<DeliveredPaperRecord> selected;
         int totalQualifiedDelivered;
@@ -409,7 +414,15 @@ internal sealed class PaperTraceStore
         }
         if (selected.Count == 0) return "";
         var builder = new StringBuilder();
-        builder.AppendLine("[你最近留在桌角的纸条（搁在纸条箱里；是否已被打开见状态，未打开不代表他看过）]");
+        bool Indexed(DeliveredPaperRecord item) => slimReader.HasValue && item.ReadAt.HasValue
+            && System.Text.RegularExpressions.Regex.IsMatch(item.Id ?? "", @"\A[A-Za-z0-9_.:-]{1,128}\z");
+        if (selected.Any(Indexed))
+        {
+            string lookup = slimReader == true ? "scope=papers，ref 填完整 paper: 编号"
+                : "mode=paper，history_scope=record，history_ref 填完整 paper: 编号";
+            builder.AppendLine($"[你最近留在桌角的纸条（开箱不代表读过或认同。原文可用 review_context 翻查，填写问题和 {lookup}）]");
+        }
+        else builder.AppendLine("[你最近留在桌角的纸条（搁在纸条箱里；是否已被打开见状态，未打开不代表他看过）]");
         foreach (DeliveredPaperRecord item in selected)
         {
             string stamp = item.DeliveredAt.ToLocalTime().ToString("MM-dd HH:mm");
@@ -422,9 +435,11 @@ internal sealed class PaperTraceStore
                 int parent = selected.FindIndex(p => p.Id == item.RevisesPaperId);
                 noteTag = parent < 0 ? "·补记（原纸条未列出）" : $"·补记本列表第{parent + 1}张";
             }
-            string body = item.Text.Length > 140 ? item.Text[..140] + "…" : item.Text;
             string locator = string.IsNullOrWhiteSpace(item.Id) ? "" : $"paper:{item.Id} · ";
-            builder.AppendLine($"- [{locator}{stamp}{noteTag} | {status}] 「{body}」");
+            builder.Append($"- [{locator}{stamp}{noteTag} | {status}]");
+            if (!Indexed(item))
+                builder.Append(" 「").Append(item.Text.Length > 140 ? item.Text[..140] + "…" : item.Text).Append('」');
+            builder.AppendLine();
         }
         int hiddenCount = totalQualifiedDelivered - selected.Count;
         if (hiddenCount > 0)

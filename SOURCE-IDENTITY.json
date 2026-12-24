@@ -1,50 +1,50 @@
 {
-  "product_version": "0.5.2-beta",
-  "product_sha256": "5703512a6a89261848e79d31253c39dc9e2b2ba81f2ccc7b1f829e1ad5056491",
+  "product_version": "0.5.3-beta",
+  "product_sha256": "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334",
   "product_artifacts": {
     "LilithBridge.dll": {
-      "sha256": "5703512a6a89261848e79d31253c39dc9e2b2ba81f2ccc7b1f829e1ad5056491",
-      "bytes": 5533184
+      "bytes": 7283200,
+      "sha256": "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334"
     },
     "LilithBridge.pdb": {
-      "sha256": "1afe7e68ee6894454525382a4393fe4b8d6fb351e5c56fa3fd4355cb831c1fd1",
-      "bytes": 997252
+      "bytes": 1205112,
+      "sha256": "fa602fd039d08e3a9e1ac5eced9c09c009e4ddae1c757d64e313c011408a2569"
     },
     "Microsoft.Bcl.AsyncInterfaces.dll": {
-      "sha256": "295af2142d9214f3fd84eafe4778dca119be7e0229f14b6ba8d5269c2f1e2e78",
-      "bytes": 22144
+      "bytes": 22144,
+      "sha256": "295af2142d9214f3fd84eafe4778dca119be7e0229f14b6ba8d5269c2f1e2e78"
     },
     "System.Buffers.dll": {
-      "sha256": "accccfbe45d9f08ffeed9916e37b33e98c65be012cfff6e7fa7b67210ce1fefb",
-      "bytes": 20856
+      "bytes": 20856,
+      "sha256": "accccfbe45d9f08ffeed9916e37b33e98c65be012cfff6e7fa7b67210ce1fefb"
     },
     "System.Memory.dll": {
-      "sha256": "8e76318e8b06692abf7dab1169d27d15557f7f0a34d36af6463eff0fe21213c7",
-      "bytes": 141184
+      "bytes": 141184,
+      "sha256": "8e76318e8b06692abf7dab1169d27d15557f7f0a34d36af6463eff0fe21213c7"
     },
     "System.Numerics.Vectors.dll": {
-      "sha256": "1d3ef8698281e7cf7371d1554afef5872b39f96c26da772210a33da041ba1183",
-      "bytes": 115856
+      "bytes": 115856,
+      "sha256": "1d3ef8698281e7cf7371d1554afef5872b39f96c26da772210a33da041ba1183"
     },
     "System.Runtime.CompilerServices.Unsafe.dll": {
-      "sha256": "37768488e8ef45729bc7d9a2677633c6450042975bb96516e186da6cb9cd0dcf",
-      "bytes": 18024
+      "bytes": 18024,
+      "sha256": "37768488e8ef45729bc7d9a2677633c6450042975bb96516e186da6cb9cd0dcf"
     },
     "System.Text.Encodings.Web.dll": {
-      "sha256": "78eb5b4fee580e163d1bea1fdb7d371fdfcfd30acd8708ff62c4372aaa219f7c",
-      "bytes": 76904
+      "bytes": 76904,
+      "sha256": "78eb5b4fee580e163d1bea1fdb7d371fdfcfd30acd8708ff62c4372aaa219f7c"
     },
     "System.Text.Json.dll": {
-      "sha256": "bde4850d39245f9758d1346bd67ac890eec25473b7a7171ad6e631a4c5fd4734",
-      "bytes": 515336
+      "bytes": 515336,
+      "sha256": "bde4850d39245f9758d1346bd67ac890eec25473b7a7171ad6e631a4c5fd4734"
     },
     "System.Threading.Tasks.Extensions.dll": {
-      "sha256": "4f81ffd0dc7204db75afc35ea4291769b07c440592f28894260eea76626a23c6",
-      "bytes": 25984
+      "bytes": 25984,
+      "sha256": "4f81ffd0dc7204db75afc35ea4291769b07c440592f28894260eea76626a23c6"
     },
     "System.ValueTuple.dll": {
-      "sha256": "e905d102585b22c6df04f219af5cbdbfa7bc165979e9788b62df6dcc165e10f4",
-      "bytes": 25232
+      "bytes": 25232,
+      "sha256": "e905d102585b22c6df04f219af5cbdbfa7bc165979e9788b62df6dcc165e10f4"
     }
   },
   "product_dependency_dlls": [
@@ -58,12 +58,12 @@
     "System.Threading.Tasks.Extensions.dll",
     "System.ValueTuple.dll"
   ],
-  "product_artifacts_note": "Mono net472 product: LilithBridge.dll + PDB + 9 companion DLLs; no LilithBridge.deps.json",
+  "product_artifacts_note": "Mono net472. PDB recorded for build identification only; not distributed.",
   "stage_runtime_net48": [
     {
       "name": "LilithStageHost.exe",
-      "bytes": 152576,
-      "sha256": "4dec00b0a0213c3950ad771b9490e63b7f85f6c6a94bdb8592d7fb04b07a8ef2"
+      "bytes": 667136,
+      "sha256": "0fc6d76c7729329c920f05376a49567c64f5a1a05921b02f4069b5802028a848"
     },
     {
       "name": "LilithStageHost.exe.config",
@@ -86,35 +86,33 @@
       "sha256": "462b36fd1be6ca9f7563466a89e57c41ef4a4def3e0a84fa885d203aea4a3aaf"
     }
   ],
-  "product_source_files": 383,
-  "product_source_tree_sha256": "374f23fcbab64b298e9591e5dc1d7af9353ba2451f40318d2f8873b887b34b1e",
-  "installer_build": "0.1.5.35-v0.5.2-beta.1",
-  "installer_sha256": "33cbd0fe5f14b35864939d8d551f6e2c2d71a4b4a509d7bd81e7a74b87117049",
-  "handoff_sha256": "ae5e324847b69178023192682fcb2e08533c1c5f825b3ba0c98c35bf811f991f",
-  "installer_rebuild_sha256": "f1b3373614fbcd69ff97001bf8e0ff405730af78c7ec9136131180c51c375882",
-  "handoff_rebuild_sha256": "e82a1e44799063c7866493d55c220257431925a85dce4fb509de8e85d8441131",
-  "installer_binary_note": "packaged installer/handoff are the frozen probe-tested 33cbd0fe.../ae5e3248... binaries; a raw csc rebuild of the identical source produces a different MVID/hash (recorded as installer_rebuild_sha256/handoff_rebuild_sha256)",
-  "manifest_sha256": "70c98c07ce0e154d53a15f2cb6139d8d26013b6566d9dcb8b8c72323baa87b4e",
-  "profile_sha256": "4ad3754786f9d579851c0137b041639a8e918a66a56f3d93994726ea8c654918",
-  "installer_schema": 20,
+  "product_source_files": 473,
+  "product_source_tree_sha256": "139bf55e9b1f3b92b0d9559659aaf9e368a9a49971c644c4433e149cf5b36589",
+  "installer_build": "0.1.5.36-v0.5.3-beta.1",
+  "installer_sha256": "090523a13f0c0499b21bfac2516c1b1cf02ed1d5eb14a44e7308318fcecf41d2",
+  "handoff_sha256": "c72a11c9e61dd81018d2b7386461481001d01dd289df97ecab30484d3bef4606",
+  "installer_binary_note": "Single isolated build. Same installer and handoff binaries used in the full and update packages.",
+  "manifest_sha256": "5052596f2de1526ca91f62b37d7c7dce2438f4d0ccf8a03504687a9959764c63",
+  "profile_sha256": "d7a4cffc1257b34fab4246b320139c553697f462e2604ae4f08403b199dfca10",
+  "installer_schema": 21,
   "config_schema": 1,
   "supported_config_schema": 1,
-  "min_installer_schema": 20,
+  "min_installer_schema": 21,
   "handoff_protocol": 1,
   "runtime": "mono",
   "loader_profile": "mono-5-5.4.23.6",
   "mono_loader": {
     "profile": "mono-5-5.4.23.6",
     "catalog": "tools/setup/loader-files-mono5.json",
-    "catalog_sha256": "5ccf5ae77f794cf490f40316090c8bc303ecc4c9e4f894fca7e564fbde8eb18d",
+    "catalog_sha256": "67da3709bfd79420f80b892b47cc9a600d4106e043528de8d0afbb1dd38f9d6a",
     "payload_root": "tools/setup/payload/mono",
     "file_count": 36,
     "old_il2cpp_pins": 227,
-    "old_plugin_pins": 38,
+    "old_plugin_pins": 39,
     "plugin_payload": "payload/LilithBridge.dll",
-    "plugin_sha256": "5703512a6a89261848e79d31253c39dc9e2b2ba81f2ccc7b1f829e1ad5056491",
+    "plugin_sha256": "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334",
     "companion_count": 9,
-    "bcl_overlay_provenance": "System.dll/System.Core.dll from a Unity 2022.3.14f1 BCL; System.Net.Http.dll/Mono.Security.dll from Unity 2021.3.45 corlibs; layout verified in a real install; provenance/redistribution license review pending"
+    "bcl_overlay_provenance": "Unchanged v0.5.2-beta overlay DLLs. See LICENSE-STATUS.md for unresolved provenance and redistribution questions."
   },
   "old_il2cpp_reference": {
     "profile": "il2cpp-6-be769",
@@ -123,120 +121,11 @@
     "real_old_plugin_0_3_150_104_sha256": "2911b569c2fa84385ec4c02107f7d5f07107471a74a9b26d8c1a99e16d2bbd1c",
     "note": "legacy pins retained in loader-files-mono5.json old_il2cpp; not downloaded or installed by the Mono flow"
   },
-  "runtime_integrity_checks_weakened": false,
-  "verification_receipt_sha256": "bc4b2ed15d75ee6603c38baf1c159f26aec9a98d4c1b7f12edabc372a48cb4e2",
-  "product_unit_eval_checks_passed": {
-    "verify_all_include_semantic_ab": "passed (source-identical net6 test build; not the shipped Mono artifact)",
-    "verify_all_build_sha256": "f9338edd49b36c43a269d5f9d32f59a238f4ed316ccd3e4a3e8e916c7657c528",
-    "verify_all_log": "tests/hotfix6_20261216/verify_all/verify-all.log",
-    "eval_dll": 134,
-    "eval_dll_synthetic_seed": 132,
-    "freeze_carry_tests": 262,
-    "dedup_verify": "passed",
-    "perf_bench": "exit_0",
-    "optional_recall_fixture": 3,
-    "static_cleanliness": "passed",
-    "semantic_geometry_tests": 13,
-    "semantic_ab_golden_bench": "passed (68 records / 36 queries; all_hard_gates_passed)",
-    "real_bge_probe": "passed (15 queries; self_angle_pass=true; model revision 7999e1d3)",
-    "mono_build": {
-      "status": "passed",
-      "product_sha256": "5703512a6a89261848e79d31253c39dc9e2b2ba81f2ccc7b1f829e1ad5056491",
-      "bytes": 5533184,
-      "errors": 0,
-      "warning_lines": 262,
-      "unique_warnings": 131,
-      "audit": "PASS",
-      "missing_game_members": 0,
-      "non_public_field_refs": 0,
-      "non_public_methods_and_types": 19,
-      "il2cpp_interop_refs": 0,
-      "evidence": [
-        "repo/artifacts/mono/build-mono.log",
-        "repo/artifacts/mono/audit.log",
-        "repo/artifacts/mono/build-info.json"
-      ]
-    },
-    "batch_image_regression": {
-      "status": "passed",
-      "net6_checks_passed": 515,
-      "net6_checks_failed": 0,
-      "mono_checks_passed": 515,
-      "mono_checks_failed": 0,
-      "net6_dll_sha256": "f9338edd49b36c43a269d5f9d32f59a238f4ed316ccd3e4a3e8e916c7657c528",
-      "mono_dll_sha256": "5703512a6a89261848e79d31253c39dc9e2b2ba81f2ccc7b1f829e1ad5056491",
-      "source_sha256": "192bfbdc6ec152709f7463f3a4dba6cf8c2eaab5c95c3a31d09056da79aa4322",
-      "evidence": [
-        "tests/hotfix6_20261216/batch_image/README.md",
-        "tests/hotfix6_20261216/batch_image/runner-dev.log",
-        "tests/hotfix6_20261216/batch_image/runs/manifest.json",
-        "tests/hotfix6_20261216/batch_image/runs/run-net6.log",
-        "tests/hotfix6_20261216/batch_image/runs/run-mono.log",
-        "tests/hotfix6_20261216/batch_image/runs/net6/summary.json",
-        "tests/hotfix6_20261216/batch_image/runs/mono/summary.json"
-      ],
-      "note": "Both the source-identical net6 build and the frozen Mono 5703512a build pass all 515 checks in the isolated ALC + mscorlib-shim harness; not a real Unity Mono process."
-    },
-    "installer_probe": {
-      "status": "passed",
-      "checks": 117,
-      "failures": 0,
-      "evidence": [
-        "tests/hotfix6_20261216/installer_mono/REPORT.md",
-        "tests/hotfix6_20261216/installer_mono/probe-results.json",
-        "tests/hotfix6_20261216/installer_mono/probe.log"
-      ],
-      "note": "InstallerMonoProbe: rescue-state 3e71a93d->5703512a upgrade+rollback, combined rollback, real old 0.3.150.104, unknown old-plugin warning, NeedsPlugin plugin-only, etc."
-    },
-    "installer_upgrade_fixtures": {
-      "status": "passed",
-      "upgrade_matrix_total": 132,
-      "upgrade_matrix_passed": 132,
-      "upgrade_matrix_failed": 0,
-      "installer_sha256": "33cbd0fe5f14b35864939d8d551f6e2c2d71a4b4a509d7bd81e7a74b87117049",
-      "handoff_sha256": "ae5e324847b69178023192682fcb2e08533c1c5f825b3ba0c98c35bf811f991f",
-      "data_compat_total": 20,
-      "data_compat_passed": 20,
-      "evidence": [
-        "tests/hotfix6_20261216/installer_upgrade/COMPAT-MATRIX.md",
-        "tests/hotfix6_20261216/installer_upgrade/REPORT.md",
-        "tests/hotfix6_20261216/installer_upgrade/results/upgrade-matrix-results.json",
-        "tests/hotfix6_20261216/installer_upgrade/results/upgrade-matrix-final3.log",
-        "tests/hotfix6_20261216/installer_upgrade/results/data-compat-results.json"
-      ],
-      "note": "Independent verification (task-16, final frozen exe): 132/132 checks incl. v0.5.1, v0.4.6/v0.5.0, real old 0.3.150.104 (20/20), rollback-v03104-real-old (7/7), rescue-3e71 (13/13; NeedsPlugin plugin-only, no loader migration, transaction backup + plugin rollback restore 3e71a93d), WizardCore flow, combined rollback, IL2CPP refusal, unknown-core zero-write, lock-failure auto rollback, loader-only rollback; data reader 20/20 incl. rollback real rescue 3e71a93d. InstallerMonoProbe 117/117 is mono-installer self-test reference only. LilithBridgeData/.unified-setup-state.json is an installer progress/receipt file (not user data) and is excluded from byte-identical user-data comparison (lead-confirmed)."
-    },
-    "real_machine_migration_smoke": {
-      "status": "passed",
-      "scope": "real Steam install; migration prototype + DeepSeek smoke on same-source pre-fix Mono build 3e71a93d; not the final 5703512a artifact and not the final .35 installer",
-      "plugin_sha256": "3e71a93de2dcea688fca6fbd8e0ba61067f8106d724f636ad167679a9d0fe5fa",
-      "plugin_bytes": 5532160,
-      "migration_id": "20261216-020046-f4f7f7b5",
-      "state_before": "il2cpp-6-be769",
-      "state_after": "mono-5-5.4.23.6",
-      "backed_up_groups": 10,
-      "backed_up_files": 408,
-      "backed_up_bytes": 170784296,
-      "written_files": 37,
-      "marker_preserved": true,
-      "provider": "deepseek",
-      "requested_model": "deepseek-flash",
-      "http_status": 200,
-      "outcome": "accepted",
-      "delivery": "ai.delivery_terminal outcome=completed; 81 chars in 3 chunks",
-      "evidence": [
-        "tests/hotfix6_20261216/release/REPORT.md",
-        "tests/hotfix6_20261216/release/REAL-MACHINE-EVIDENCE.md"
-      ]
-    }
-  },
-  "installer_wizard_ui_run": false,
   "installer_signed": false,
-  "final_artifact_real_window_rerun": false,
-  "source_contains_no_daily_backups_or_private_data": true,
+  "validation_scope": "Build-time identities only. No inherited test receipt.",
   "original_corpus_license_status": "not_established; non-MIT",
-  "mono_loader_license_status": "Mono loader licenses/sources closed for BepInEx 5.4.23.6 (MIT; with BepInEx.Harmony), Doorstop 4.6.0 (LGPL-2.1; source included), HarmonyX 2.9.0 / MonoMod 22.1.29.1 / Mono.Cecil 0.10.4 and 9 .NET companions (MIT; notices added). Still pending: 4 BCL overlay DLLs provenance/redistribution; legacy BepInEx 6 archive transitive notices; original corpus authorization; optional voice/model terms",
-  "release_notes_sha256": "74d195539545cc02b07075ec244320b6ec0984964b181fb7562738d19a155a09",
-  "candidate_validation_sha256": "8827787cb8b7bb84252af711962292e34c4b1ec8d14861c9ffc3f943ffde2018",
-  "compat_doc_sha256": "d2401bbeef0d59ddda56cff04fc425e495370072ce3cd91c4f7ce981076fefb3"
+  "mono_loader_license_status": "See LICENSE-STATUS.md and THIRD-PARTY-NOTICES.md. Same components as v0.5.2-beta.",
+  "release_notes_sha256": "f099ebf17b20ffa54fba4e5d970054538a909c55b591e60aa3d2e53a86dbc60e",
+  "candidate_validation_sha256": "4eab8cae571557d750b06e76dfd9767d3bd34f12a514c1efd53d6f5977951292",
+  "compat_doc_sha256": "952419c8c7984f206d385e9a12ead7b28be543b444a7955574b61a70afb997d4"
 }

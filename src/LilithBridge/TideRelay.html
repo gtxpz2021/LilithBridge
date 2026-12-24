@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="lilith-stage-size" content="640x540">
+<title>潮汐接力</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#07172b;color:#edfcff;font:15px/1.45 "Microsoft YaHei UI","Microsoft YaHei",sans-serif;overflow:hidden;user-select:none}
+main{position:absolute;top:50%;left:50%;width:640px;height:540px;transform:translate(-50%,-50%) scale(var(--zoom,1));padding:10px 18px;display:grid;grid-template-rows:52px 166px 49px 55px 84px 78px;gap:7px;background:linear-gradient(#102d46,#08192d 64%);container-type:inline-size}
+header,nav,.brand,.note,.controls,#tides,#meter,.numbers,.stat{display:flex;align-items:center}
+header,.note,.numbers{justify-content:space-between}
+.brand{gap:10px;color:#ffdea3}
+h1{font:700 24px/1.2 "Noto Serif CJK SC","SimSun",serif;letter-spacing:3px;margin:0;color:#fef4d9}
+button{color:#dff8fc;font:600 15px/1.2 inherit;font-family:inherit;font-size:15px;font-weight:600;background:#183e56;border:1px solid #426480;border-radius:10px;cursor:pointer;touch-action:manipulation;white-space:nowrap}
+button:focus-visible{outline:2px solid #ffd883;outline-offset:2px}
+button:not([data-move]):hover{border-color:#fff1c5}
+nav{padding:3px;border:1px solid #294962;background:#071b30;border-radius:12px;gap:3px}
+nav button{font-size:14px;background:transparent;border-color:transparent;color:#aac4d3;height:32px;padding:0 16px;border-radius:8px}
+nav [aria-pressed=true]{color:#102c3d;background:#98e2d7}
+nav #reset{padding:0 10px;color:#c9e0e8}
+.sea{position:relative;border-radius:15px;overflow:hidden;box-shadow:0 0 0 1px #497590}
+.sea>svg{width:100%;height:100%}
+.numbers{position:absolute;left:17px;top:12px;gap:25px;text-shadow:0 1px 4px #091f36}
+.stat{flex-direction:column;align-items:flex-start;color:#d7edf9;font-size:13px;letter-spacing:1px}
+.stat b{font:600 24px/1.25 Georgia,"Microsoft YaHei",serif;letter-spacing:0;color:#fff1cf}
+.stat:last-child b{color:#a4f7e5}
+#tides,#meter{gap:6px;align-self:center}
+#tides strong{font-size:14px;color:#b6cfde;white-space:nowrap;margin-right:5px}
+.tide{flex:1;text-align:center;border:1px solid #2b5064;color:#82e0d6;border-radius:8px;line-height:32px;font:600 18px/32px Georgia,serif;background:#102f47}
+.tide.active{color:#132c3f;background:#ffda89;border-color:#ffe8a7}
+.tide.spent{color:#7895a3;background:#0b2436;border-color:#234051;text-decoration:line-through}
+#meter{height:40px;border:1px solid #44657a;background:#0b2436;border-radius:9px;padding:0 11px}
+#track{position:relative;width:100%;height:18px;background:repeating-linear-gradient(90deg,#35526a 0 1px,transparent 1px 5%);border-radius:5px}
+#track div{position:absolute;top:0;height:100%;border-radius:4px}
+#outer{background:#328b96}
+#inner{background:#ffce68}
+#track #cursor{background:white;box-shadow:0 0 6px #fff;width:4px;height:32px;top:-7px;margin-left:-2px}
+[hidden]{display:none!important}
+[data-state]{margin:0;padding:5px 12px;border-left:3px solid #86dec9;background:#0f2b42;border-radius:0 8px 8px 0;white-space:pre-line;font-size:15px;line-height:22px}
+[data-state]::first-line{color:#ffdf98;font-weight:600}
+.note{font-size:14px;color:#c5e4ee;height:26px}
+.note.hand{color:#ffdf98}
+.controls{height:52px;gap:10px;margin-top:4px}
+.controls button{flex:1;height:46px;font-size:16px;background:linear-gradient(170deg,#214961,#16364d);box-shadow:inset 0 1px #ffffff15,0 3px #041525}
+.controls button[data-move]{background:#224558;border:1px solid #91bfbb}
+.controls button.primary{background:#ffda89;color:#102b3e;border-color:#ffe39f;font-size:18px}
+[data-rules]{font-size:14px;color:#afcbd9;line-height:21px;padding-top:8px;border-top:1px solid #224157;margin:0}
+@container(max-width:520px){
+ h1{font-size:21px;letter-spacing:1px}
+ .brand{gap:5px}
+ nav button{padding:0 11px}
+ .controls{gap:7px}
+ .controls button{font-size:14px;padding:0 4px}
+ #tides{gap:4px}
+ .tide{font-size:16px}
+ [data-state]{font-size:13px;padding-left:8px}
+ [data-rules]{font-size:13px;line-height:18px;padding-top:5px}
+ .note{font-size:13px}
+}
+</style>
+</head>
+<body data-lilith-play="turn">
+<main>
+<header>
+<div class="brand">
+<svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+<circle cx="16" cy="16" r="12" fill="none" stroke="#6bbfbe"/>
+<path fill="#f8d58d" d="M16 0l3 13 13 3-13 3-3 13-3-13-13-3 13-3z"/>
+<circle cx="16" cy="16" r="3" fill="#183d55"/>
+</svg><h1>潮汐接力</h1></div>
+<nav aria-label="模式">
+<button id="turn" aria-pressed="true">轮流</button><button id="strategy" aria-pressed="false">实时</button><button id="reset">重来</button>
+</nav>
+</header>
+<div class="sea">
+<svg viewBox="0 0 604 166" preserveAspectRatio="none" aria-hidden="true">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#102441"/><stop offset=".55" stop-color="#285877"/><stop offset="1" stop-color="#72979b"/></linearGradient>
+<linearGradient id="water" x2="0" y2="1"><stop stop-color="#42859a"/><stop offset=".42" stop-color="#1b637c"/><stop offset="1" stop-color="#0c304d"/></linearGradient>
+<linearGradient id="beam"><stop stop-color="#f8db8a" stop-opacity="0"/><stop offset="1" stop-color="#fbe89a" stop-opacity=".63"/></linearGradient>
+<radialGradient id="halo"><stop stop-color="#ffed9d" stop-opacity=".58"/><stop offset="1" stop-color="#ffd16c" stop-opacity="0"/></radialGradient>
+<linearGradient id="sail"><stop stop-color="#fff1b5"/><stop offset="1" stop-color="#f28d61"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0h604v112H0z"/>
+<path d="M107 74Q212 2 339 0H200Q173 54 107 74M395 0Q274 25 258 72Q336 17 443 0" fill="#67e3d9" opacity=".08"/>
+<g fill="#d7f4ef" id="stars"></g>
+<circle cx="379" cy="40" r="57" fill="url(#halo)" opacity=".45"/>
+<path fill="#ffedbd" d="M386 22a20 20 0 1 0 12 30 20 20 0 0 1-12-30"/>
+<path d="M211 75h55l12-3h44m70-13h34l19-3h12M49 81h68l7-2h59" stroke="#79b2b9" fill="none" opacity=".46"/>
+<path d="M0 73l32-5 31 12 16-1 20 8 18-2 17 3 47-19 25 11 13-2 37 17 69-17 22 2 19-5 43 14 10-4 29 4 56-19 29 13 55-16 16 10v34H0z" fill="#20455e"/>
+<path fill="#103247" d="M0 77l48 10 21 8 30-3 42 12 57-10 14 3 46 6 68-8 94 7 42-8 69 10 73-21v33H0z"/>
+<path fill="url(#water)" d="M0 107h604v59H0z"/>
+<g id="waves"></g>
+<path fill="url(#beam)" d="M529 44L184 11l15 72 330-35z"/>
+<circle cx="529" cy="46" r="35" fill="url(#halo)"/>
+<path fill="#0b263f" d="M446 113l18-13 34-5 27-10 31 5 48-11v43l-55 3z"/>
+<path fill="#234358" d="M511 92l-20 6-29 5-16 10 48-7zm30-1 19 8 44-11V78l-29 10z"/>
+<path d="M518 95l5-41h13l5 41z" fill="#f4d3a2"/>
+<path d="M532 54l2 41h7l-5-41z" fill="#83949c"/>
+<path d="M521 65l16-3 1 8-18 3zm-2 17 20-4 1 8-22 4z" fill="#cb594c"/>
+<path d="M520 52V39h18v13zm-3-13 12-10 12 10zm-1 13h26v4h-26z" fill="#0c273c"/>
+<path d="M529 30v-5m-12 28v-5h24v5" fill="none" stroke="#0b2138" stroke-width="1.8"/>
+<path fill="#ffdb78" d="M522 41h4v9h-4zm6 0h4v9h-4zm6 0h2v9h-2z"/>
+<circle cx="529" cy="45" r="4" fill="#fff5c5"/>
+<path d="M524 95v-6a3 3 0 0 1 6 0v6z" fill="#18364f"/>
+<path fill="#cfaa84" d="M492 96V83h20v13z"/>
+<path fill="#b3584b" d="M488 84l13-10 15 10z"/>
+<path fill="#ffdc80" d="M497 87h4v5h-4zm8 0h3v5h-3z"/>
+<path d="M551 96l6-15 6 15zm11-5 8-22 8 22zm12-2 7-16 7 16zm11-1 9-26 9 26z" fill="#0f2c3f"/>
+<path d="M365 110h24m-28 5h12m7 0h20m-35 6h27m-34 6h22m14 0h8m-46 9h33m-19 8h30m-49 12h21m104-43h15m1 6h26m-18 5h34m-27 4h16" stroke="#f3d284" opacity=".68" fill="none" stroke-linecap="round"/>
+<path d="M0 134H531" stroke="#b4f2e7" stroke-dasharray="2 8" opacity=".5"/>
+<g id="boat" transform="translate(33 134)">
+<path d="M-20-8H23L14 1h-27z" fill="#11283f" stroke="#faac68"/>
+<path d="M-2-9v-39" stroke="#f9c783" stroke-width="2"/>
+<path fill="#ff9770" d="M-3-48l-11 3 11 3z"/>
+<path fill="url(#sail)" d="M0-43Q18-24 17-13L0-10z"/>
+<path fill="#ffe8b0" d="M-5-36l-13 23 13 2z"/>
+<path d="M-30 0h17m-24 4h28M5 3h16m-39 4h32" stroke="#9ae5dd" stroke-linecap="round" fill="none"/>
+<path fill="#ffc287" d="M-9 9h18l-7 3h-15zm8 5h12l-17 2z" opacity=".65"/>
+</g>
+<path fill="#0b2740" d="M0 150q44 8 89 4l65 12H0zm604-4q-43 14-93 12l-38 8h131z"/>
+</svg>
+<div class="numbers"><div class="stat"><span id="aLabel"></span><b id="a"></b></div><div class="stat"><span id="bLabel"></span><b id="b"></b></div></div>
+</div>
+<div id="tides"></div>
+<div id="meter" hidden><div id="track"><div id="outer"></div><div id="inner"></div><div id="cursor"></div></div></div>
+<p data-state aria-live="polite"></p>
+<section>
+<div class="note"></div>
+<div class="controls"></div>
+</section>
+<p data-rules></p>
+</main>
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const main=$('main'), state=$('[data-state]'), rules=$('[data-rules]'), controls=$('.controls'), note=$('.note');
+function fit(){
+ const z=Math.min(innerWidth/450,innerHeight/540,Math.max(1,innerWidth/640));
+ main.style.width=Math.min(640,innerWidth/z)+'px';main.style.setProperty('--zoom',z);
+}
+fit();window.addEventListener('resize',fit);
+function mark(parent,kind,options){
+ const shape=document.createElementNS($('svg').namespaceURI,kind);
+ for(const k in options)shape.setAttribute(k,options[k]);
+ $(parent).appendChild(shape);
+}
+for(let i=1;i<=55;i++)mark('#stars','circle',{cx:i*127%600,cy:5+i*41%67,r:i%6===0?1.3:.65,opacity:.32+(i%7)*.1});
+for(let i=1;i<=75;i++)mark('#waves','path',{d:'M'+(i*107%609-4)+' '+(109+i*23%57)+'h'+(7+i*19%32),stroke:i%3===1?'#91e3df':'#133d5c','stroke-width':i%2+1,opacity:.16+(i%4)*.07});
+const mode=()=>document.body.dataset.lilithPlay;
+const turnRules='8步内恰好走满24里就一起赢，越港或用完步数未到就输。摇橹走2，借潮走本步潮数，开机走4耗1油，补给走1加1油（上限2）。潮数从左到右。玩家先走，双方轮流，可代点。';
+const realRules='莉莉丝先选策略，玩家点开始后，在白针经过色带时点接光。共8次，金心2分、青带1分、带外0分，合计满11分就赢。宽灯拓宽两圈，缓潮让白针减速，余辉把前两次落空各补到1分。策略由本地执行，可代点。';
+let n,oil,miles,tides,points,plan,missed,center,cursor,begin,raf,phase,previous;
+// Only a trusted action by the player on this exact built-in page offers
+// the next turn. The host owns the session, pause state and one-use grant.
+let offer=0;
+document.addEventListener('click',event=>{
+ const b=event.target.closest('button');
+ if(!event.isTrusted || !b || b.hasAttribute('data-move'))return;
+ const humanMove=b.id.startsWith('player');
+ const strategy=b.id==='strategy' && mode()!=='strategy';
+ const again=mode()==='strategy' && (b.id==='reset' || phase==='end' && b.textContent==='再来一局');
+ if(!humanMove && !strategy && !again)return;
+ setTimeout(()=>{
+  if(controls.querySelector('button[data-move]') && (phase==='choose' || phase==='sailing'))
+   document.body.dataset.lilithOffer=String(++offer);
+ },0);
+},true);
+function status(text,tip,hand=false){
+ delete document.body.dataset.lilithOffer;
+ state.textContent=text;
+ note.textContent=hand?'等她选一步。想自己来，可以在窗口顶部收回。':tip;
+ note.classList.toggle('hand',hand);
+ controls.replaceChildren();
+}
+function emit(end=false){
+ window.lilithStage?.emit(end?'round_end':'turn',state.textContent.replace(/\n/g,' '));
+}
+function action(text,run,hand=false,id=''){
+ const btn=document.createElement('button');btn.type='button';btn.textContent=text;
+ if(hand)btn.dataset.move='';
+ if(id)btn.id=id;
+ btn.onclick=()=>{if(btn.parentNode===controls)run()};
+ controls.appendChild(btn);return btn;
+}
+function stats(name,value,other,right,progress){
+ $('#aLabel').textContent=name;$('#a').textContent=value;$('#bLabel').textContent=other;$('#b').textContent=right;
+ $('#boat').setAttribute('transform','translate('+(33+Math.min(1,progress)*475)+' 134)');
+}
+function finish(title){
+ phase='end';status(title+'\n'+previous,'本轮结束，可以换个办法再试。');
+ action('再来一局',()=>reset(mode())).className='primary';emit(true);
+}
+function reset(next){
+ cancelAnimationFrame(raf);document.body.dataset.lilithPlay=next;
+ const live=next==='strategy';
+ $('#turn').setAttribute('aria-pressed',!live);$('#strategy').setAttribute('aria-pressed',live);
+ $('#tides').hidden=live;$('#meter').hidden=!live;
+ n=miles=missed=points=0;oil=2;previous='';plan=null;
+ if(live){
+  phase='choose';rules.textContent=realRules;
+  stats('灯火','0 / 11','接光','0 / 8',0);band(50,0);
+  status('轮到莉莉丝选本轮策略 · 尚未开始\n共8次接光，目标11分。白针来回扫过色带。','',true);
+  ['宽灯 · 加宽','缓潮 · 减速','余辉 · 容错'].forEach((name,i)=>action(name,()=>choose(i),true));
+ }else{
+  phase='sailing';rules.textContent=turnRules;
+  tides=[1,1,1,3,3,3,5,5];
+  for(let i=7;i>0;i--){const j=Math.floor(Math.random()*(i+1));[tides[i],tides[j]]=[tides[j],tides[i]]}
+  sail();
+ }
+}
+function sail(){
+ const hand=n%2===1;
+ stats('航程',miles+' / 24','灯油',oil+' / 2',miles/24);
+ const row=$('#tides');row.replaceChildren();
+ const label=document.createElement('strong');label.textContent='潮数';row.appendChild(label);
+ tides.forEach((x,i)=>{const e=document.createElement('span');e.className='tide '+(i<n?'spent':i===n?'active':'');e.textContent=x;row.appendChild(e)});
+ if(miles>=24 || n===8){
+  return finish(miles===24?'抵港成功 · 第'+n+'步，正好24里':'本轮未抵港 · '+(miles>24?'越过了'+(miles-24)+'里':'还差'+(24-miles)+'里'));
+ }
+ const wind=tides[n],next=tides.slice(n+1).join('、')||'无';
+ status('第'+(n+1)+'/8步 · 轮到'+(hand?'莉莉丝':'玩家')+' · 还差'+(24-miles)+'里 · 余油'+oil+' · 潮数'+wind+'\n'+(previous||'刚刚离岸')+'。后续潮数 '+next,'你走一步，她来接。轮到她时会把游戏画面发给模型，可在顶部暂停。',hand);
+ const options=[['摇橹',2,0],['借潮',wind,0],['开机',4,-1],['补给',1,1]];
+ options.forEach(([name,distance,fuel],i)=>{
+  if(oil+fuel<0)return;
+  action(name+'  +'+distance,()=>{
+   const was=oil;
+   oil=Math.min(2,oil+fuel);miles+=distance;n++;
+   previous='上步'+name+'走'+distance+'里'+(was===oil?'':oil>was?'，加1油':'，耗1油');
+   sail();if(phase!=='end')emit();
+  },hand,hand?'':'player'+(i+1));
+ });
+}
+function band(x,pos){
+ const outside=plan===0?17:12,inside=plan===0?9:6;
+ for(const [id,r] of [['#outer',outside],['#inner',inside]]){
+  $(id).style.left=(x-r)+'%';$(id).style.width=r*2+'%';
+ }
+ $('#cursor').style.left=pos+'%';
+}
+function choose(i){
+ plan=i;phase='ready';
+ const effect=['宽灯已生效，金心和青带都加宽了。','缓潮已生效，白针速度降低四成。','余辉已生效，前两次落空各补到1分。'][i];
+ band(50,0);status('轮到玩家开始 · 0/8次 · 0分\n'+effect,'点开始后，等白针进入金心再接光。');
+ action('开始',start).className='primary';emit();
+}
+function nextBand(){
+ center=20+Math.random()*60;cursor=n%2?100:0;band(center,cursor);begin=performance.now();
+}
+function sweep(now){
+ const period=(1450-n*68)*(plan===1?1/.6:1);
+ const t=Math.max(0,now-begin)/period%2;
+ cursor=100*(n%2?Math.abs(1-t):1-Math.abs(1-t));
+ $('#cursor').style.left=cursor+'%';
+ raf=requestAnimationFrame(sweep);
+}
+function aimText(){
+ const strategy=['宽灯','缓潮','余辉，剩'+Math.max(0,2-missed)+'次补光'][plan];
+ state.textContent='玩家接光 · 第'+(n+1)+'/8次 · '+strategy+' · 已得'+points+'分\n'+(previous||'瞄准金心。每次出手后，白针从另一侧出发。');
+}
+function start(){
+ phase='playing';status('','白针会反复扫过，挑准时机再点。');
+ nextBand();aimText();action('接光',catchLight).className='primary';raf=requestAnimationFrame(sweep);
+}
+function catchLight(){
+ if(phase!=='playing')return;
+ const delta=Math.abs(cursor-center);
+ let gain=delta<=(plan===0?9:6)?2:delta<=(plan===0?17:12)?1:0;
+ let hit=gain===2?'金心':gain===1?'青带':'落空';
+ if(!gain){missed++;if(plan===2&&missed<=2){gain=1;hit='落空，余辉补光'}}
+ points+=gain;n++;
+ previous='第'+n+'次'+hit+'，得'+gain+'分。';
+ stats('灯火',points+' / 11','接光',n+' / 8',points/11);
+ if(n===8){
+  cancelAnimationFrame(raf);
+  return finish((points>=11?'引航成功':'引航失利')+' · '+points+'分 · '+['宽灯','缓潮','余辉'][plan]+' · 落空'+missed+'次');
+ }
+ nextBand();aimText();
+}
+$('#turn').onclick=()=>{if(mode()!=='turn')reset('turn')};
+$('#strategy').onclick=()=>{if(mode()!=='strategy')reset('strategy')};
+$('#reset').onclick=()=>reset(mode());
+reset('turn');
+</script>
+</body>
+</html>

@@ -127,14 +127,14 @@ internal sealed partial class BridgeController
         return scene.Length<=64?scene:scene[..64];
     }
 
-    // Called before any request scope is opened. No using/Unity/MemoryStore
-    // mutable object is carried into the worker task.
-    private void QueueSemanticDialogue(DialogueRequest owner,long generation,string query,Action continuation)
+    // Capture scene and request state on the owner. Only index records go
+    // to the semantic worker, after the store's asynchronous projection.
+    private void QueueSemanticDialogue(DialogueRequest owner,long generation,string query,Action<TemporaryWorkCarry?> continuation)
     {
         if(SemanticWorkerTestMode&&SemanticResultForIsolatedTests!=null)
         {
             owner.SemanticMaterial=new(owner.Id,generation,query,_memory.SemanticDataRoot);
-            owner.SemanticMaterial.Result=SemanticResultForIsolatedTests(owner.Id,query);continuation();return;
+            owner.SemanticMaterial.Result=SemanticResultForIsolatedTests(owner.Id,query);continuation(null);return;
         }
         long semanticStarted=Stopwatch.GetTimestamp();
         int timeout=_config.SemanticQueryTimeoutMs;
@@ -147,35 +147,76 @@ internal sealed partial class BridgeController
         owner.PreparationTrace?.Value("semantic_ready",_semanticWorker?.Ready==true?1:0);
         var state=new SemanticRequestMaterial(owner.Id,generation,query,_memory.SemanticDataRoot);owner.SemanticMaterial=state;
         var worker=_semanticWorker;
+        var root=_memory.SemanticDataRoot;
+        var session=_memory.ReviewSessionIdentity;
         SemanticRecallResult Unavailable(string reason)=>new(owner.Id,MemoryStore.SemanticTextHash(query),SemanticRecallWorker.ModelRevision,worker?.Epoch??"none",Array.Empty<SemanticRecallCandidate>(),reason,false,
-            _memory.SemanticDataRoot,_memory.ReviewSessionIdentity,Generation:generation);
+            root,session,Generation:generation);
         if(worker==null)
         {
             state.Result=Unavailable("semantic_unavailable");owner.PreparationTrace?.Mark("semantic.unavailable");
             NativeEventLog.Trace("semantic.query","mod","system","local semantic query unavailable","semantic_unavailable");
             owner.PreparationTrace?.Record("semantic.owner_resume_total",semanticStarted,Stopwatch.GetTimestamp());
-            continuation();return;
+            continuation(null);return;
         }
-        // Capture on the owner before yielding; the worker receives copies only.
+        // Read the current scene on the owner. Catalogue construction, matching
+        // old probes and the SQLite snapshot run with the archive reader below.
         var snapshotWatch=Stopwatch.StartNew();
-        Task<SemanticRecallResult> discovery;
-        bool explicitLookup=SemanticExplicitLookup(query);
-        bool enableGeometry=_config.SemanticGeometryEnabled&&!explicitLookup;
-        var recentWireIds=enableGeometry?BuildRecentSemanticWireIds(owner):Array.Empty<string>();
-        var sceneText=enableGeometry&&_config.SemanticSceneResonanceEnabled
-            ?BuildSemanticSceneText(true):"";
-        var probeWireIds=enableGeometry?_memory.SelectSemanticProbeWireIds(query):Array.Empty<string>();
-        using(PreparationTiming.Use(owner.PreparationTrace))
-            discovery=_memory.DiscoverSemanticAsync(owner.Id,generation,query,SemanticDomain.All,deadline,owner.Token,
-                recentWireIds,sceneText,enableGeometry,probeWireIds,owner.UserEventId);
-        LastSemanticSnapshotMs=snapshotWatch.Elapsed.TotalMilliseconds;
+        var store = _memory;
+        var config = _config;
+        bool enableGeometry = config.SemanticGeometryEnabled && !SemanticExplicitLookup(query);
+        var recentHistory = enableGeometry ? store.GetRequestHistory(config) : Array.Empty<MemoryTurn>();
+        var sceneText = enableGeometry && config.SemanticSceneResonanceEnabled
+            ? BuildSemanticSceneText(true) : "";
+        var userId = owner.UserEventId;
+        var ownerId = owner.Id;
+        LastSemanticSnapshotMs = snapshotWatch.Elapsed.TotalMilliseconds;
+        owner.SemanticBasisMs = (int)LastSemanticSnapshotMs;
+        var settled = _temporaryExpressions.SettledVersions;
+        var input = owner.ReviewCurrentText;
+        var cancellation = owner.Token;
         Task.Run(async()=>
         {
             var diagnostic=owner.PreparationTrace;
             using var timing=PreparationTiming.Use(diagnostic);
             try
             {
+                cancellation.ThrowIfCancellationRequested();
+                Task<SemanticRecallResult> discovery;
+                var basisWatch = Stopwatch.StartNew();
+                try
+                {
+                    using var basis = PreparationTiming.Measure("semantic.background_basis");
+                    var recent = enableGeometry
+                        ? store.ResolveRecentSemanticUnitIds(recentHistory,userId,EffectiveSemanticCharacters,6)
+                        : Array.Empty<string>();
+                    var probes = enableGeometry ? store.SelectSemanticProbeWireIds(query) : Array.Empty<string>();
+                    discovery = store.DiscoverSemanticAsync(ownerId,generation,query,SemanticDomain.All,deadline,
+                        cancellation,recent,sceneText,enableGeometry,probes,userId);
+                }
+                catch(OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+                catch(Exception error)
+                {
+                    NativeEventLog.Trace("semantic.query", "mod", "system", "probe selection unavailable", error.GetType().Name);
+                    discovery = Task.FromResult(Unavailable("semantic_discovery_failed"));
+                }
+                int backgroundMs = (int)basisWatch.ElapsedMilliseconds;
+                var recoveryWatch = Stopwatch.StartNew();
+                TemporaryWorkCarry recovered;
+                try
+                {
+                    using var scope = SourcePermissionScope.Enter();
+                    using var read = PreparationTiming.Measure("input.recover_archive_worker");
+                    recovered = store.RecoverPublicExpressionCarry(config,input,settled:settled,token:cancellation);
+                }
+                catch(OperationCanceledException) when(cancellation.IsCancellationRequested){ throw; }
+                catch(Exception error)
+                {
+                    recovered = new("", () => true);
+                    NativeEventLog.Trace("work.expression.recovery_unavailable","mod","system","Archive recovery unavailable",error.GetType().Name);
+                }
+                int archiveMs = (int)recoveryWatch.ElapsedMilliseconds;
                 var result=await discovery.ConfigureAwait(false);
+                cancellation.ThrowIfCancellationRequested();
                 long completed=Stopwatch.GetTimestamp();diagnostic?.Mark("semantic.result_complete");
                 _mainThread.Enqueue(()=>
                 {
@@ -185,13 +226,17 @@ internal sealed partial class BridgeController
                     diagnostic?.Value("index_complete",result.IndexComplete?1:0);
                     diagnostic?.Value("candidate_count",result.Candidates.Count);
                     diagnostic?.Value("semantic_unavailable",result.Unavailable.Length>0?1:0);
-                    ObservePreparationOwner(diagnostic,"worker_continuation");
+                    if (diagnostic != null) ObservePreparationOwner(diagnostic,"worker_continuation");
                     if(_semanticDestroyed||!IsCurrentDialogue(owner)||generation!=_conversationGeneration||owner.IsCancelled)return;
+                    if (!ReferenceEquals(store,_memory) || owner.ReviewSessionIdentity!=store.ReviewSessionIdentity
+                        || owner.ReviewDataRoot!=DataPaths.Root()) { CancelPendingDialogue(); return; }
+                    owner.ArchiveRecoveryMs=archiveMs;
+                    owner.ArchiveBasisMs=backgroundMs;
                     state.Result=ReferenceEquals(worker,_semanticWorker)&&(result.Unavailable.Length>0||result.IndexVersion.StartsWith(worker.Epoch,StringComparison.Ordinal))
                         && result.QueryId==owner.Id&&result.QueryHash==state.QueryHash&&result.Generation==generation
                         ?result:Unavailable("semantic_scope_changed");
                     NativeEventLog.Trace("semantic.query","mod","system","local semantic query completed",state.Result.Unavailable.Length>0?state.Result.Unavailable:state.Result.IndexComplete?"available":"partial");
-                    continuation();
+                    continuation(recovered);
                 });
             }
             catch(OperationCanceledException){ }
@@ -223,9 +268,24 @@ internal sealed partial class BridgeController
             {
                 long started=Stopwatch.GetTimestamp();
                 diagnostic?.Record("prepare."+ordinal+".queue",enqueued,started);
-                ObservePreparationOwner(diagnostic,"prepare."+ordinal);
+                if (diagnostic != null) ObservePreparationOwner(diagnostic,"prepare."+ordinal);
                 using var timing=PreparationTiming.Use(diagnostic);
                 var sw=Stopwatch.StartNew();
+                void RecordValidation()
+                {
+                    if (!sw.IsRunning) return;
+                    sw.Stop();
+                    LastSemanticOwnerMs=sw.Elapsed.TotalMilliseconds;
+                    owner.ValidationMs=(int)LastSemanticOwnerMs;
+                    owner.ValidationTotalMs+=owner.ValidationMs.Value;
+                    owner.ValidationChecks++;
+                }
+                void Complete(SemanticPreparedMaterial ready)
+                {
+                    // Publish counters before waking the HTTP continuation.
+                    RecordValidation();
+                    completion.TrySetResult(ready);
+                }
                 try
                 {
                     token.ThrowIfCancellationRequested();
@@ -244,7 +304,7 @@ internal sealed partial class BridgeController
                             ||owner.B1CanWrite&&(owner.B1Packet==null||_memory.B1PacketPermitted(owner.B1Packet,query));
                         materialCurrent=_memory.SemanticMaterialCurrent(owner,query,current);
                     }
-                    if(materialCurrent&&b1Current){completion.TrySetResult(state.ApplyRecallSupplements(current,owner));return;}
+                    if(materialCurrent&&b1Current){Complete(state.ApplyRecallSupplements(current,owner));return;}
                     // One completed refresh for this boundary, never a loop that
                     // retries until a moving source happens to pass.
                     if(state.RebasedAtBoundary(owner.HttpAttempts))throw new SemanticMaterialException("material_changed_after_one_refresh");
@@ -252,11 +312,16 @@ internal sealed partial class BridgeController
                     if(!_memory.SemanticMaterialCurrent(owner,query,fresh)||!_memory.SemanticProtocolPermitted(owner,query))
                         throw new SemanticMaterialException("material_changed_during_refresh");
                     if(owner.B1Participates)owner.DisableB1("materials_rebased");
-                    state.Accept(fresh,owner,"materials_rebased");completion.TrySetResult(state.ApplyRecallSupplements(fresh,owner));
+                    state.Accept(fresh,owner,"materials_rebased");Complete(state.ApplyRecallSupplements(fresh,owner));
                 }
                 catch(OperationCanceledException){completion.TrySetCanceled(token.IsCancellationRequested?token:new CancellationToken(true));}
                 catch(Exception error){completion.TrySetException(error);}
-                finally{LastSemanticOwnerMs=sw.Elapsed.TotalMilliseconds;diagnostic?.Record("prepare."+ordinal+".owner",started,Stopwatch.GetTimestamp());registration.Dispose();}
+                finally
+                {
+                    RecordValidation();
+                    diagnostic?.Record("prepare."+ordinal+".owner",started,Stopwatch.GetTimestamp());
+                    registration.Dispose();
+                }
             });
             return completion.Task;
         };
@@ -304,13 +369,14 @@ internal sealed partial class BridgeController
         var freshObservations = new List<ReflectionProjectionObservation>();
         string context;
         using (_memory.BeginDeferredSparkScope())
-            context=ContextBuilder.Build(_memory,_sessionState,config,list=>recalled.AddRange(list),environment:SemanticEnvironmentForTests,
+            context=ContextBuilder.BuildForSubmission(owner,"",_memory,_sessionState,config,list=>recalled.AddRange(list),environment:SemanticEnvironmentForTests,
             reviewAuthorized:owner.ReviewAuthorizedTurn,
             allowReflectionChatProjection:true,recallQueryOverride:query,imageAttached:owner.Frame is {DataUrl.Length:>0},
             onReflectionProjectionObservation:freshObservations.Add,playerDirected:true,
             requestHistory:history,includeVisionStatus:false,semanticRecall:owner.SemanticMaterial!.Result,semanticTrace:trace,
             sourceEnvelopeForRequest:owner.SourceEnvelope,onSceneBodyReferences:owner.BindSceneBodyReferences,
-            onContextBodySources:owner.BindContextSourceBodies,
+            onRecallBoundary:owner.BindRecallBoundary, onContextBodySources:owner.BindContextSourceBodies,
+            carriedExpressions:owner.CarriedExpressionsIn(extra),
             onGeneratedReplyMaterial:material=>owner.BindGeneratedReplyMaterial(_memory,material,query,config));
         context+=Environment.NewLine+_sessionState.VisualSupply.Describe(_memory.GetRequestHistorySelection(config,history));
         if(!string.IsNullOrWhiteSpace(extra))context+=Environment.NewLine+"[程序自动观察] "+extra;

@@ -38,14 +38,9 @@ internal sealed record IdleExecutionOutcome(
 }
 
 /// <summary>
-/// Cost-disciplined, subjectivity-preserving idle life director:
-/// - Channel 1 (0 extra polling requests): Piggybacks on ExperienceAnchored B1Reflection via
-///   optional_idle_impulse (null 85%+ by default; Lilith decides herself).
-/// - Channel 2 (AFK-zero quiet presence fallback): Only when a real human is confirmed active
-///   at the desk within 600s, quiet coexistence >= 2700s, PocketDiscovery == null, and >= 6h
-///   cooldown (max 1 standalone check per process session), sends ONE lightweight deepseek-flash
-///   (thinking: disabled) check offering {none | forage | craft}.
-/// Never rolls random dice for Lilith and never pollutes Profile or NaturalMemory.
+/// Long quiet stretches use the same request and tools as everyday
+/// participation, after physical presence and rate checks. This owner has
+/// no prompt, completion client or right to speak on behalf of the player.
 /// </summary>
 internal sealed class IdleLifeDirector
 {
@@ -56,14 +51,6 @@ internal sealed class IdleLifeDirector
     public const int MaxStandaloneChecksPerSession = 1;
 
     private static readonly Regex UnsafeSlugPattern = new(@"[^a-zA-Z0-9\u4e00-\u9fff_-]+", RegexOptions.CultureInvariant);
-
-    internal const string QuietPresenceSystemPrompt =
-        "你是莉莉丝，此刻正安静陪着桌前的人各自忙着（已经好一会儿没说话了）。这不是要打扰他，也不是要你找活干。\n" +
-        "绝大多数时候直接选 {\"act\":\"none\"} 继续安静待着就好。\n" +
-        "只有当你自己真冒出一点小念头时，才可选另外两个出口：\n" +
-        "- {\"act\":\"forage\",\"query\":\"具体想查的冷门词或问题\",\"why\":\"一句话好奇缘由\"}：自己去外网翻一眼真凭实据记进小剪报；\n" +
-        "- {\"act\":\"craft\",\"path\":\"creations/xxx.html\",\"idea\":\"想在房间里鼓捣的小卡片或小机关构思\"}：顺手在后台做个小玩意。\n" +
-        "仅输出单根 JSON 对象，不加解释文字。";
 
     private readonly object _lock = new();
     private DateTimeOffset _lastImpulseExecutedUtc = DateTimeOffset.MinValue;
@@ -136,10 +123,11 @@ internal sealed class IdleLifeDirector
         if (isSleeping || isBusy || isNativeStory)
             return false;
         // Condition 2: Human MUST be genuinely present at desk (AFK > 600s => 0 HTTP requests!).
-        if (double.IsNaN(secondsSinceHumanInput) || secondsSinceHumanInput < 0 || secondsSinceHumanInput > MaxHumanIdleSecondsForPresence)
+        if (double.IsNaN(secondsSinceHumanInput) || secondsSinceHumanInput < 0 || secondsSinceHumanInput >= MaxHumanIdleSecondsForPresence)
             return false;
         // Condition 3: Quiet coexistence >= 45 minutes without dialogue.
-        if (double.IsNaN(secondsSinceLastDialogue) || secondsSinceLastDialogue < MinQuietCoexistenceSeconds)
+        if (double.IsNaN(secondsSinceLastDialogue) || double.IsInfinity(secondsSinceLastDialogue)
+            || secondsSinceLastDialogue < MinQuietCoexistenceSeconds)
             return false;
         // Condition 4: Never stack discoveries when pocket already holds an unshared one.
         if (currentPocket != null)
@@ -232,117 +220,16 @@ internal sealed class IdleLifeDirector
         return false;
     }
 
-    /// <summary>
-    /// Strict classifier for Channel 2 standalone quiet-presence responses.
-    /// Separates explicit {"act":"none"} from empty response, JSON null, empty act,
-    /// unknown action, and malformed JSON WITHOUT altering B1 optional-field omission semantics.
-    /// </summary>
-    internal static string ClassifyStandaloneQuietResponse(string? raw, out IdleImpulsePlan? plan)
-    {
-        plan = null;
-        if (string.IsNullOrWhiteSpace(raw))
-            return "empty_response";
-        try
-        {
-            using var doc = JsonDocument.Parse(raw);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind == JsonValueKind.Null)
-                return "json_null";
-            if (root.ValueKind != JsonValueKind.Object)
-                return "parse_failed";
-            if (!root.TryGetProperty("act", out JsonElement actEl) || actEl.ValueKind != JsonValueKind.String)
-                return "parse_failed";
-            string act = (actEl.GetString() ?? "").Trim().ToLowerInvariant();
-            if (act.Length == 0)
-                return "empty_act";
-            if (act == "none")
-                return "none";
-            if (act is not ("forage" or "craft"))
-                return "unknown_action";
-            return TryParseImpulseElement(root, out plan) && plan != null ? "action" : "parse_failed";
-        }
-        catch
-        {
-            return "parse_failed";
-        }
-    }
-
-    public static string BuildQuietPresenceMaterial(IReadOnlyList<string> recentTopicSnippets, IReadOnlyList<string> roomFilePaths, DateTimeOffset nowLocal)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine($"当前时间：{nowLocal:yyyy-MM-dd HH:mm}");
-        if (recentTopicSnippets.Count > 0)
-        {
-            sb.AppendLine("近期聊过的零碎话头：");
-            foreach (string s in recentTopicSnippets.Take(5))
-                sb.AppendLine("- " + (s.Length > 100 ? s[..100] + "…" : s));
-        }
-        if (roomFilePaths.Count > 0)
-        {
-            sb.AppendLine("LilithRoom/ 里已有的文件：" + string.Join(", ", roomFilePaths.Take(12)));
-        }
-        sb.Append("如果你现在只想继续安静待着，直接返回 {\"act\":\"none\"}。");
-        return sb.ToString();
-    }
-
-    /// <summary>
-    /// Runs Channel 2 standalone quiet-presence decision (1 lightweight deepseek-flash call)
-    /// and executes the chosen impulse if Lilith picks forage or craft.
-    /// </summary>
-    public async Task<IdleExecutionOutcome> RunQuietPresenceCheckAsync(
-        Func<string, string, CancellationToken, Task<string?>> askFlashJsonAsync,
-        IReadOnlyList<string> recentTopicSnippets,
-        LilithRoomSandbox room,
-        Func<WebForageArgs, CancellationToken, Task<string>> forageAsync,
-        ILilithCraftQueue? craftQueue,
-        DateTimeOffset nowUtc,
-        CancellationToken token)
+    internal bool TryClaimPresence(BridgeConfig config, double idleSeconds, double quietSeconds,
+        bool sleeping, bool busy, bool nativeBusy, PocketDiscovery? pocket, DateTimeOffset utc)
     {
         lock (_lock)
         {
-            if (_inFlight)
-                return new IdleExecutionOutcome(false, "none", "busy");
-            _inFlight = true;
-            _lastStandaloneCheckUtc = nowUtc;
+            if (!config.ProactiveEnabled || !ShouldOfferQuietPresenceOpportunity(config,
+                idleSeconds, quietSeconds, sleeping, busy, nativeBusy, pocket, utc)) return false;
+            _lastStandaloneCheckUtc = utc;
             _standaloneChecksThisSession++;
-        }
-
-        try
-        {
-            var files = room.ListFiles()
-                .Select(o => o.GetType().GetProperty("path")?.GetValue(o)?.ToString() ?? "")
-                .Where(s => s.Length > 0)
-                .ToList();
-            string material = BuildQuietPresenceMaterial(recentTopicSnippets, files, nowUtc.ToLocalTime());
-            string? raw;
-            try
-            {
-                raw = await askFlashJsonAsync(QuietPresenceSystemPrompt, material, token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-                NativeEventLog.Trace("idle_life.quiet_cancelled", "mod", "system", "quiet presence check cancelled");
-                return new IdleExecutionOutcome(false, "none", "cancelled");
-            }
-            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException or TimeoutException)
-            {
-                NativeEventLog.Trace("idle_life.quiet_network_failed", "mod", "system", ex.GetType().Name);
-                return new IdleExecutionOutcome(false, "none", "network_failed");
-            }
-
-            string classifyStatus = ClassifyStandaloneQuietResponse(raw, out IdleImpulsePlan? plan);
-            if (classifyStatus != "action")
-            {
-                string actor = classifyStatus == "none" ? "lilith" : "system";
-                string eventName = classifyStatus == "none" ? "idle_life.quiet_none" : "idle_life.quiet_" + classifyStatus;
-                NativeEventLog.Trace(eventName, "mod", actor, "quiet presence check settled with status=" + classifyStatus);
-                return new IdleExecutionOutcome(false, "none", classifyStatus);
-            }
-            return await ExecuteImpulseCoreAsync(plan!, room, forageAsync, craftQueue, nowUtc, token, "静处检查").ConfigureAwait(false);
-        }
-        finally
-        {
-            lock (_lock) _inFlight = false;
+            return true;
         }
     }
 

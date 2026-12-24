@@ -69,6 +69,6 @@ internal sealed partial class DeepSeekClient
         preview = TraversalTextReferences.Project(preview, messages, call.Id);
         if (ChatHistoryFits(config, payload, messages, call.Id, preview, request)) return outcome;
         string json = outcome.ExperienceTraversal.Render(omitted: true);
-        return outcome with { Json = json, ReadDataVersion = MemoryStore.SemanticTextHash(json) };
+        return outcome with { Json = json, InspectionBodiesOmitted = true, ReadDataVersion = MemoryStore.SemanticTextHash(json) };
     }
 }

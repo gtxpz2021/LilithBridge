@@ -32,15 +32,21 @@ internal sealed partial class MemoryStore
 
     internal GeneratedReplyMaterial BuildGeneratedReplyMaterial(string query, BridgeConfig config,
         IReadOnlyList<MemoryTurn> history, string currentUserId, string currentUserText,
-        SemanticRecallResult? semantic, bool allowHistoryReferences, bool relevanceForRequest=true)
+        SemanticRecallResult? semantic, bool allowHistoryReferences, bool relevanceForRequest=true,
+        IReadOnlyList<GeneratedReplySnapshot>? carriedExpressions=null)
     {
         bool relevanceActive=config.ContextRelevanceEnabled&&relevanceForRequest&&semantic?.RelevanceBypassed!=true;
-        if (MemorySemantics.DeclinesArchiveRecall(query) || !relevanceActive&&MemorySemantics.RequestedHistorySpeaker(query) == "user")
+        if (MemorySemantics.SkipAutomaticRecall(query) || !relevanceActive&&MemorySemantics.RequestedHistorySpeaker(query) == "user")
             return new("", Array.Empty<GeneratedReplySnapshot>(), Array.Empty<RequestSourceBody>());
-        var available = GetQualifiedGeneratedReplies(query, config);
         var ids = history.Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
         var historyUnits = LogicalDialogueCatalog.Build(history).Units;
         var owners = historyUnits.Where(u => u.IsMessage).Select(u => u.Key).ToHashSet(StringComparer.Ordinal);
+        bool searchAnswers = SemanticResultMatches(query, semantic, SemanticDomain.Events)
+            && QueriesHistoricalDraftOrAssistantSpeech(query);
+        var available = relevanceActive || searchAnswers
+            ? GetQualifiedGeneratedReplies(query, config)
+            : GetWindowedGeneratedReplies(query, config, ids,
+                historyUnits.Where(u => u.IsMessage).Select(u => u.RequestId).ToHashSet(StringComparer.Ordinal));
         var selected = available.Where(s => owners.Contains(s.LogicalOwnerKey)
             || s.SourceUserId.Length > 0 && ids.Contains(s.SourceUserId)).ToList();
         var explicitSelectedKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -60,7 +66,7 @@ internal sealed partial class MemoryStore
                 if(selected.All(s=>s.Key!=source.Key))selected.Add(source);
             }
         }
-        else if (SemanticResultMatches(query, semantic, SemanticDomain.Events) && QueriesHistoricalDraftOrAssistantSpeech(query))
+        else if (searchAnswers)
         {
             int semanticAdded = 0;
             foreach (var candidate in semantic!.Candidates.Where(c => c.Kind == "generated_reply" && c.Score >= 0.48).OrderByDescending(c => c.Score))
@@ -79,6 +85,13 @@ internal sealed partial class MemoryStore
                 if (selected.Count >= Math.Max(config.ConversationMaxMessages,24)) break;
             }
         }
+        // The recovered expression already includes its exact appearance
+        // receipts. A separate version, an explicit selection by the relevance
+        // model, and ordinary delivered answers keep their original carriers.
+        if (!relevanceActive && carriedExpressions is { Count: > 0 })
+            selected.RemoveAll(s => s.ReadMetadata.PublicExpression != null
+                && carriedExpressions.Any(c => c.Key == s.Key && c.VersionFingerprint == s.VersionFingerprint
+                    && c.Body == s.Body));
         if (selected.Count == 0) return new("", Array.Empty<GeneratedReplySnapshot>(), Array.Empty<RequestSourceBody>());
         var originals = selected.SelectMany(GeneratedMappedOriginals).DistinctBy(t=>t.EventId).ToArray();
         var references = new List<RequestSourceBody>();
@@ -202,6 +215,13 @@ internal sealed partial class MemoryStore
         {
             var raw = GetExperienceValidationView();
             var denied = SuppressedExperienceIds();
+            return MappedOriginals(source, raw, denied);
+        }
+    }
+
+    private static IReadOnlyList<MemoryTurn> MappedOriginals(GeneratedReplySnapshot source,
+        ExperienceValidationView raw, HashSet<string> denied)
+    {
             var result = new List<MemoryTurn>();
             foreach (var range in source.DisplayRanges.Where(r => r.EventId.Length > 0 && r.GeneratedStartChar.HasValue))
             {
@@ -214,7 +234,6 @@ internal sealed partial class MemoryStore
                 result.Add(row.Copy());
             }
             return result;
-        }
     }
 }
 
@@ -232,6 +251,40 @@ internal static class GeneratedReplyProjection
         + "qualified message read remains available. Player reading is unknown, never inferred from generation, display or openable history. "
         + "recorded_at_utc is the per-display observation timestamp, not when the player read it; "
         + "delivery_ended_at_utc is the delivery terminal timestamp, with null meaning unknown.";
+
+    // A terminal count alone cannot locate an unshown range. Only describe
+    // a suffix when every preceding bubble has an exact, contiguous receipt.
+    internal static (int End, bool Cancelled)? PartialDisplay(GeneratedReplySnapshot source)
+    {
+        var m = source.ReadMetadata;
+        int shown = m.ShownRanges.Length;
+        if (m.DisplayMappingState != "exact_display_plan" || string.IsNullOrEmpty(m.DisplayPlanVersion)
+            || shown == 0 || m.PlanChunks.Length <= shown || m.DeliveryOutcome == "completed"
+            || m.PublicExpression != null) return null;
+        int end = 0;
+        long rest = 0;
+        for (int i = 0; i < m.PlanChunks.Length; i++)
+        {
+            var plan = m.PlanChunks[i];
+            if (plan == null || plan.Index != i || plan.StartChar < end || plan.GeneratedChars <= 0
+                || plan.Chars <= 0 || plan.StartChar > source.BodyText.Length - plan.GeneratedChars
+                || !string.IsNullOrWhiteSpace(source.BodyText.Substring(end, plan.StartChar - end))) return null;
+            end = plan.StartChar + plan.GeneratedChars;
+            if (i >= shown) { rest += plan.Chars; continue; }
+            var range = m.ShownRanges[i];
+            if (range == null || range.ChunkIndex != i || range.PlanVersion != m.DisplayPlanVersion
+                || range.Chars != plan.Chars || range.GeneratedStartChar != plan.StartChar
+                || range.GeneratedChars != plan.GeneratedChars || range.DisplayStartChar != plan.DisplayStartChar
+                || !string.Equals(plan.TextHash, range.ActualTextHash, StringComparison.OrdinalIgnoreCase)
+                || !TryConfirmedRanges(source, m, range, out _)) return null;
+        }
+        int last = m.PlanChunks[shown - 1].StartChar + m.PlanChunks[shown - 1].GeneratedChars;
+        if (!string.IsNullOrWhiteSpace(source.BodyText.Substring(end))
+            || string.IsNullOrWhiteSpace(source.BodyText.Substring(last))) return null;
+        return (last, m.DeliveryTerminal && m.DeliveryOutcome == "cancelled"
+            && m.UnknownChunks == 0 && m.UnknownChars == 0
+            && m.AbandonedChunks == m.PlanChunks.Length - shown && m.AbandonedChars == rest);
+    }
 
     internal sealed record ConfirmedRange(int Start, int Chars, string EventId, int ChunkIndex, DateTimeOffset RecordedAtUtc);
     internal static bool TryConfirmedRanges(GeneratedReplySnapshot source, GeneratedReplyMetadata metadata,

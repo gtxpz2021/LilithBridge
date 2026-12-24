@@ -26,7 +26,7 @@ internal sealed partial class MemoryStore
             || shown.Origin != "model" || shown.DeliveryState != "delivered") return;
         lock (_experienceLock)
         {
-            _b1ShownDiscoveryRoots = MemorySemantics.DeclinesArchiveRecall(result.SourceUserText)
+            _b1ShownDiscoveryRoots = MemorySemantics.SkipAutomaticRecall(result.SourceUserText)
                 ? new() : owner.B1Packet.Materials
                     .Where(m => m.Ref.Kind == "utterance" && m.DependencyRole == "original_utterance_candidate")
                     .Select(m => m.Ref with { Purpose = "history" }).Distinct().Take(2).ToList();
@@ -38,7 +38,7 @@ internal sealed partial class MemoryStore
     private IReadOnlyList<MemoryTurn> B1ShownDiscoveryFallback(string query, string input,
         IReadOnlyList<MemoryTurn> supplied)
     {
-        if (!B1HasRecallIntent(query) || MemorySemantics.DeclinesArchiveRecall(query)
+        if (!B1HasRecallIntent(query) || MemorySemantics.SkipAutomaticRecall(query)
             || _b1ShownDiscoveryRoots.Count == 0
             || !supplied.Any(t => t.EventId == _b1DiscoveryShownEvent
                 && t.Role == "assistant" && t.Origin == "model" && t.DeliveryState == "delivered"))
@@ -68,7 +68,7 @@ internal sealed partial class MemoryStore
             if (at < 0) continue;
             foreach (var later in users.Skip(at + 1).Take(3))
             {
-                if (MemorySemantics.DeclinesArchiveRecall(later.Text)) break;
+                if (MemorySemantics.SkipAutomaticRecall(later.Text)) break;
                 selected[later.EventId] = later;
             }
         }

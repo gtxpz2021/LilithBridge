@@ -6,8 +6,8 @@ namespace LilithBridge;
 internal sealed class NativeOptionsMenu
 {
     private readonly GameObject _layer;
-    private readonly RectTransform _field,_canvas,_panel,_toggle,_divider,_historyButton,_reviewButton,_sharedButton,_ttsButton,_modelsButton;
-    private readonly TMP_Text _font,_title,_status,_thinking,_reviewLabel,_ttsLabel;
+    private readonly RectTransform _field,_canvas,_panel,_toggle,_divider,_historyButton,_codeButton,_reviewButton,_sharedButton,_ttsButton,_modelsButton;
+    private readonly TMP_Text _font,_title,_status,_thinking,_reviewLabel,_ttsLabel,_historyLabel;
     private readonly Image[] _modeImages=new Image[6];
     private readonly TMP_Text[] _modeTexts=new TMP_Text[6];
     private readonly Action<bool> _ownership;
@@ -21,7 +21,7 @@ internal sealed class NativeOptionsMenu
     private bool _reviewAuthorized;
     public bool IsOpen=>_layer.activeSelf;
     public bool ConsumesKeyboard=>IsOpen||Time.unscaledTime<_keysUntil;
-    public NativeOptionsMenu(Transform field,Transform canvas,TMP_Text font,Action<string> select,Action history,Action<bool> ownership,Action authorizeReview,Action sharedActivity,Action selection,Action? toggleTts=null,Func<string>? ttsLabel=null)
+    public NativeOptionsMenu(Transform field,Transform canvas,TMP_Text font,Action<string> select,Action history,Action<bool> ownership,Action authorizeReview,Action sharedActivity,Action selection,Action? toggleTts=null,Func<string>? ttsLabel=null,Action? results=null)
     {
         _field=field.GetComponent<RectTransform>();_canvas=canvas.GetComponent<RectTransform>();_font=font;_ownership=ownership;_select=select;_onToggleTts=toggleTts;_ttsLabelProvider=ttsLabel;
         _toggle=Box("OptionsToggle",field,new Vector2(241,0),new Vector2(38,36));
@@ -46,7 +46,12 @@ internal sealed class NativeOptionsMenu
             (_modeImages[i],_modeTexts[i])=MakeButton(rect,"",()=>SelectEffort(index),16);_modeTexts[i].alignment=TextAlignmentOptions.Center;
         }
         _divider=Box("Divider",_panel,Vector2.zero,new Vector2(272,1));_divider.gameObject.AddComponent<Image>().color=new Color(.23f,.30f,.35f,.7f);
-        _historyButton=ActionButton("OpenHistory","历史记录",history);
+        _codeButton=Box("Desk",_panel,Vector2.zero,new Vector2(272,34));
+        MakeButton(Box("DeskResults",_codeButton,new Vector2(-55,0),new Vector2(162,34)),"工作台 · 看结果",
+            ()=>{Close(false);results?.Invoke();},16);
+        MakeButton(Box("OpenFiles",_codeButton,new Vector2(85,0),new Vector2(102,34)),"文件夹",OpenFiles,16);
+        _historyButton=Box("OpenHistory",_panel,Vector2.zero,new Vector2(272,34));
+        (_, _historyLabel)=MakeButton(_historyButton,"历史记录",()=>{Close(false);history();},16);
         _reviewButton=Box("ReviewAuthorize",_panel,Vector2.zero,new Vector2(272,34));(_, _reviewLabel)=MakeButton(_reviewButton,"回看：允许本轮",authorizeReview,16);
         _sharedButton=ActionButton("OpenSharedActivity","一起看",sharedActivity);
         _ttsButton=Box("TtsToggle",_panel,Vector2.zero,new Vector2(272,34));(_,_ttsLabel)=MakeButton(_ttsButton,"语音播报：关",()=>_onToggleTts?.Invoke(),16);
@@ -60,6 +65,17 @@ internal sealed class NativeOptionsMenu
     {
         var r=Box(name,_panel,Vector2.zero,new Vector2(272,34));MakeButton(r,label,()=>{if(close)Close(false);action();},16);return r;
     }
+    private void OpenFiles()
+    {
+        try
+        {
+            string dir=new CellFiles(DataPaths.Root(),_=>true).PrepareForPlayer();
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "\"" + dir + "\"")
+                { UseShellExecute=true });
+            Close();
+        }
+        catch { _status.text="工作台暂时打不开";_status.color=new Color(1,.71f,.53f,1); }
+    }
     private void SelectEffort(int index)
     {if(index>=_efforts.Length)return;_select(DialogueProviderOptions.BindEffort(_config,_efforts[index]));Close();}
     private void CloseModels(){_models.Close();Refresh(ConfigStore.Load(),null);_panel.gameObject.SetActive(true);}
@@ -69,13 +85,17 @@ internal sealed class NativeOptionsMenu
         for(int i=0;i<_modeImages.Length;i++)
         {
             bool visible=i<_efforts.Length;_modeImages[i].gameObject.SetActive(visible);if(!visible){_modeImages[i].gameObject.name="ThinkingSlot"+i;continue;}
-            string value=_efforts[i];_modeImages[i].gameObject.name="Thinking-"+value;_modeTexts[i].text=DialogueProviderOptions.Label(value);
+            string value=_efforts[i];_modeImages[i].gameObject.name="Thinking-"+value;_modeTexts[i].text=DialogueProviderOptions.EffortLabel(config,value);
             _modeImages[i].color=value==selected?new Color(.20f,.43f,.45f,1):new Color(.11f,.17f,.22f,1);_modeImages[i].GetComponent<Button>().interactable=true;
         }
-        _status.text=error??DialogueProviderOptions.Provider(config)+" · "+(config.IsOpenAI?DialogueProviderOptions.Model(config):DeepSeekModels.Label(config.Model));
+        _thinking.text=config.IsLocal?"本机思考":"思考强度";
+        _status.text=error??(config.IsLocal?DialogueProviderOptions.Provider(config)
+            :DialogueProviderOptions.Provider(config)+" · "+(config.IsOpenAI?DialogueProviderOptions.Model(config):DeepSeekModels.Label(config.Model)));
         _status.color=error==null?Muted:new Color(1,.71f,.53f,1);
         _reviewButton.gameObject.SetActive(ReviewContextModes.Normalize(config.ReviewContextMode)==ReviewContextModes.Request);
         _sharedButton.gameObject.SetActive(config.SharedActivityEnabled);
+        _codeButton.gameObject.SetActive(config.EmbodiedVerbsEnabled && config.EmbodiedCodeEnabled);
+        _historyLabel.text=config.SealedEncounterEnabled ? "历史记录与稿页" : "历史记录";
         string ttsText=_ttsLabelProvider?.Invoke() ?? (config.TtsEnabled ? "语音播报：开" : "");
         _ttsButton.gameObject.SetActive(_onToggleTts!=null&&!string.IsNullOrWhiteSpace(ttsText));
         if(_ttsButton.gameObject.activeSelf)_ttsLabel.text=ttsText;
@@ -98,10 +118,18 @@ internal sealed class NativeOptionsMenu
     public void RefreshLayout()
     {
         int rows=Math.Max(1,(_efforts.Length+2)/3);var actions=new List<RectTransform>{_historyButton};
+        if(_codeButton.gameObject.activeSelf)actions.Add(_codeButton);
         if(_reviewButton.gameObject.activeSelf)actions.Add(_reviewButton);if(_sharedButton.gameObject.activeSelf)actions.Add(_sharedButton);if(_ttsButton.gameObject.activeSelf)actions.Add(_ttsButton);actions.Add(_modelsButton);
         float height=188+(rows-1)*38+(actions.Count-1)*40;_panel.sizeDelta=new Vector2(304,height);float top=height/2-14;
         Place(_title.rectTransform,0,top-12);Place(_status.rectTransform,0,top-39);Place(_thinking.rectTransform,0,top-68);
-        for(int i=0;i<_efforts.Length;i++){_modeImages[i].rectTransform.sizeDelta=new Vector2(_efforts.Length==1?272:82,32);Place(_modeImages[i].rectTransform,_efforts.Length==1?0:-90+i%3*90,top-96-i/3*38);_modeTexts[i].rectTransform.sizeDelta=new Vector2(_efforts.Length==1?244:54,32);}
+        float width=_efforts.Length==1?272:_efforts.Length==2?132:82;
+        for(int i=0;i<_efforts.Length;i++)
+        {
+            _modeImages[i].rectTransform.sizeDelta=new Vector2(width,32);
+            float x=_efforts.Length==1?0:_efforts.Length==2?-70+i*140:-90+i%3*90;
+            Place(_modeImages[i].rectTransform,x,top-96-i/3*38);
+            _modeTexts[i].rectTransform.sizeDelta=new Vector2(width-28,32);
+        }
         float divider=top-122-(rows-1)*38;Place(_divider,0,divider);for(int i=0;i<actions.Count;i++)Place(actions[i],0,divider-28-i*40);
         float scale=Math.Clamp((_canvas.rect.height-_field.sizeDelta.y-62)/height,.55f,1f);_panel.localScale=Vector3.one*scale;
         _panel.anchoredPosition=_canvas.rect.width>=1120?new Vector2(_field.sizeDelta.x/2+14,18):new Vector2(-304*scale/2,18+_field.sizeDelta.y/2+14);

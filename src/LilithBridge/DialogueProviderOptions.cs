@@ -3,21 +3,30 @@ namespace LilithBridge;
 // The settings panel and compact menu describe the same request configuration.
 internal static class DialogueProviderOptions
 {
-    internal static string Provider(BridgeConfig c) => c.UsesChatGPT ? "ChatGPT 计划" : c.IsOpenAI ? "OpenAI" : "DeepSeek";
+    internal const string LocalModelLabel = "Qwen3.5 9B (试用)";
+    internal static string ProviderLabel(string provider) => provider switch
+    {
+        "local" => "本机 · " + LocalModelLabel, "openai" => "OpenAI", _ => "DeepSeek"
+    };
+    internal static string Provider(BridgeConfig c) => c.UsesChatGPT ? "ChatGPT 计划" : ProviderLabel(c.ModelProvider);
     internal static string Model(BridgeConfig c) => c.IsOpenAI ? c.OpenAIModel : c.Model;
-    internal static string Effort(BridgeConfig c) => c.IsOpenAI ? c.OpenAIReasoningEffort
+    internal static string Effort(BridgeConfig c) => c.IsLocal ? (c.ThinkingEnabled ? "low" : "off")
+        : c.IsOpenAI ? c.OpenAIReasoningEffort
         : c.DialogueAutoThinkingEnabled ? "auto" : DialogueGeneration.Normalize(c.DialogueThinkingMode);
-    internal static string[] Efforts(BridgeConfig c) => c.IsOpenAI ? OpenAIProtocol.Efforts(c.OpenAIModel)
+    internal static string[] Efforts(BridgeConfig c) => c.IsLocal ? new[] { "off", "low" }
+        : c.IsOpenAI ? OpenAIProtocol.Efforts(c.OpenAIModel)
         : new[] { "off", "low", "high", "auto" };
+    internal static string EffortLabel(BridgeConfig c, string value) => c.IsLocal
+        ? (value == "low" ? "开启" : "关闭") : Label(value);
     internal static string Label(string value) => value switch
     {
         "off" or "none" => "关闭", "low" => "低", "medium" => "中", "high" => "高",
         "xhigh" => "很高", "max" => "最高", "auto" => "自动", _ => "API 默认"
     };
-    internal static int Budget(BridgeConfig c) => c.IsOpenAI ? c.OpenAIMaxOutputTokens
+    internal static int Budget(BridgeConfig c) => c.IsLocal ? c.MaxTokens : c.IsOpenAI ? c.OpenAIMaxOutputTokens
         : DialogueGeneration.Normalize(c.DialogueThinkingMode) == "off" ? c.MaxTokens : c.DialogueThinkingMaxTokens;
     internal static int Timeout(BridgeConfig c) => c.IsOpenAI ? c.OpenAIRequestTimeoutSeconds : c.RequestTimeoutSeconds;
-    internal static string[] Models(BridgeConfig c) => (c.IsOpenAI
+    internal static string[] Models(BridgeConfig c) => c.IsLocal ? new[] { c.Model } : (c.IsOpenAI
         ? OpenAIProtocol.Presets.Concat(new[] { c.OpenAIModel })
         : DeepSeekModels.Choices(c))
         .Where(m => !string.IsNullOrWhiteSpace(m)).Distinct(StringComparer.Ordinal).ToArray();

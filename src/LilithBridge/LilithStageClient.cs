@@ -23,6 +23,8 @@ internal sealed record StageRenderResult(
     VisionImage? PreviewImage)
 {
     public string LoadedBytesSha256 { get; init; } = "";
+    internal string SharedSession { get; init; } = "";
+    internal bool PlayEnabled { get; init; }
 }
 
 internal sealed record StageTrialResult(
@@ -62,6 +64,7 @@ internal sealed record StageTrialResult(
     public bool StorageIsolated { get; init; }
     public bool AudioMuted { get; init; }
     public string PageResizeRequested { get; init; } = "";
+    internal string PenSheet { get; init; } = "";
 
     public static StageTrialResult Failure(string status, string reason, string trialId = "", string path = "", bool uncertain = false) =>
         new(false, status, reason, trialId, path, "", 0, 0, 0, 0, 0, 0, 0, 1.0,
@@ -78,7 +81,16 @@ internal sealed record StagePollResult(
     IReadOnlyList<StageInteractionEvent> Events,
     bool StatusKnown,
     bool WindowVisible,
-    string PresentedPath);
+    string PresentedPath)
+{
+    internal string Session { get; init; } = "";
+    internal string Grant { get; init; } = "";
+    internal string EntryHash { get; init; } = "";
+    internal int HandoffNumber { get; init; }
+    internal bool PlayTurn { get; init; }
+    internal string ShadeMove {get;init;}="";
+    internal int ShadeSeq {get;init;}
+}
 
 /// <summary>
 /// Out-of-process manager for LilithStageHost.exe (zero WebView2Loader.dll in Lilith.exe!).
@@ -87,7 +99,7 @@ internal sealed record StagePollResult(
 /// visual feedback + window.onerror diagnostics, supports isolated private trial_v1 when host
 /// advertises capability, and degrades cleanly on older hosts or missing WebView2 Runtime.
 /// </summary>
-internal sealed class LilithStageClient : IDisposable
+internal sealed partial class LilithStageClient : IDisposable
 {
     private readonly object _procLock = new();
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
@@ -104,6 +116,11 @@ internal sealed class LilithStageClient : IDisposable
     internal string? StageHostExePathOverrideForTests { get; set; }
     internal int TrialIdleSecondsOverrideForTests { get; set; }
     internal int HostProtocolVersion => _hostProtocolVersion;
+    internal bool IsHostRunning
+    {
+        get { lock (_procLock) return _hostProcess is { HasExited: false }; }
+    }
+
     internal bool HostSupportsTrialV1 => _hostSupportsTrialV1;
     internal int? HostProcessId { get { lock (_procLock) return _hostProcess is { HasExited: false } p ? p.Id : null; } }
 
@@ -257,6 +274,73 @@ internal sealed class LilithStageClient : IDisposable
         }
     }
 
+    internal Task<StageRenderResult> PresentWithHandoffAsync(string path, string title, int width, int height, CancellationToken token)
+        => SendRenderRequestAsync("/present", path, title, width, height, token, true);
+
+    // Only a locally embedded, unmodified work can opt into polling offers.
+    internal Task<StageRenderResult> PresentTideAsync(string path, string title, int width, int height,
+        string expectedHash, CancellationToken token)
+        => SendRenderRequestAsync("/present", path, title, width, height, token, true, expectedHash);
+
+    // Games she builds can instead wait for one reply to a real player gesture.
+    internal Task<StageRenderResult> PresentPlayAsync(string path, string title, int width, int height,
+        string expectedHash, CancellationToken token, string ferrySign = "")
+        => SendRenderRequestAsync("/present", path, title, width, height, token, true, playHash:expectedHash, ferrySign:ferrySign);
+
+    internal Task<StageTrialResult> PlayAsync(string grant, int frame, string move, string line, CancellationToken token, RopePull? grip = null)
+    {
+        lock (_procLock)
+        {
+            if (_hostProcess is not { HasExited: false } || grant.Length != 32)
+                return Task.FromResult(StageTrialResult.Failure("handoff_expired", "no_live_window"));
+        }
+        string body = grip == null ? JsonSerializer.Serialize(new { grant, op = "play", frame_seq = frame, move, line })
+            : JsonSerializer.Serialize(new { grant, op = "play", frame_seq = frame, move, line, pull=grip.rule, samples=grip.samples });
+        return SendTrialRequestAsync("/shared", body, "", "", true, token);
+    }
+
+    internal Task<StageTrialResult> TestOrLendAsync(string grant,int frame,string strokes,int sample,string pen,string program,bool lend,CancellationToken token)
+    {
+        lock (_procLock)
+        {
+            if (_hostProcess is not { HasExited: false } || grant.Length!=32)
+                return Task.FromResult(StageTrialResult.Failure("handoff_expired","no_live_window"));
+        }
+        string body=lend
+            ? JsonSerializer.Serialize(new { grant, op="lend",frame_seq=frame,pen_name=pen,pen_source=program })
+            : JsonSerializer.Serialize(new { grant, op="draw",frame_seq=frame,strokes,sketch=true,sample });
+        if(body.Length>63000)
+            return Task.FromResult(StageTrialResult.Failure("invalid_strokes","program_too_large"));
+        return SendTrialRequestAsync("/shared",body,"","",lend,token);
+    }
+
+    internal Task<StageTrialResult> DrawAsync(string grant, int frame, string strokes, bool replaceLast, bool sketch, CancellationToken token, string pen = "", string source = "")
+    {
+        lock (_procLock)
+        {
+            if (_hostProcess is not { HasExited: false } || grant.Length != 32)
+                return Task.FromResult(StageTrialResult.Failure("handoff_expired", "no_live_window"));
+        }
+        // Lending is optional. A large escaped program must never spoil a drawing.
+        string body = !sketch && pen.Length > 0 && source.Length > 0
+            ? JsonSerializer.Serialize(new { grant, op = "draw", frame_seq = frame, strokes, replace_last = replaceLast, sketch, pen_name=pen, pen_source=source }) : "";
+        if (body.Length is 0 or > 63000)
+            body = JsonSerializer.Serialize(new { grant, op = "draw", frame_seq = frame, strokes, replace_last = replaceLast, sketch });
+        return SendTrialRequestAsync("/shared", body, "", "", !sketch, token);
+    }
+
+    // A vanished public session never starts a fresh host or replays an input.
+    internal Task<StageTrialResult> SharedAsync(string grant, string op, int frame, int x, int y, int toX, int toY, CancellationToken token)
+    {
+        lock (_procLock)
+        {
+            if (_hostProcess is not { HasExited: false } || grant.Length != 32)
+                return Task.FromResult(StageTrialResult.Failure("handoff_expired", "no_live_window"));
+        }
+        string body = JsonSerializer.Serialize(new { grant, op, frame_seq = frame, x, y, to_x = toX, to_y = toY });
+        return SendTrialRequestAsync("/shared", body, "", "", op is "click" or "drag", token);
+    }
+
     public Task<StageRenderResult> PresentAsync(string relPath, string title, int width, int height, CancellationToken token)
         => SendRenderRequestAsync("/present", relPath, title, width, height, token);
 
@@ -283,6 +367,15 @@ internal sealed class LilithStageClient : IDisposable
             baseline_wait_ms = Math.Clamp(baselineWaitMs, 0, 600)
         });
         return await SendTrialRequestAsync("/trial/start", body, relPath, "", isSideEffectful: false, token).ConfigureAwait(false);
+    }
+
+    internal Task<StageTrialResult> ReplyInTrialAsync(string trialId, string opId, LilithRoomToolArgs args, CancellationToken token)
+    {
+        string body = JsonSerializer.Serialize(new {
+            trial_id=trialId, op="reply", frame_seq=args.TrialFrameSeq, op_id=opId,
+            question=args.PrivateQuestion, move=args.GameMove, line=args.Content
+        });
+        return SendTrialRequestAsync("/trial/act",body,"",trialId,isSideEffectful:true,token);
     }
 
     public async Task<StageTrialResult> ActTrialAsync(
@@ -411,20 +504,23 @@ internal sealed class LilithStageClient : IDisposable
                         Width = imgW > 0 ? imgW : width,
                         Height = imgH > 0 ? imgH : height,
                         CapturedAt = DateTimeOffset.UtcNow,
-                        CaptureOutcome = "stage_trial"
+                        CaptureOutcome = route == "/shared" ? "stage_shared" : "stage_trial"
                     };
                 }
             }
-            bool ok = status is "trial_started" or "trial_step_ok";
+            bool ok = route == "/shared"
+                ? status is "paper_sketch" or "pen_lent" or "shared_observed" or "shared_moved" or "handed_back" or "shared_sent_no_frame"
+                : status is "trial_started" or "trial_step_ok";
             return new StageTrialResult(
                 ok, status, reason, trialId, path, loadedSha, loadedLen, frameSeq, opSeq,
-                width, height, imgW, imgH, scale, inputDispatched, false, inputMech,
+                width, height, imgW, imgH, scale, inputDispatched, status == "execution_uncertain", inputMech,
                 animNoInput, frameChanged, domChanged, reloaded, vpChanged, frameSha, framePngBytes,
                 jsErrors, emitsJson, privacyBlocks, a11yJson, hitJson, elapsedMs, captured, previewImg)
             {
                 StorageIsolated = Bool(root, "storage_isolated"),
                 AudioMuted = Bool(root, "audio_muted"),
-                PageResizeRequested = Str(root, "page_resize_requested", "")
+                PageResizeRequested = Str(root, "page_resize_requested", ""),
+                PenSheet = route == "/shared" && status == "shared_observed" ? Str(root, "pen_sheet", "") : ""
             };
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -445,7 +541,7 @@ internal sealed class LilithStageClient : IDisposable
     }
 
     private async Task<StageRenderResult> SendRenderRequestAsync(
-        string route, string relPath, string title, int width, int height, CancellationToken token)
+        string route, string relPath, string title, int width, int height, CancellationToken token, bool handoff = false, string autoHash = "", string playHash = "", string ferrySign = "")
     {
         var (ready, failure) = await EnsureHostRunningAsync(token).ConfigureAwait(false);
         if (!ready)
@@ -461,6 +557,10 @@ internal sealed class LilithStageClient : IDisposable
             {
                 path = relPath,
                 title = title ?? "",
+                handoff = handoff ? 1 : 0,
+                auto_sha256 = autoHash,
+                play_sha256 = playHash,
+                ferry_sign = ferrySign,
                 width = clampedW,
                 height = clampedH
             });
@@ -497,6 +597,8 @@ internal sealed class LilithStageClient : IDisposable
             bool ok = status is "presented" or "previewed";
             return new StageRenderResult(ok, status, reason, jsErrors, captured, previewImg)
             {
+                SharedSession = Str(root, "shared_session", ""),
+                PlayEnabled = Bool(root, "play_enabled"),
                 LoadedBytesSha256 = loadedSha
             };
         }
@@ -513,7 +615,17 @@ internal sealed class LilithStageClient : IDisposable
     public async Task<IReadOnlyList<StageInteractionEvent>> PollEventsAsync(CancellationToken token) =>
         (await PollStatusAndEventsAsync(token).ConfigureAwait(false)).Events;
 
-    public async Task<StagePollResult> PollStatusAndEventsAsync(CancellationToken token)
+    public Task<StagePollResult> PollStatusAndEventsAsync(CancellationToken token) => ReadPublicAsync("", token);
+    internal async Task<bool> ReportHeatAsync(string session, string run, string route, string idea, string move, CancellationToken token)
+    {
+        string body=JsonSerializer.Serialize(new {op="sideline",session,run,route,idea,move});
+        var step=await SendTrialRequestAsync("/shared",body,"","",true,token).ConfigureAwait(false);
+        return step.Status=="at_track";
+    }
+
+    internal Task<StagePollResult> OpenPaperAsync(string session, CancellationToken token) => ReadPublicAsync(session, token);
+
+    private async Task<StagePollResult> ReadPublicAsync(string session, CancellationToken token)
     {
         bool running;
         lock (_procLock) running = _hostProcess is { HasExited: false } && _port > 0 && _token.Length > 0;
@@ -521,7 +633,10 @@ internal sealed class LilithStageClient : IDisposable
 
         try
         {
-            using var req = CreateAuthorizedRequest(HttpMethod.Get, "/events");
+            using var req = session.Length == 32 ? CreateAuthorizedRequest(HttpMethod.Post, "/shared")
+                : CreateAuthorizedRequest(HttpMethod.Get, "/events");
+            if (session.Length == 32)
+                req.Content = new StringContent(JsonSerializer.Serialize(new { op = "paper", session }), Encoding.UTF8, "application/json");
             using HttpResponseMessage resp = await _http.SendAsync(req, token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return new StagePollResult(Array.Empty<StageInteractionEvent>(), false, false, "");
             string json = await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
@@ -541,7 +656,15 @@ internal sealed class LilithStageClient : IDisposable
                         { DocumentPath = Str(item, "document_path", "") });
                 }
             }
-            return new StagePollResult(list, statusKnown, windowVisible, presentedPath);
+            return new StagePollResult(list, statusKnown, windowVisible, presentedPath)
+            {
+                Session = Str(doc.RootElement, "shared_session", ""),
+                Grant = Str(doc.RootElement, "shared_grant", ""),
+                EntryHash = Str(doc.RootElement, "loaded_bytes_sha256", ""),
+                HandoffNumber = Int(doc.RootElement, "handoff_number", 0),
+                ShadeMove=Str(doc.RootElement,"sun_move",""),ShadeSeq=Int(doc.RootElement,"sun_seq",0),
+                PlayTurn = Bool(doc.RootElement, "play_turn")
+            };
         }
         catch
         {

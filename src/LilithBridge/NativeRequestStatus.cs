@@ -47,14 +47,14 @@ internal sealed class NativeRequestStatus
         }
         if (_label != null)
         {
-            _label.text = text;
+            if (_label.text != text) _label.text = text;
             var rect = _label.rectTransform;
             rect.anchorMin = rect.anchorMax = editing ? inputAnchor!.anchorMax : new Vector2(.5f, 0);
             rect.anchoredPosition = editing
                 ? inputAnchor!.anchoredPosition + new Vector2(0, (1f - inputAnchor.pivot.y) * inputAnchor.rect.height + editingInput!.RequestStatusTopPadding)
                 : new Vector2(0, 88);
         }
-        if (_root != null) _root.SetActive(text.Length > 0);
+        if (_root != null && _root.activeSelf != (text.Length > 0)) _root.SetActive(text.Length > 0);
     }
     public void Destroy()
     {

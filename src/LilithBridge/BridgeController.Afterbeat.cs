@@ -156,7 +156,7 @@ internal sealed partial class BridgeController
         if (_stagedAfterbeat is not { } staged)
             return;
         _stagedAfterbeat = null;
-        if (staged.TtsPrefetched)
+        if (!_endingSession && staged.TtsPrefetched)
             CancelTtsSpeech("afterbeat_" + reason);
         NativeEventLog.Trace("ai.afterbeat.cancelled", "mod", "system",
             "staged afterbeat swallowed locally before display",

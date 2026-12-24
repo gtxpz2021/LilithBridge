@@ -70,7 +70,6 @@ internal sealed class ContextRelevanceSnapshot
     internal int Discovered,CapacityDeferred;
     internal string Status="available";
     internal object Wire()=>new {snapshot_id=Id,current_user_text=Query,owner_view_schema=ContextRelevanceViewIdentity.Schema,
-        owner_view_contract=ContextRelevanceViewIdentity.Contract,
         recent_exchange=History.Select(t=>new {role=t.Role,origin=t.Origin,recorded_at_utc=t.Timestamp,
             event_id=t.EventId,text=t.Text,delivery_state=t.DeliveryState,identity=HistoryIdentities.GetValueOrDefault(t.EventId)?.Wire()}).ToArray(),
         recent_generated_contract=GeneratedReplyProjection.Contract,
@@ -79,6 +78,10 @@ internal sealed class ContextRelevanceSnapshot
         discovery_scope=new {discovered=Discovered,presented=Candidates.Length,capacity_deferred=CapacityDeferred,
             meaning="Candidates are discovered alternatives, not relevant facts. Omitted or unselected sources do not prove no relevant history exists."},
         candidates=Candidates.Select(c=>c.Wire()).ToArray()};
+    // The owner contract travels once in the system prompt. Preserve the old
+    // candidate boundary so this saving does not silently admit more history.
+    internal static readonly int OwnerContractBytes = Encoding.UTF8.GetByteCount(
+        "\"owner_view_contract\":" + JsonSerializer.Serialize(ContextRelevanceViewIdentity.Contract, DialogueMaterialEnvelope.DataJson) + ",");
     internal string Payload()=>JsonSerializer.Serialize(Wire(),DialogueMaterialEnvelope.DataJson);
 }
 internal sealed class ContextRelevancePlan

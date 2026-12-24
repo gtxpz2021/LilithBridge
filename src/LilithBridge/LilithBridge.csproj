@@ -7,9 +7,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>LilithBridge</AssemblyName>
     <RootNamespace>LilithBridge</RootNamespace>
-    <Version>0.5.2-beta</Version>
-    <AssemblyVersion>0.5.2.0</AssemblyVersion>
-    <FileVersion>0.5.2.0</FileVersion>
+    <Version>0.5.3-beta</Version>
+    <AssemblyVersion>0.5.3.0</AssemblyVersion>
+    <FileVersion>0.5.3.0</FileVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Lilith Native Bridge</Product>
   </PropertyGroup>
@@ -53,4 +53,16 @@
     <Error Condition="'$(BepInExRuntimeDir)' == ''" Text="Set LILITH_GAME_DIR or BepInExRuntimeDir to legally obtained local build references." />
   </Target>
   <Import Project="PublicBuild.props" />
+  <ItemGroup>
+    <EmbeddedResource Include="TideRelay.html" LogicalName="LilithBridge.TideRelay.html" />
+    <EmbeddedResource Include="SharedAtelier.html" LogicalName="LilithBridge.SharedAtelier.html" />
+    <EmbeddedResource Include="NightTrain.html" LogicalName="LilithBridge.NightTrain.html" />
+    <EmbeddedResource Include="WindPost.html" LogicalName="LilithBridge.WindPost.html" />
+    <EmbeddedResource Include="CloudTug.html" LogicalName="LilithBridge.CloudTug.html" />
+    <EmbeddedResource Include="LastFerry.html" LogicalName="LilithBridge.LastFerry.html" />
+    <EmbeddedResource Include="PictureHunt.html" LogicalName="LilithBridge.PictureHunt.html" />
+    <EmbeddedResource Include="SunWindow.html" LogicalName="LilithBridge.SunWindow.html" />
+    <EmbeddedResource Include="SportsDay.html" LogicalName="LilithBridge.SportsDay.html" />
+    <EmbeddedResource Include="MistHarbor.html" LogicalName="LilithBridge.MistHarbor.html" />
+  </ItemGroup>
 </Project>

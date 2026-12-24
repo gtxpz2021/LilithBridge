@@ -133,6 +133,10 @@ internal sealed partial class MemoryStore
     }
 
     public UserMemoryOperationResult? TryApplyUserMemoryCommand(MemoryTurn input)
+        => ApplyUserCommand(input, allowHelper: true);
+
+    // Keep explicit corrections local when extraction was disabled after startup.
+    internal UserMemoryOperationResult? ApplyUserCommand(MemoryTurn input, bool allowHelper)
     {
         var legacyCommand=TryApplyLegacyArchiveCommand(input);
         if(legacyCommand!=null)return legacyCommand;
@@ -151,7 +155,7 @@ internal sealed partial class MemoryStore
         if (parsed == null)
             return null;
         if (parsed.Correction != null)
-            return _naturalMemoryEnabled ? null : ResolveNaturalCorrection(input, parsed.Correction);
+            return allowHelper && _naturalMemoryEnabled ? null : ResolveNaturalCorrection(input, parsed.Correction);
         if (parsed.Kind == "unsupported_bulk_delete")
             return new(false, "unsupported_operation", "还没有改动记录。批量命令只支持收起；删除请写出对应记录的原话。");
         if (parsed.AllMatches && NormalizeForCommandMatch(parsed.Target).Length < 2)
@@ -844,57 +848,132 @@ internal sealed partial class MemoryStore
         }
     }
 
-    internal PrivateLineGuardOutcome EvaluatePrivateLineDependency(PrivateLineDependency dep)
+    internal bool AllowsOwnDraft(string name, string body, DateTimeOffset at)
     {
-        if (string.IsNullOrWhiteSpace(dep.Id))
-            return new(PrivateLineValidity.Valid, "empty");
+        lock (_experienceLock)
+            return IsMentionTextAllowed(name) && IsMentionTextAllowed(body)
+                && !SuppressedTextMatches(name, at) && !SuppressedTextMatches(body, at);
+    }
+
+    internal PrivateLineGuardOutcome EvaluatePrivateLineDependency(PrivateLineDependency dep)
+        => EvaluatePrivateLineDependencies(new[] { dep });
+
+    // Keep the whole decision on one version of the archive. Rebuilding the
+    // borrowed validation map once per bubble penalizes the longest exchanges.
+    internal PrivateLineGuardOutcome EvaluatePrivateLineDependencies(IReadOnlyList<PrivateLineDependency> dependencies)
+    {
         lock (_experienceLock)
         {
             var suppressed = SuppressedExperienceIds();
-            if (suppressed.Contains(dep.Id))
-                return new(PrivateLineValidity.PermanentlyInvalidated, "source_withdrawn:" + dep.Kind);
-
-            if (dep.Kind == "paper")
+            using var scope = BeginBorrowedB1BooleanRead();
+            bool prepared = false;
+            PrivateLineGuardOutcome result = new(PrivateLineValidity.Valid, "ok");
+            foreach (var dep in dependencies)
             {
-                var pStore = ResolvePaperStoreForRead(null);
-                var p = pStore?.GetDeliveredSnapshot().FirstOrDefault(x => x.Id == dep.Id);
-                if (p == null)
-                    return new(PrivateLineValidity.PermanentlyInvalidated, "paper_missing");
-                if (dep.Fingerprint.Length > 0 && B1Hash(p.Text + "|" + p.RevisesPaperId) != dep.Fingerprint)
-                    return new(PrivateLineValidity.PermanentlyInvalidated, "paper_version_changed");
-                return IsMentionTextAllowed(p.Text)
-                    ? new(PrivateLineValidity.Valid, "ok")
-                    : new(PrivateLineValidity.TemporarilyWithheld, "paper_mention_paused");
+                if (dep.Kind == "room_file") continue;
+                if (!prepared && dep.Kind is not ("paper" or "generated" or "encounter_draft" or "draft_clip" or "game_card"))
+                {
+                    BeginB1Read(borrowArchive: true);
+                    prepared = true;
+                }
+                var status = CheckLineSource(dep, suppressed);
+                if (status.Validity == PrivateLineValidity.PermanentlyInvalidated) return status;
+                if (status.Validity == PrivateLineValidity.TemporarilyWithheld) result = status;
             }
-
-            using var _ = BeginBorrowedB1BooleanRead();
-            BeginB1Read(borrowArchive: true);
-            if (dep.Kind == "b1")
-            {
-                var doc = LoadB1();
-                if (doc == null) return new(PrivateLineValidity.TemporarilyWithheld, "b1_unavailable");
-                string mgmt = B1ManagementState(doc, dep.Id);
-                if (doc.DeletedVersions.Contains(dep.Id) || mgmt is "withdrawn" or "deleting" or "deleted" or "suppressed")
-                    return new(PrivateLineValidity.PermanentlyInvalidated, "b1_withdrawn");
-                var entry = FindB1(doc, dep.Id);
-                if (entry == null)
-                    return new(PrivateLineValidity.PermanentlyInvalidated, "b1_missing");
-                return IsMentionTextAllowed(entry.Text)
-                    ? new(PrivateLineValidity.Valid, "ok")
-                    : new(PrivateLineValidity.TemporarilyWithheld, "b1_mention_paused");
-            }
-
-            var turn = B1Turn(dep.Kind, dep.Id);
-            if (turn == null)
-                return new(PrivateLineValidity.PermanentlyInvalidated, "source_deleted_or_missing:" + dep.Kind);
-            if (turn.SourceEventIds.Any(suppressed.Contains) || (turn.SourceEventId.Length > 0 && suppressed.Contains(turn.SourceEventId)))
-                return new(PrivateLineValidity.PermanentlyInvalidated, "parent_source_withdrawn:" + dep.Kind);
-            if (dep.Fingerprint.Length > 0 && SourceVersion(dep.Kind, turn).Fingerprint != dep.Fingerprint)
-                return new(PrivateLineValidity.PermanentlyInvalidated, "source_version_changed:" + dep.Kind);
-            if (!IsMentionAllowed(turn))
-                return new(PrivateLineValidity.TemporarilyWithheld, "source_mention_paused:" + dep.Kind);
-            return new(PrivateLineValidity.Valid, "ok");
+            return result;
         }
+    }
+
+    private PrivateLineGuardOutcome CheckLineSource(PrivateLineDependency dep, HashSet<string> suppressed)
+    {
+        if (dep.Kind == "game_card") return CheckCard(dep);
+        if (dep.Kind is "encounter_draft" or "draft_clip")
+        {
+            if (dep.Id.Length != 64 || dep.Fingerprint.Length != 64)
+                return new(PrivateLineValidity.PermanentlyInvalidated, "invalid_draft_reference");
+            try
+            {
+                var workspace = new SealedEncounterWorkspace(_root);
+                var source = workspace.ResolveDraftSource(dep);
+                if (source == null) return new(PrivateLineValidity.PermanentlyInvalidated, "draft_changed_or_withdrawn");
+                var (meta, text) = source.Value;
+                if (dep.Kind == "draft_clip")
+                {
+                    if (workspace.ReadClipping(meta) is not { } clip
+                        || clip.Results.Any(r => SuppressedTextMatches(r.Material(), r.ObservedAt)))
+                        return new(PrivateLineValidity.PermanentlyInvalidated, "draft_clipping_withdrawn");
+                    if (clip.Results.Any(r => !IsMentionTextAllowed(r.Material())))
+                        return new(PrivateLineValidity.TemporarilyWithheld, "clipping_mention_paused");
+                }
+                if (SuppressedTextMatches(text, meta.SavedAtUtc) || SuppressedTextMatches(meta.Name, meta.SavedAtUtc))
+                    return new(PrivateLineValidity.PermanentlyInvalidated, "draft_withdrawn");
+                return IsMentionTextAllowed(meta.Name) && IsMentionTextAllowed(text)
+                    ? new(PrivateLineValidity.Valid, "ok")
+                    : new(PrivateLineValidity.TemporarilyWithheld, "draft_mention_paused");
+            }
+            catch { return new(PrivateLineValidity.TemporarilyWithheld, "draft_unavailable"); }
+        }
+        if (dep.Kind == "generated")
+        {
+            if (!ValidGeneratedKey(dep.Id))
+                return new(PrivateLineValidity.PermanentlyInvalidated, "generated_invalid");
+            lock (_generatedRepliesLock)
+            {
+                try
+                {
+                    var source = LoadGenerated(dep.Id);
+                    if (source == null || source.VersionFingerprint != dep.Fingerprint)
+                        return new(PrivateLineValidity.PermanentlyInvalidated, "generated_missing_or_changed");
+                    return QualifyGeneratedReply(source).Permitted
+                        ? new(PrivateLineValidity.Valid, "ok")
+                        : new(PrivateLineValidity.TemporarilyWithheld, "generated_unavailable");
+                }
+                catch { return new(PrivateLineValidity.TemporarilyWithheld, "generated_read_failed"); }
+            }
+        }
+        if (suppressed.Contains(dep.Id))
+            return new(PrivateLineValidity.PermanentlyInvalidated, "source_withdrawn:" + dep.Kind);
+
+        if (dep.Kind == "paper")
+        {
+            var pStore = ResolvePaperStoreForRead(null);
+            var p = pStore?.GetDeliveredSnapshot().FirstOrDefault(x => x.Id == dep.Id);
+            if (p == null)
+                return new(PrivateLineValidity.PermanentlyInvalidated, "paper_missing");
+            if (dep.Fingerprint.Length > 0 && B1Hash(p.Text + "|" + p.RevisesPaperId) != dep.Fingerprint)
+                return new(PrivateLineValidity.PermanentlyInvalidated, "paper_version_changed");
+            return IsMentionTextAllowed(p.Text)
+                ? new(PrivateLineValidity.Valid, "ok")
+                : new(PrivateLineValidity.TemporarilyWithheld, "paper_mention_paused");
+        }
+
+        if (dep.Kind is "b1" or "trail_idea")
+        {
+            var doc = LoadB1();
+            if (doc == null) return new(PrivateLineValidity.TemporarilyWithheld, "b1_unavailable");
+            string mgmt = B1ManagementState(doc, dep.Id);
+            if (doc.DeletedVersions.Contains(dep.Id) || mgmt is "withdrawn" or "deleting" or "deleted" or "suppressed")
+                return new(PrivateLineValidity.PermanentlyInvalidated, "b1_withdrawn");
+            var entry = FindB1(doc, dep.Id);
+            if (entry == null)
+                return new(PrivateLineValidity.PermanentlyInvalidated, "b1_missing");
+            if (dep.Kind == "trail_idea" && TrailMaterial(doc, "b1", dep.Id)?.VersionFingerprint != dep.Fingerprint)
+                return new(PrivateLineValidity.TemporarilyWithheld, "trail_source_changed");
+            return IsMentionTextAllowed(entry.Text)
+                ? new(PrivateLineValidity.Valid, "ok")
+                : new(PrivateLineValidity.TemporarilyWithheld, "b1_mention_paused");
+        }
+
+        var turn = B1Turn(dep.Kind, dep.Id);
+        if (turn == null)
+            return new(PrivateLineValidity.PermanentlyInvalidated, "source_deleted_or_missing:" + dep.Kind);
+        if (turn.SourceEventIds.Any(suppressed.Contains) || (turn.SourceEventId.Length > 0 && suppressed.Contains(turn.SourceEventId)))
+            return new(PrivateLineValidity.PermanentlyInvalidated, "parent_source_withdrawn:" + dep.Kind);
+        if (dep.Fingerprint.Length > 0 && SourceVersion(dep.Kind, turn).Fingerprint != dep.Fingerprint)
+            return new(PrivateLineValidity.PermanentlyInvalidated, "source_version_changed:" + dep.Kind);
+        if (!IsMentionAllowed(turn))
+            return new(PrivateLineValidity.TemporarilyWithheld, "source_mention_paused:" + dep.Kind);
+        return new(PrivateLineValidity.Valid, "ok");
     }
 
     internal bool ParaphrasesPermanentlyRetractedSource(string draftText)

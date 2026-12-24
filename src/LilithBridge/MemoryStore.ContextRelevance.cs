@@ -46,7 +46,7 @@ internal sealed partial class MemoryStore
             .SelectMany(u=>u!.Members).DistinctBy(t=>t.EventId).Select(t=>t.Copy()).ToArray();
         var items=new List<ContextRelevanceItem>();
         if(config.LongTermMemoryEnabled&&config.ExperienceArchiveEnabled&&_longTermEnabled&&_experienceArchiveEnabled
-            &&!MemorySemantics.DeclinesArchiveRecall(query))
+            &&!MemorySemantics.SkipAutomaticRecall(query))
         {
             foreach(var unit in catalog.Units.Where(Allowed).Where(u=>!u.Members.All(t=>ids.Contains(t.EventId))))
             {
@@ -95,7 +95,7 @@ internal sealed partial class MemoryStore
             .ThenBy(c=>c.Id,StringComparer.Ordinal).ToArray();
         var presented=new List<ContextRelevanceItem>();snapshot.Discovered=ordered.Length;
         var dispositions=new List<ContextRelevanceDisposition>();
-        int limit=Math.Clamp(config.ContextRelevanceMaxUtf8Bytes,16384,1048576);
+        int limit=Math.Clamp(config.ContextRelevanceMaxUtf8Bytes,16384,1048576) - ContextRelevanceSnapshot.OwnerContractBytes;
         snapshot.Id=new string('0',64);
         // Per-item JSON sizes are additive. Reserve scalar-count growth and then
         // verify the final bytes. Never serialize the whole growing pool N times.

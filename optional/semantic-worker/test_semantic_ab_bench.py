@@ -16,8 +16,8 @@ from typing import Any, Dict, Iterable, List, Sequence, Tuple
 HERE = Path(__file__).resolve().parent
 WORKER = HERE / "semantic_worker.py"
 MANIFEST = HERE / "model-manifest.json"
-FIXTURE = Path(r"C:\Projects\LilithBridge\tests\fixtures\semantic_ab_golden.json")
-DEFAULT_MODEL = Path(r"C:\Users\gtxpz\Desktop\PrjL\The NOexistenceN of Lilith"
+FIXTURE = HERE.parent.parent / "tests" / "fixtures" / "semantic_ab_golden.json"
+DEFAULT_MODEL = Path(r".\example-game"
                      r"\LilithBridgeData\semantic-runtime-v1\models\bge-small-zh-v1.5")
 PREFIX = "为这个句子生成表示以用于检索相关文章："
 REVISION = "7999e1d3359715c523056ef9478215996d62a620"

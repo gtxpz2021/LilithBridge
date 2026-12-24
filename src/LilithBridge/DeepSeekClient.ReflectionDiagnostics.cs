@@ -14,12 +14,12 @@ internal sealed partial class DeepSeekClient
         ReflectionDispatch? dispatch)
     {
         var sendObservation = new ReflectionSendObservation();
-        if (string.IsNullOrWhiteSpace(config.ApiKey) || string.IsNullOrWhiteSpace(source))
+        if (!config.HasModelConnection || string.IsNullOrWhiteSpace(source))
         {
-            TraceReflectionParse(null, "precondition", string.IsNullOrWhiteSpace(config.ApiKey)
+            TraceReflectionParse(null, "precondition", !config.HasModelConnection
                 ? "not_configured" : "no_source", 0, 0, "", null, null);
             return ReflectionLocalOutcome.Capture(sendObservation, null, null, "precondition",
-                string.IsNullOrWhiteSpace(config.ApiKey) ? "not_configured" : "no_source");
+                !config.HasModelConnection ? "not_configured" : "no_source");
         }
         ApiResult? envelope = null;
         string stage = "send", code = "no_completion", exceptionType = "";

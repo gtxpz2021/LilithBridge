@@ -20,6 +20,7 @@ internal sealed class ApiResponseDiagnostic
     public string RequestedModel { get; set; } = "";
     public string ReasoningEffort { get; set; } = "";
     public int MaxOutputTokens { get; set; }
+    public DateTimeOffset? AttemptStartedUtc { get; set; }
     public string TerminalEvent { get; set; } = "";
     public string IncompleteReason { get; set; } = "";
     public string ApiErrorCode { get; set; } = "";
@@ -39,11 +40,15 @@ internal sealed class ApiResponseDiagnostic
     public int RecoveryAttempt { get; set; }
     public string RecoveryOfAttemptId { get; set; } = "";
     public string AttemptId { get; } = Guid.NewGuid().ToString("N");
+    // Replaced with the diagnostic on every retry. CopyResponseFrom keeps
+    // the accepted attempt only, even after later source refreshes.
+    internal AnswerConditions? Conditions { get; set; }
     public string ResponseId { get; set; } = "";
     public string ResponseModel { get; set; } = "";
     public string ModelFingerprint { get; set; } = "";
     public string HeaderRequestId { get; set; } = "";
     public string FinishReason { get; set; } = "missing";
+    internal bool TruncatedProgram { get; set; }
     public string Outcome { get; set; } = "not_sent";
     public int HttpStatus { get; set; }
     public int ContentChars { get; set; }
@@ -88,6 +93,8 @@ internal sealed partial class DeepSeekClient
         FinalOutboundTicket? outboundObservation = null)
     {
         ApiResponseDiagnostic diagnostic = envelope.Response;
+        diagnostic.RequestedModel = model;
+        diagnostic.AttemptStartedUtc = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
         if (config.ResponseObservationEnabled && kind == "main" && envelope.DialogueRequest != null)
             diagnostic.ObservationOutcome = "no_complete_response";
@@ -97,7 +104,24 @@ internal sealed partial class DeepSeekClient
             if(!envelope.RequestSourcesPermitted())return RejectCompletion(envelope,"recall_source_changed","补充资料已撤回或变更，本轮未继续发送");
             if(config.SendPermission is {Allowed:false} permission)
                 return RejectCompletion(envelope,"authorization_revoked",RequestSendPermissions.Notice(permission.Reason));
-            if(config.UsesChatGPT)
+            LocalInference.Engine? local=null;
+            if(config.IsLocal)
+            {
+                diagnostic.Phase="local_start";
+                if(kind=="main")envelope.DialogueRequest?.WaitStatus.ReportStream("local_connect",0);
+                try
+                {
+                    local=await LocalInference.ConnectAsync(config,budgetToken).ConfigureAwait(false);
+                    requestUrl=local.Endpoint;
+                }
+                catch(OperationCanceledException) { throw; }
+                catch(Exception e)
+                {
+                    diagnostic.TransportErrorType=e.GetType().Name;
+                    return RejectCompletion(envelope,"local_not_ready","本机 Qwen 还没就绪。请检查模型文件和可用显存。本次没有改用云端。");
+                }
+            }
+            else if(config.UsesChatGPT)
             {
                 if(requestUrl != OpenAISettings.ResponsesUrl) throw new InvalidOperationException("Unexpected OAuth resource");
                 using var auth = _chatgptAuthFactory?.Invoke(config.DataDirectory) ?? new ChatGPTAuth(config.DataDirectory);
@@ -106,7 +130,7 @@ internal sealed partial class DeepSeekClient
                     return RejectCompletion(envelope,"authorization_revoked",RequestSendPermissions.Notice(changed.Reason));
             }
             using var request = new HttpRequestMessage(HttpMethod.Post, requestUrl);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+            if(local==null)request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
             diagnostic.TimeoutSeconds=timeoutSeconds;
             budgetToken.ThrowIfCancellationRequested();
@@ -137,6 +161,7 @@ internal sealed partial class DeepSeekClient
                 envelope.ReflectionSend?.Entered();
                 if(kind=="main"&&envelope.DialogueRequest is { } materialOwner)
                 {
+                    diagnostic.Conditions = materialOwner.AtAnswerDispatch(envelope, purpose, json);
                     materialOwner.CommitReflectionPurposeInput();
                     BindDispatchedReflectionExpressionBasis(materialOwner,envelope);
                     if(materialOwner.PendingPayloadIncludesB1)materialOwner.MarkB1Supplied();
@@ -145,9 +170,12 @@ internal sealed partial class DeepSeekClient
                 PreparationTiming.Current?.Mark("http.dispatch");
                 if(kind=="main")envelope.DialogueRequest?.WaitStatus.WaitingForReply();
                 if(config.IsOpenAI&&kind=="main")envelope.DialogueRequest?.WaitStatus.ReportStream("connecting",0);
+                if(local!=null && kind=="main" && envelope.DialogueRequest is { } active)
+                    active.WaitStatus.ReportStream(active.HttpAttempts>1 ? "local_continue" : "local_reply",0);
                 FinalOutboundObservation.DispatchStarted(outboundObservation,json);
                 if(kind=="main")envelope.DialogueRequest?.ObserveB1ReadIndexDispatch(json,diagnostic.AttemptId);
                 if(kind=="main")envelope.DialogueRequest?.ObserveWorkReferencePositionDispatch(json);
+                if(local!=null)return local.SendAsync(request,budgetToken);
                 return (config.UsesChatGPT?_planHttp:_http).SendAsync(request,HttpCompletionOption.ResponseHeadersRead,budgetToken);
             }
             Task<HttpResponseMessage> Dispatch()
@@ -228,11 +256,17 @@ internal sealed partial class DeepSeekClient
                 diagnostic.HeaderRequestId = DiagnosticToken(ids.FirstOrDefault());
             if (!response.IsSuccessStatusCode)
             {
+                if(config.IsLocal)
+                    return RejectCompletion(envelope,"local_http_error",diagnostic.HttpStatus==400
+                        ? "本机模型没接住这次请求。材料过长或格式不适合时，可以换段短些的对话。"
+                        : "本机模型这次没有回应，状态 "+diagnostic.HttpStatus+"。");
                 if(diagnostic.HttpStatus==401)config.SendPermission?.Revoke("credentials_invalid");
                 if(config.IsOpenAI) await OpenAIProtocol.ReadHttpErrorAsync(response,envelope,budgetToken).ConfigureAwait(false);
                 if(config.UsesChatGPT && diagnostic.ApiErrorCode is "subscription_sharing_usage_limit_exceeded" or "subscription_sharing_usage_unavailable")
                     return RejectCompletion(envelope,"chatgpt_usage_limit","ChatGPT 计划用量不可用或达到限制；请打开认证账户页的 Manage usage。没有改用付费 API。");
                 if(config.UsesChatGPT)return RejectCompletion(envelope,"http_error",ChatGPTProtocol.HttpError(diagnostic.HttpStatus));
+                if(!config.IsOpenAI && diagnostic.HttpStatus==402 && DeepSeekWebForage.IsSupportedDeepSeekProvider(config))
+                    return RejectCompletion(envelope,"http_error","DeepSeek 余额不足（402）。可以在设置里选择其他模型。");
                 return RejectCompletion(envelope, "http_error", config.IsOpenAI
                     ? OpenAISettings.HttpError(diagnostic.HttpStatus) : "HTTP " + diagnostic.HttpStatus);
             }
@@ -390,6 +424,15 @@ internal sealed partial class DeepSeekClient
         // Only stop establishes a supported completed response. Missing metadata is
         // explicitly unknown but stays compatible with existing OpenAI-style providers.
         // No automatic retry: a rejected response must not multiply the boundary retry budget.
+        // A truncated native call has no effect. Only use its name to
+        // distinguish a cut-off program from a long ordinary message.
+        if (reason == "length" && envelope.NativeToolOffer is { Code: true, SelectionAllowed: true }
+            && choice.TryGetProperty("message", out var partialMessage) && partialMessage.ValueKind == JsonValueKind.Object
+            && partialMessage.TryGetProperty("tool_calls", out var partialCalls) && partialCalls.ValueKind == JsonValueKind.Array
+            && partialCalls.GetArrayLength() == 1 && partialCalls[0].ValueKind == JsonValueKind.Object
+            && partialCalls[0].TryGetProperty("function", out var fn) && fn.ValueKind == JsonValueKind.Object
+            && fn.TryGetProperty("name", out var tool) && tool.ValueKind == JsonValueKind.String && tool.GetString() == LilithCode.Name)
+            diagnostic.TruncatedProgram = true;
         if (reason == "tool_calls" && envelope.NativeToolsSent)
             return ReadNativeToolCall(choice, envelope);
         if (envelope.NativeToolsSent && string.IsNullOrEmpty(reason))
@@ -411,6 +454,8 @@ internal sealed partial class DeepSeekClient
                 return RejectCompletion(envelope, "reasoning_only_stop", "API stopped with reasoning but no final content");
             return RejectCompletion(envelope, "empty_or_unsupported_content", "API response contained no supported message.content");
         }
+        if (envelope.DialogueRequest is {} owner && SimulatesPrivateLine(text!, owner.ReviewCurrentText))
+            return RejectCompletion(envelope, "private_markup_in_content", "工具格式混入正文，未展示或执行这段文字");
         if (choice.TryGetProperty("message", out JsonElement acceptedMessage)
             && acceptedMessage.ValueKind == JsonValueKind.Object
             && acceptedMessage.TryGetProperty("reasoning_content", out JsonElement acceptedReasoning)
@@ -458,10 +503,25 @@ internal sealed partial class DeepSeekClient
                 dialogue_snapshot_selection = result.DialogueRequest?.Generation.Selection,
                 dialogue_snapshot_budget = result.DialogueRequest?.Generation.MaxTokens,
                 material_revision=result.DialogueRequest?.SemanticMaterial?.Current?.Revision,
+                local_recovery_ms=result.DialogueRequest?.RecoveryMs,
+                background_archive_recovery_ms=result.DialogueRequest?.ArchiveRecoveryMs,
+                local_semantic_basis_ms=result.DialogueRequest?.SemanticBasisMs,
+                background_semantic_basis_ms=result.DialogueRequest?.ArchiveBasisMs,
+                local_compose_ms=result.DialogueRequest?.ComposeMs,
+                owner_compose_ms=result.DialogueRequest?.OwnerComposeMs,
+                background_compose_ms=result.DialogueRequest?.ArchiveComposeMs,
+                local_validation_ms=result.DialogueRequest?.ValidationMs,
+                local_validation_total_ms=result.DialogueRequest?.ValidationTotalMs,
+                local_validation_checks=result.DialogueRequest?.ValidationChecks,
+                preparing_update_gap_max_ms=result.DialogueRequest?.MaxPreparingUpdateGapMs,
+                pending_update_gap_max_ms=result.DialogueRequest?.MaxPendingUpdateGapMs,
                 recall_supplements=result.DialogueRequest?.SemanticMaterial?.Current?.RecallSupplementCount,
                 requested_model = DiagnosticToken(model), response_model = d.ResponseModel,
                 response_id = d.ResponseId, header_request_id = d.HeaderRequestId,
                 http_status = d.HttpStatus, finish_reason = d.FinishReason, outcome = d.Outcome,
+                requested_tool = result.PendingNativeCall?.Kind.ToString(),
+                paired_tool = result.PendingNativeCall?.Alongside?[0].Kind.ToString(),
+                additional_reads = result.PendingNativeCall?.Alongside?.Length,
                 response_phase=d.Phase,headers_received=d.HeadersReceived,body_complete=d.BodyComplete,
                 usage_received=d.UsageReceived,timeout_seconds=d.TimeoutSeconds,
                 transport_error_type=d.TransportErrorType,transport_hresult=d.TransportHResult,
@@ -470,7 +530,7 @@ internal sealed partial class DeepSeekClient
                 same_as_last_assistant_record = d.SameAsLastAssistantRecord,
                 response_observation = d.ObservationOutcome, observation_file = d.ObservationFile,
                 final_outbound_observation = d.FinalOutboundObservationState, final_outbound_manifest_file = d.FinalOutboundObservationFile,
-                latency_ms = result.LatencyMs, prompt_tokens = result.PromptTokens,
+                attempt_started_utc = d.AttemptStartedUtc, latency_ms = result.LatencyMs, prompt_tokens = result.PromptTokens,
                 http_send_started_ms = d.HttpSendStartedMs, headers_received_ms = d.HeadersReceivedMs,
                 body_complete_ms = d.BodyCompleteMs, validation_and_observation_ms = d.ValidationAndObservationMs,
                 body_utf8_bytes = d.BodyUtf8Bytes,

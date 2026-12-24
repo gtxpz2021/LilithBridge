@@ -148,29 +148,44 @@ internal sealed partial class MemoryStore
     }
     internal bool MethodSourcesPermitted(IEnumerable<MethodSource> sources,string query,BridgeConfig? config)
     {
-        var dependencies=sources.Distinct().ToArray();
+        // Public checkpoints already hold frozen source arrays. Look for a
+        // known missing leaf before allocating a set for an entire long list.
+        // Streams that could observe live state are still materialized once.
+        var dependencies = sources as MethodSource[] ?? sources.Distinct().ToArray();
         if(dependencies.Length==0)return true;
         lock(_experienceLock)
         {
             var validation=CurrentSourceValidation;
             // Public-expression closure checks use the same empty-query source
-            // policy. Reuse exact successes within that synchronous operation;
+            // policy. Reuse exact leaves within that synchronous operation;
             // an interactive query can have time-relative native recall rules.
             bool reuse=validation!=null&&query.Length==0&&_nativeDialoguePolicy.Value?.Authorization==null;
             var mentionPolicy=_mentionReadPolicy.Value;var nativePolicy=_nativeDialoguePolicy.Value;
             MethodPermissionKey Key(MethodSource source)=>new(source,query,config,mentionPolicy,nativePolicy);
             if(reuse)
             {
-                dependencies=dependencies.Where(source=>!validation!.Methods.Contains(Key(source))).ToArray();
-                if(dependencies.Length==0)return true;
+                List<MethodSource>? remaining = null;
+                foreach (var source in dependencies)
+                    if (!validation!.Methods.TryGetValue(Key(source),out bool allowed))
+                        (remaining ??= new()).Add(source);
+                    else if (!allowed) return false;
+                if (remaining == null) return true;
+                dependencies = remaining.Distinct().ToArray();
             }
+            else if (ReferenceEquals(dependencies, sources)) dependencies = dependencies.Distinct().ToArray();
             long revision=validation?.Revision??0;
             using var mention=BeginMentionRequest(query,true);
             using var native=BeginNativeDialogueRequest(query,true,config);
-            bool permitted=MethodSourceVersionsMatch(dependencies);
-            if(permitted&&reuse&&validation!.Revision==revision)
-                foreach(var source in dependencies)validation.Methods.Add(Key(source));
-            return permitted;
+            // Adjacent checkpoints often have the very same large source list.
+            // One withdrawn leaf near its end should not force all earlier leaves
+            // through the resolver again for every revision. A missing database
+            // or exception never populates a result. No generated DAG denials
+            // (which can depend on the recursion path) are memoized here.
+            void Observe(MethodSource source, bool allowed)
+            {
+                if(validation!.Revision==revision) validation.Methods[Key(source)]=allowed;
+            }
+            return MethodSourceVersionsMatch(dependencies,reuse ? Observe : null);
         }
     }
     // Shared material gate. Consumers keep their own owner/operation lifecycle.
@@ -194,7 +209,7 @@ internal sealed partial class MemoryStore
         }
     }
     // Caller holds _experienceLock and selects the appropriate policy scope.
-    private bool MethodSourceVersionsMatch(IEnumerable<MethodSource> dependencies)
+    private bool MethodSourceVersionsMatch(IEnumerable<MethodSource> dependencies, Action<MethodSource,bool>? observe = null)
     {
         using var borrowed=BeginBorrowedB1BooleanRead();
         BeginB1Read(borrowArchive:true);B1Document? doc=null;
@@ -202,6 +217,7 @@ internal sealed partial class MemoryStore
         {
             if(s.Kind=="b1" && (doc??=LoadB1())==null)return false;
             var now=ResolveMethodSource(new(s.Kind,s.Id,s.Hash,s.Purpose),doc);
+            observe?.Invoke(s,now==s);
             if(now!=s)return false;
         }
         return true;
@@ -219,6 +235,7 @@ internal sealed partial class MemoryStore
             using var mention=BeginMentionRequest(request.ReviewCurrentText,true);
             using var native=BeginNativeDialogueRequest(request.ReviewCurrentText,true,request.B1ReadConfig);
             BeginB1Read();B1Document? doc=null;var sources=new List<MethodSource>();
+            var seen=new HashSet<MethodSource>();
             var input=B1Turn("utterance",request.UserEventId);
             if(input==null||input.Role!="user"||input.Origin!="user"||input.DeliveryState!="received"
                 ||input.Text!=request.ReviewCurrentText){error="current_user_source_unavailable";return null;}
@@ -227,7 +244,7 @@ internal sealed partial class MemoryStore
                 if(reference.Kind=="b1" && (doc??=LoadB1())==null)return false;
                 var s=ResolveMethodSource(reference,doc);
                 if(s==null || fingerprint.Length>0 && s.Fingerprint!=fingerprint || state.Length>0 && s?.State!=state)return false;
-                if(sources.Contains(s))return true;
+                if(!seen.Add(s))return true;
                 sources.Add(s);
                 if(reference.Kind=="b1")
                 {
@@ -265,7 +282,7 @@ internal sealed partial class MemoryStore
             }
             foreach(var s in request.MethodProtocolSources.Concat(request.ReviewDerivedMethodSources))
                 if(!Add(new(s.Kind,s.Id,s.Hash,s.Purpose),s.Fingerprint,s.State))return null;
-            error="";return sources.Distinct().ToArray();
+            error="";return sources.ToArray();
         }
     }
 }

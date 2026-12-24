@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>画中捉迷藏</title>
+<style>
+:root{--paper:#faefd2;--ink:#1c403c;--faint:#526451;--red:#ac4227;--gold:#d5ac68;--edge:#a99b77;--s:clamp(6px,1.45vmin,12px);--axis:clamp(16px,3.2vmin,24px);--type:clamp(13px,2.28vmin,16px);--post:clamp(100px,21vh,150px);--serif:"Songti SC","STSong","SimSun",serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;height:100vh;min-width:400px;min-height:330px;overflow:auto;background:#163c39;color:var(--ink);font:var(--type)/1.42 "Microsoft YaHei",sans-serif;display:grid;grid-template-rows:clamp(42px,9.6vh,66px) minmax(0,1fr);user-select:none}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;padding:0;background:transparent;border:0}
+button:disabled{cursor:default}
+button:focus-visible,input:focus-visible{outline:2px dashed var(--red);outline-offset:1px}
+button:active:enabled{translate:0 1px}
+header{display:flex;align-items:center;padding:0 calc(1.5 * var(--s));gap:var(--s);color:var(--paper);background:repeating-linear-gradient(60deg,#ffffff03 0 1px,transparent 1px 4px);box-shadow:inset 0 -1px #c2a364}
+#rose{height:84%;aspect-ratio:1;color:var(--gold)}
+h1{font:900 clamp(17px,3.5vmin,25px)/1.1 var(--serif);letter-spacing:.12em;margin:0}
+.english{font:bold 10px/1 Georgia;letter-spacing:.22em;color:#efcd89;margin-top:5px}
+nav{display:flex;gap:.25em;margin-left:auto}
+nav button{font-weight:bold;padding:.41em .9em;border:1px solid transparent;border-radius:2px}
+nav button:enabled:hover,nav button:focus-visible{border-color:var(--gold)}
+nav button[aria-pressed=true]{background:var(--paper);box-shadow:0 2px 0 var(--gold);color:var(--ink);position:relative}
+nav button[aria-pressed=true]:before{content:"";position:absolute;left:3px;top:3px;border:3px solid transparent;border-left-color:var(--red);border-top-color:var(--red)}
+#grid{border-left:1px solid #ffffff40;padding-left:var(--s);display:flex;align-items:center;gap:5px}
+#grid i{display:block;width:19px;height:17px;background:linear-gradient(90deg,transparent 30%,currentColor 30% 36%,transparent 36% 64%,currentColor 64% 70%,transparent 70%),linear-gradient(transparent 45%,currentColor 45% 55%,transparent 55%);border:1px solid}
+#grid[aria-pressed=false] i{opacity:.5;background:none}
+main{display:grid;grid-template-rows:minmax(0,1fr) var(--post);margin:0 var(--s) var(--s);min-height:0;min-width:0;box-shadow:0 2px 5px #0005;background:var(--paper)}
+#field{position:relative;display:grid;place-items:center;min-width:0;min-height:0;overflow:hidden;isolation:isolate;background-color:#e8dfbf;background-image:linear-gradient(#5e55200c 1px,transparent 1px),linear-gradient(90deg,#5e55200c 1px,transparent 1px),radial-gradient(ellipse,#fff7df,#eadcb7);background-size:18px 18px,18px 18px,100% 100%}
+#field:before,#field:after{content:"";position:absolute;width:450px;height:430px;z-index:-1;opacity:.33;background:repeating-radial-gradient(ellipse at 42% 55%,transparent 0 12px,#839269 13px,transparent 14px);border-radius:40%;transform:skew(26deg) rotate(21deg);top:-200px;left:-280px;mask-image:radial-gradient(#000 50%,transparent 70%)}
+#field:after{inset:auto -240px -180px auto;transform:skew(-36deg) rotate(-8deg)}
+#scale{position:absolute;inset:5px;border:1px solid #99865a6e;z-index:-1}
+#scale:before,#scale:after{content:"";position:absolute;top:8%;bottom:8%;width:6px;background:repeating-linear-gradient(#8e805983 0 1px,transparent 1px 10px);mask-image:linear-gradient(transparent,#000 25% 75%,transparent)}
+#scale:after{right:0}
+#board{position:relative;isolation:isolate;box-shadow:0 0 0 1px #6c643f,0 0 0 var(--axis) #fcf0ce,0 0 0 calc(var(--axis) + 1px) #a69870,2px 5px 9px calc(var(--axis) - 1px) #74562360}
+#art,#cells,#path{position:absolute;inset:0;width:100%;height:100%}
+#cells{display:grid;grid-template-columns:repeat(12,1fr);grid-template-rows:repeat(8,1fr)}
+#path{pointer-events:none;overflow:visible}
+#cells button{position:relative;min-width:0;min-height:0;cursor:crosshair}
+#cells button:active{translate:none}
+#cells button[aria-disabled=true]{cursor:zoom-in}
+#cells button:not(:nth-child(12n)){border-right:1px solid #fff8dc55;box-shadow:1px 0 #0d2d293d}
+#cells button:nth-child(-n+84){border-bottom:1px solid #fff8dc55}
+#cells button:not(:nth-child(12n)):nth-child(-n+84){box-shadow:1px 1px #0d2d293d}
+#cells button:hover,#cells button:focus-visible{outline:2px solid #fff9db;box-shadow:inset 0 0 0 2px #99412b!important;z-index:1}
+#cells button.chosen{outline:2px solid var(--paper);box-shadow:inset 0 0 0 3px var(--red),0 0 3px #2239!important;z-index:2}
+#cells button.theirs{box-shadow:inset 0 0 0 3px #146b65,0 0 3px #2239!important;outline:2px solid white;z-index:2}
+#cells button.both{border:3px double #fff;outline:3px solid var(--red);z-index:2}
+#cells button[data-stamp]:before{content:attr(data-stamp);position:absolute;left:50%;top:0;transform:translate(-50%,-55%);padding:.05em .4em;color:white;background:var(--red);font:bold clamp(10px,2vmin,13px) Georgia,"Microsoft YaHei";box-shadow:0 1px 3px #0005;border:1px solid var(--paper);border-radius:12px;pointer-events:none}
+#cells button.theirs:before{background:#146b65}
+#cells button.miss:after{content:"×";font-size:1.2em;font-weight:bold;position:absolute;inset:0;display:grid;place-items:center;color:#fff;text-shadow:0 0 3px #000}
+#field.bare #cells button:not(.chosen,.theirs,.both,:hover,:focus-visible){border:0;box-shadow:none}
+.axis{display:flex;position:absolute;font:bold clamp(11px,2.12vmin,15px)/1 Georgia;color:#584d34;pointer-events:none}
+.axis span{display:grid;place-items:center;flex:1;min-width:0;min-height:0}
+.axis span.on{background:var(--red);color:white}
+.x{height:var(--axis);width:100%;bottom:100%}.y{width:var(--axis);height:100%;right:100%;flex-direction:column}
+.x.extra{top:100%}.y.extra{left:100%}
+#empty{text-align:center;font:bold 1.15em var(--serif);color:#735e40}
+#empty:before{content:"✦";display:block;color:var(--red);font-size:2em;margin-bottom:.25em}
+#panel{min-width:0;min-height:0;border-top:1px dashed #aa8d5a;display:grid;grid-template-columns:auto minmax(0,1fr) clamp(121px,21vw,182px);gap:calc(var(--s) * 1.45);padding:var(--s) calc(var(--s) * 1.8);background:linear-gradient(105deg,#fff7df,var(--paper) 45%,#f2e5c1)}
+#lens{position:relative;width:calc(var(--post) - 2 * var(--s));height:calc(var(--post) - 2 * var(--s));border-radius:50%;box-shadow:0 0 0 1px #384a37,inset 0 0 0 2px #e1ba71,inset 0 0 0 4px var(--ink),2px 2px 4px #765e3e88;background:#6b704c}
+#glass{width:calc(100% - 9px);height:calc(100% - 9px);position:absolute;inset:4.5px;border-radius:50%;background:#d6c8a2}
+#where{position:absolute;bottom:-1px;left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--ink);color:#fbeecf;border:1px solid var(--gold);border-radius:2px;padding:.06em .5em;font:bold .88em Georgia,"Microsoft YaHei"}
+#notes{min-width:0;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:4px}
+#heading{display:flex;align-items:center;gap:.55em}
+h2{margin:0;font:bold 1.24em/1.3 var(--serif)}
+#shuffle{color:var(--red);font-size:.92em;border-bottom:1px dotted}
+#story{white-space:pre-line;min-height:0;overflow-y:auto;overflow-wrap:anywhere;scrollbar-width:thin;line-height:1.5}
+#clue{width:100%;min-height:25px;padding:3px 6px;border:1px solid #94845f;border-radius:2px;background:#fffaf0;user-select:text}
+#clue::placeholder{color:#82775c}
+#actions{display:flex;flex-direction:column;justify-content:center;gap:6px;min-width:0}
+#go{font-weight:bold;background:var(--red);color:#fff6de;border-radius:3px;padding:.61em .2em;box-shadow:0 2px #6f311d,inset 0 0 0 3px var(--red),inset 0 0 0 4px #f5d59766}
+#go:hover:enabled{filter:brightness(1.12)}
+#go:disabled{background:#d2c59d;color:#5f563c;box-shadow:none}
+#more{display:flex;gap:.35em}
+#more button{flex:auto;border:1px solid #a99a76;border-radius:2px;font-size:.94em;padding:.31em .12em}
+#more button:hover:enabled{background:#ebd8a3}
+#status{font:bold .9em/1.35 "Microsoft YaHei";color:var(--red);text-align:center}
+.side{grid-template-columns:minmax(0,1fr) clamp(176px,27vw,248px);grid-template-rows:minmax(0,1fr)}
+.side #panel{display:flex;flex-direction:column;align-items:center;gap:var(--s);padding:calc(var(--s) * 1.5);border-top:none;border-left:1px dashed var(--edge)}
+.side #notes,.side #actions{width:100%}
+.side #notes{flex:1}
+.side #lens{flex:none;width:clamp(72px,24vh,148px);height:clamp(72px,24vh,148px)}
+@media(max-width:650px),(max-height:470px){
+ .english,#grid span{display:none}
+ nav button{padding:.4em .55em}
+ h1{letter-spacing:.04em}
+ #panel{gap:9px;padding:var(--s) 9px}
+ #notes{gap:2px}
+ h2{font-size:1.12em}
+ #clue{padding:2px 5px}
+ #story{line-height:1.36}
+ #go{padding:.54em 0}
+}
+@media(max-width:480px){#rose{display:none}nav button{padding:.41em .28em}}
+@media(prefers-reduced-motion:no-preference){
+ #path path{animation:drift 2s linear infinite}
+ #cells button[data-stamp]:before{animation:ink .23s ease-out}
+ @keyframes drift{to{stroke-dashoffset:-24}}
+ @keyframes ink{from{opacity:.4;transform:translate(-50%,-55%) scale(1.5) rotate(-15deg)}}
+}
+</style>
+</head>
+<body>
+<header>
+<svg id="rose" viewBox="0 0 64 64" aria-hidden="true">
+<g fill="none" stroke="currentColor"><circle cx="32" cy="32" r="24"/><circle cx="32" cy="32" r="21" stroke-width="3" stroke-dasharray="1 3.12"/>
+<path d="M17 17L47 47M17 47L47 17M32 2L38 26L62 32L38 38L32 62L26 38L2 32L26 26Z" fill="#143532"/></g>
+<path d="M32 2V32L26 26ZM62 32H32L38 26ZM32 62V32L38 38ZM2 32H32L26 38Z" fill="currentColor"/>
+<circle cx="32" cy="32" r="4" fill="#bf5338" stroke="#fff3ce"/></svg>
+<div><h1>画中捉迷藏</h1><div class="english">POCKET ATLAS · 96</div></div>
+<nav aria-label="玩法">
+<button id="hide">我藏</button><button id="seek">我找</button><button id="meet">同游</button><button id="crab" hidden>寻蟹</button>
+</nav>
+<button id="grid" title="显示或淡去格线" aria-label="显示格线" aria-pressed="true"><i></i><span>格线</span></button>
+</header>
+<main id="sheet">
+<section id="field" aria-label="画中地图">
+<div id="scale"></div>
+<div id="empty" role="status">正等画卷送来…</div>
+<div id="board" hidden>
+<img id="art" alt="本局原画" draggable="false">
+<div class="axis x"></div><div class="axis y"></div><div class="axis x extra"></div><div class="axis y extra"></div>
+<div id="cells"></div>
+<svg id="path" aria-hidden="true"><path fill="none" stroke="#fff9dc" stroke-width="4" stroke-dasharray="6 6"/><path fill="none" stroke="#a64020" stroke-width="2" stroke-dasharray="6 6"/></svg>
+</div>
+</section>
+<section id="panel">
+<button id="lens" title="点镜筒切换远近" aria-label="切换放大倍率"><canvas id="glass" width="360" height="360"></canvas><span id="where">✦</span></button>
+<div id="notes">
+<div id="heading"><h2 id="title">第 01 幅</h2><button id="shuffle" hidden>换个问题</button></div>
+<div id="story" aria-live="polite">画上有九十六个藏身处。移到格子上，用圆镜看细节。</div>
+<input id="clue" type="text" maxlength="72" aria-label="给对方的谜面" placeholder="留条线索，比如「我能闻到松香」" hidden autocomplete="off">
+</div>
+<div id="actions">
+<div id="status" role="status"></div>
+<button id="go" disabled>等画来</button>
+<div id="more" hidden><button id="swap" hidden>换位</button><button id="keep" hidden>收藏</button></div>
+</div>
+</section>
+</main>
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const art = $('art'), field = $('field'), board = $('board'), clue = $('clue');
+const demo = !window.lilithStage;
+const modes = ['hide','seek','meet','crab'];
+const letters = 'ABCDEFGHIJKL';
+const grid = [], axes = Array.from(document.querySelectorAll('.axis'));
+const cellName = i => letters[i%12]+(1+Math.floor(i/12));
+const cellIndex = s => (Number(s[1])-1)*12+letters.indexOf(s[0].toUpperCase());
+const questions = [
+ '要是住进画里，第一站想去哪儿？',
+ '如果可以在这里开间小店，选哪儿？',
+ '要给十年后的我们埋一封信，藏哪儿？',
+ '如果只剩一张底片，你会拍下哪一格？',
+ '等一场流星雨，你想在哪儿铺毯子？',
+ '如果这里快要下雨，你会去哪里躲雨？',
+ '如果明天从画里醒来，想从哪儿睁眼？'
+];
+const crabs = [[430,463],[690,468],[929,470]];
+const crabCells = crabs.map(([x,y]) => Math.floor(y/100)*12+Math.floor(x/100));
+let previous='', mode = demo?'seek':'hide', phase = 'empty', ticket = 0, imageTicket = 0;
+function remember(){
+ if(demo || phase!=='result' || chosen<0 || peer<0)return;
+ const p=cellName(chosen), q=cellName(peer);
+ previous=(mode==='meet'?'你选了 '+q+'，对方去 '+p:mode==='hide'?'对方藏在 '+p+'，你猜了 '+q:'你藏在 '+q+'，对方猜了 '+p)+'。'+verdict();
+}
+let chosen = -1, peer = -1, note = '', error = '', question = 0, saved = '', focus = -1, closeUp = false;
+let found = [], misses = [], pool = [], cut = 0, solved = 0, hint = false;
+let warningTimer;
+const isCut = () => demo && mode==='seek';
+const picking = () => ['hide','meet','guess','cut','crab'].includes(phase);
+const ready = () => phase!=='empty';
+const busy = () => phase==='waiting' || saved==='收藏中…';
+const trim = s => s.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
+const line = (id,text) => {$(id).textContent=text;};
+const show = (id,on) => {$(id).hidden=!on;};
+if(demo){
+ line('hide','传屏藏');line('seek','找碎片');line('meet','双人游');show('crab',true);
+}
+for(const axis of axes){
+ const x = axis.classList.contains('x');
+ axis.setAttribute('aria-hidden','true');
+ for(let i=0; i<(x?12:8); i++){
+  const span=document.createElement('span');
+  span.textContent=x?letters[i]:i+1;
+  axis.appendChild(span);
+ }
+}
+for(let i=0;i<96;i++){
+ const b=document.createElement('button');
+ b.dataset.cell=cellName(i);
+ b.setAttribute('aria-label',cellName(i));
+ b.tabIndex=i===0?0:-1;
+ b.onpointerenter=b.onfocus=()=>look(i);
+ b.onclick=()=>{
+  if(!picking())return;
+  if(phase==='crab' && found.includes(i))return;
+  chosen=i;
+  error='';
+  if(phase==='crab'){
+   if(crabCells.includes(i)){
+    found.push(i);
+    if(found.length===3)phase='complete';
+   }else if(!misses.includes(i))misses.push(i);
+  }
+  draw();
+ };
+ b.onkeydown=e=>{
+  const d={ArrowLeft:-1,ArrowRight:1,ArrowUp:-12,ArrowDown:12}[e.key];
+  if(!d)return;
+  e.preventDefault();
+  const j=i+d;
+  if(j<0 || j>=96 || Math.abs(j%12-i%12)>1)return;
+  grid[j].focus();
+ };
+ grid.push(b);$('cells').appendChild(b);
+}
+$('cells').onpointerleave=()=>look(chosen);
+$('cells').onfocusout=e=>{if(!$('cells').contains(e.relatedTarget))look(chosen);};
+$('grid').onclick=()=>{
+ const off=field.classList.toggle('bare');
+ $('grid').setAttribute('aria-pressed',String(!off));
+};
+$('lens').onclick=()=>{
+ if(!ready() || phase==='cut')return;
+ closeUp=!closeUp;look(focus);
+};
+function fit(){
+ if(!ready())return;
+ const ratio=art.naturalWidth/art.naturalHeight;
+ $('sheet').classList.toggle('side',ratio<1.07 || innerWidth/innerHeight>ratio+.44);
+ const margin=2*axes[0].offsetHeight+14;
+ const width=Math.max(1,Math.min(field.clientWidth-margin,(field.clientHeight-margin)*ratio));
+ board.style.width=width+'px'; board.style.height=width/ratio+'px';
+ route();
+}
+window.addEventListener('resize',fit);
+function route(){
+ const visible=phase==='result' && chosen!==peer && chosen>=0 && peer>=0;
+ const w=board.clientWidth/12,h=board.clientHeight/8;
+ const point=i=>[(i%12+.5)*w,(Math.floor(i/12)+.5)*h];
+ const [a,b]=point(chosen), [c,d]=point(peer);
+ const x=(a+c)/2,y=(b+d)/2;
+ const v=Math.min(h,Math.hypot(a-c,b-d)/5);
+ const path=visible?'M'+a+' '+b+' Q'+x+' '+(y+(y<h*4?v:-v))+' '+c+' '+d:'';
+ for(const p of $('path').children)p.setAttribute('d',path);
+}
+function look(i){
+ if(!ready())return;
+ focus=i;
+ for(const axis of axes){
+  const n=axis.classList.contains('x')?i%12:Math.floor(i/12);
+  for(let j=0;j<axis.children.length;j++)axis.children[j].classList.toggle('on',j===n);
+ }
+ // The hidden fragment is drawn from the source only. Never expose its label.
+ const cutout=phase==='cut';
+ const target=cutout?peer:i;
+ const ctx=$('glass').getContext('2d'), w=art.naturalWidth, h=art.naturalHeight;
+ ctx.clearRect(0,0,360,360);
+ const marker=mode==='crab' && found.includes(target)?crabs[crabCells.indexOf(target)]:null;
+ const cx=marker?marker[0]*w/1200:target<0?w/2:(target%12+.5)*w/12;
+ const cy=marker?marker[1]*h/800:target<0?h/2:(Math.floor(target/12)+.5)*h/8;
+ const span=target<0?Math.min(w,h)*.8:cutout?Math.min(w/12,h/8):Math.max(w/12,h/8)*(closeUp?1.04:1.78);
+ const r=360/span;
+ ctx.drawImage(art,180-r*cx,180-r*cy,w*r,h*r);
+ if(!cutout && target>=0 && !marker){
+  ctx.beginPath();
+  for(let j=0;j<4;j++){
+   ctx.moveTo(180,0);ctx.lineTo(180,48);ctx.translate(180,180);ctx.rotate(Math.PI/2);ctx.translate(-180,-180);
+  }
+  ctx.strokeStyle='#fffae5';ctx.lineWidth=6;ctx.stroke();
+  ctx.strokeStyle='#572d21';ctx.lineWidth=3;ctx.stroke();ctx.resetTransform();
+ }
+ line('where',cutout?'碎片 '+(cut+1)+'/5':marker?'线蟹':i<0?'观景镜':cellName(i)+(closeUp?' +':''));
+}
+function mark(){
+ const done=phase==='result';
+ for(let i=0;i<96;i++){
+  const b=grid[i],mine=i===chosen,theirs=done && i===peer;
+  b.tabIndex=i===(chosen<0?0:chosen)?0:-1;
+  b.setAttribute('aria-pressed',String(mine));
+  b.setAttribute('aria-disabled',String(!picking()));
+  b.className='';delete b.dataset.stamp;
+  if(mode==='crab'){
+   if(found.includes(i)){b.className='theirs';b.dataset.stamp='蟹';}
+   else if(misses.includes(i))b.className='miss';
+  } else if(mine || theirs){
+   b.className=mine && theirs?'both':mine?'chosen':'theirs';
+   if(done)b.dataset.stamp=mine && theirs?'★':mine?(demo && !isCut()?'乙':'我'):(isCut()?'图':demo?'甲':'她');
+  }else if(phase==='cut' && misses.includes(i))b.className='miss';
+ }
+ route();look(chosen);
+}
+function message(title,body,go,status='',disabled=false){
+ line('title',title);line('story',body);$('story').scrollTop=0;
+ line('go',go);$('go').disabled=disabled;
+ line('status',error||status);show('status',!!(error||status));
+}
+function verdict(){
+ if(isCut() && chosen<0)return '原来藏在这里';
+ if(mode==='meet')return chosen===peer?'我们选了同一站':'两站连成一路';
+ if(chosen===peer)return '就在这一格！';
+ const dx=Math.abs(chosen%12-peer%12),dy=Math.abs(Math.floor(chosen/12)-Math.floor(peer/12));
+ if(Math.max(dx,dy)===1)return '差一点，在隔壁';
+ return '错开了 '+Math.max(dx,dy)+' 格';
+}
+function report(){
+ const me=chosen<0?'':cellName(chosen),other=cellName(peer);
+ if(isCut())return '碎片在 '+other+(me?'，你选了 '+me:'')+'。本册找到 '+solved+' / '+(cut+1)+' 片。';
+ if(demo && mode==='hide')return '甲藏在 '+other+'，乙猜了 '+me+'。\n谜面「'+note+'」';
+ if(demo)return '甲选了 '+other+'，乙选了 '+me+'。\n'+questions[question];
+ if(mode==='hide')return '我藏在 '+me+'，莉莉丝猜了 '+other+'。\n我的线索「'+trim(clue.value)+'」\n莉莉丝「'+note+'」';
+ if(mode==='seek')return '莉莉丝藏在 '+other+'，我猜了 '+me+'。\n她的谜面「'+note+'」';
+ return questions[question]+'\n我去 '+me+'，莉莉丝去 '+other+'。\n莉莉丝「'+note+'」';
+}
+function draw(){
+ const done=phase==='result';
+ const allowKeep=done && !demo && typeof window.lilithStage?.keep==='function';
+ const swap=done && mode!=='meet' && !isCut();
+ for(const id of modes){
+  $(id).disabled=!ready() || busy();
+  $(id).setAttribute('aria-pressed',String(mode===id));
+ }
+ $('lens').disabled=phase==='cut' || !ready();
+ show('clue',phase==='hide');clue.disabled=phase!=='hide';
+ show('shuffle',phase==='meet');
+ show('more',swap || allowKeep || phase==='cut');
+ show('keep',allowKeep);
+ show('swap',swap || phase==='cut');
+ line('keep',saved || '收藏');$('keep').disabled=!!saved && saved!=='再收藏';
+ line('swap',phase==='cut'?'揭晓':demo?'换人藏':'换位');$('swap').disabled=busy();
+ if(!ready()){message('地图还在路上','画上有九十六个藏身处。移到格子上，用圆镜看细节。','等画来','',true);return;}
+ const pin=chosen<0?'':'已选 '+cellName(chosen);
+ switch(phase){
+  case 'hide':
+   message(demo?'甲 · 把自己藏起来':'藏在哪里好呢？',demo?'选一格，再留谜。乙先别偷看。':'选一格，写条线索。莉莉丝只看画和线索。',demo?'封好，换人':'请她来找',pin,chosen<0 || !trim(clue.value));break;
+  case 'seek':
+   message('这回轮到她藏','请莉莉丝挑个藏身处，再顺着她留的谜面，在画里找她。','请她藏好');break;
+  case 'meet':
+   message(demo?'甲 · 悄悄选一站':'各选一站，不计输赢',questions[question],demo?'封好，换人':'看看她选哪儿',pin,chosen<0);break;
+  case 'pass':
+   message('已经封好，请把屏幕交给乙','等甲移开视线，再把这一页翻过来。','乙 · 翻开');break;
+  case 'guess':
+   message(demo?(mode==='meet'?'乙 · 选你想去的地方':'乙 · 读谜找人'):'她藏好了，读读谜面',mode==='meet'?questions[question]:note,mode==='meet'?'对一对':'就猜这里',pin,chosen<0);break;
+  case 'waiting':
+   message('等她落笔…','可以继续看画，点一下圆镜换个远近。','等回信','',true);break;
+  case 'result':
+   message(verdict(),report(),isCut()?(cut===4?'再装一册':'下一片'):mode==='meet'?'下一站':'再来一次',isCut() && cut===4?'全册 '+solved+' / 5':'',busy());break;
+  case 'cut':
+   message('找出镜中的那一小块',misses.length?'划掉了一格。再瞧瞧镜里的颜色和轮廓。':'镜里是画中一格的中心。点画选位置，一片能猜三次。','核对碎片',chosen>=0?pin:'还可猜 '+(3-misses.length)+' 次',chosen<0 || misses.includes(chosen));break;
+  case 'crab':
+   message('三只线蟹出逃了',hint?'有两只把自己折成海鸥，剩下一只在山上。':'点格子找三只藏起来的小螃蟹。移到格子上，用圆镜看个仔细。',hint?'收起提示':'给点提示','找到 '+found.length+' / 3');break;
+  case 'complete':
+   message('三只都到齐了','两只飞在天上，一只爬上山头。移到「蟹」字格，再瞧一眼。','再找一遍');break;
+ }
+ mark();
+}
+// Weight the draw towards visually distinct cells, then sample without replacement.
+function fragments(){
+ const tiny=document.createElement('canvas');
+ tiny.width=144;tiny.height=96;
+ const c=tiny.getContext('2d');
+ c.drawImage(art,0,0,144,96);
+ let pixels;
+ try{pixels=c.getImageData(0,0,144,96).data;}catch{}
+ const deck=grid.map((_,i)=>{
+  let sum=0;
+  if(pixels){
+   for(let a=2;a<10;a++)for(let b=2;b<10;b++){
+    const p=4*((Math.floor(i/12)*12+a)*144+i%12*12+b);
+    for(let k=p;k<p+3;k++)sum+=Math.abs(pixels[k]-pixels[k-4])+Math.abs(pixels[k]-pixels[k-576]);
+   }
+  }
+  return {i,w:(16+sum)*(.3+Math.random())};
+ }).sort((a,b)=>b.w-a.w).slice(0,30);
+ const result=[];
+ for(let i=0;i<5;i++)result.push(deck.splice(Math.floor(Math.random()*deck.length),1)[0].i);
+ return result;
+}
+function start(id,next=false){
+ clearTimeout(warningTimer);ticket++;
+ mode=id;phase=mode;chosen=peer=-1;
+ clue.value=note=error=saved='';hint=false;found=[];misses=[];
+ if(isCut()){
+  if(next && cut<4)cut++;
+  else{cut=solved=0;pool=fragments();}
+  peer=pool[cut];phase='cut';
+ }
+ draw();
+}
+for(const id of modes)$(id).onclick=()=>{
+ if(!ready() || busy() || (mode===id && !['complete','result'].includes(phase)))return;
+ start(id);
+};
+$('shuffle').onclick=()=>{
+ question=(question+1)%questions.length;
+ chosen=-1;error='';draw();
+};
+clue.oninput=()=>{
+ if(phase!=='hide')return;
+ error='';$('go').disabled=chosen<0 || !trim(clue.value);
+ line('status',chosen<0?'':'已选 '+cellName(chosen));
+ show('status',chosen>=0);
+};
+$('swap').onclick=()=>{
+ if(phase==='cut'){chosen=-1;phase='result';draw();return;}
+ if(phase==='result' && !busy())start(demo?'hide':mode==='hide'?'seek':'hide');
+};
+function payload(){
+ const rules='你是莉莉丝，正跟对方在画里捉迷藏。你们看同一幅画，列从左到右 A 到 L，行从上到下 1 到 8，左上 A1，右下 L8。格号看两边的字母和数字。';
+ const state=(previous?'上一轮揭晓了。'+previous+'\n这回，':'')+(mode==='hide'?'对方藏好了，轮到你猜。谜面是「'+trim(clue.value)+'」':mode==='seek'?'你来藏。对方读完你的谜面才会选。':'你们各自悄悄选一处，不分输赢。'+questions[question]);
+ const action=mode==='hide'?'循着谜面猜一格，接着写一句你想说的话。':mode==='seek'?'在画里选一个能认出来的藏身处，接着写一句谜面，留一点画里能找到的细节。首个格号会被封起来，谜面里别再出现格号。':'选一格作你的去处，接着说说你为什么想去那儿。';
+ return {rules,state,moves:[],write:'先写一个格号，空一格，再接一句短话。'+action};
+}
+function parseReply(reply){
+ if(typeof reply?.line!=='string' || reply.line.length>180)return null;
+ const clean=trim(reply.line);
+ const m=clean.match(/^[「“"'【《（(\[\s]*([a-lA-LＡ-Ｌａ-ｌ])\s*([1-8１-８])(?![0-9０-９])[\s.,;:，。；：、·—\-!！?？\]】）)》」”"']*(.+)$/u);
+ if(!m)return null;
+ const coord=(m[1]+m[2]).normalize('NFKC').toUpperCase();
+ const body=m[3].trim();
+ if(!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(body))return null;
+ if(mode==='seek' && /[a-l]\s*[1-8]/i.test(body.normalize('NFKC')))return null;
+ return {index:cellIndex(coord),body};
+}
+async function play(){
+ const before=phase, id=++ticket;
+ let answer;
+ // Reserve the host turn inside the trusted button event, before awaiting anything.
+ try{
+  const request=window.lilithStage.play(payload());
+  phase='waiting';error='';draw();
+  warningTimer=setTimeout(()=>{
+   if(ticket===id && phase==='waiting')line('story','回信还没到。这回合只寄过一次。');
+  },18000);
+  answer=await request;
+ }catch{}
+ if(ticket!==id)return;
+ clearTimeout(warningTimer);
+ const reply=parseReply(answer);
+ if(!reply){
+  phase=before;
+  error=answer?'格号或字条读不清':'没收到回信';
+  draw();return;
+ }
+ peer=reply.index;note=reply.body;
+ phase=mode==='seek'?'guess':'result';remember();
+ draw();
+}
+$('go').onclick=ev=>{
+ if(!ev.isTrusted || $('go').disabled || !ready() || busy())return;
+ if(phase==='complete'){start('crab');return;}
+ if(phase==='crab'){hint=!hint;draw();return;}
+ if(phase==='result'){
+  if(mode==='meet')question=(question+1)%questions.length;
+  start(mode,true);return;
+ }
+ if(phase==='cut'){
+  if(chosen===peer){solved++;phase='result';}
+  else{
+   misses.push(chosen);
+   if(misses.length===3)phase='result';
+   else chosen=-1;
+  }
+  draw();return;
+ }
+ if(phase==='pass'){phase='guess';draw();return;}
+ if(phase==='guess'){phase='result';remember();draw();return;}
+ if(demo){
+  peer=chosen;chosen=-1;note=trim(clue.value);clue.value='';
+  phase='pass';draw();return;
+ }
+ play();
+};
+$('keep').onclick=async ev=>{
+ if(!ev.isTrusted || phase!=='result' || demo || $('keep').disabled)return;
+ const id=ticket;
+ const receipt='画中捉迷藏 · '+verdict()+'\n'+report();
+ let ok=false;
+ try{
+  const request=window.lilithStage.keep(receipt.slice(0,300));
+  saved='收藏中…';error='';draw();
+  const result=await request;
+  ok=result?.ok===true;
+ }catch{}
+ if(id!==ticket)return;
+ saved=ok?'已收藏':'再收藏';error=ok?'':'未确认收藏';
+ draw();
+};
+function openMap(url){
+ if(typeof url!=='string' || !/^data:image\/(png|jpeg|webp);base64,/i.test(url))return;
+ previous='';
+ const id=++imageTicket;
+ ticket++;clearTimeout(warningTimer);
+ phase='empty';saved='';error='';clue.value='';show('board',false);show('empty',true);
+ line('empty','正在铺开画卷…');draw();
+ art.onload=()=>{
+  if(id!==imageTicket || !art.naturalWidth || !art.naturalHeight)return;
+  show('empty',false);show('board',true);
+  start(demo?'seek':'hide');fit();
+ };
+ art.onerror=()=>{
+  if(id!==imageTicket)return;
+  line('empty','这幅画没能打开');
+ };
+ art.src=url;
+}
+window.addEventListener('map-open',e=>openMap(e.detail));
+draw();
+if(demo)openMap('__HUNT_DEMO_URL__');
+})();
+</script>
+</body>
+</html>

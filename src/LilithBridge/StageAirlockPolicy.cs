@@ -147,6 +147,113 @@ internal static class StageAirlockPolicy
     public static string BuildInitBridgeScript() => InitScript(false);
     public static string BuildPublicBridgeScript() => InitScript(true);
 
+    // The published game API has no access to the credentials, the conversation
+    // or the host's grant. A genuine click can fund one asynchronous exchange.
+    // A passive preview returns null. A trial may complete its own play()
+    // promise but is never allowed into the public relay or card book.
+    public static string BuildTrialBridgeScript(string key) =>
+        InitScript(false, Guid.TryParseExact(key, "N", out _) ? key : "");
+    public static string BuildInteractiveBridgeScript(string key) =>
+        InitScript(true, Guid.TryParseExact(key, "N", out _) ? key : "");
+
+    private const string GameScript = @"
+const {play,cards,keep,discard,shade} = (function(proof){
+  const bridge=window.chrome.webview, send=bridge.postMessage.bind(bridge),
+      clock=performance.now.bind(performance), pack=JSON.stringify, later=window.setTimeout.bind(window);
+  let until=-1, count=0, pending=null, opening=null, bookClick=null;
+  function finish(id,answer){
+    if(!pending || pending.id!==id)return;
+    const done=pending.resolve;pending=null;done(answer);
+  }
+  window.addEventListener('click',e=>{
+    if(e.isTrusted && window===window.top && !document.hidden && !pending){
+      until=clock()+1200;
+      bookClick=e;
+    }
+  }, true);
+  bridge.addEventListener('message',e=>{
+    const a=e.data;
+    if(a && a.kind==='play_result')finish(a.id,a.answer || null);
+  });
+  // A throw may still be in flight when the normal click window
+  // closes. Only a real click, while it is being dispatched, can
+  // reserve a pending turn. No additional click or automatic retry.
+  const P=Promise, then=Function.prototype.call.bind(P.prototype.then);
+  function play(card){
+    const flying=card instanceof P;
+    if(clock()>until || pending || document.hidden || flying && (!bookClick || !bookClick.eventPhase))
+      return P.resolve(null);
+    until=-1;bookClick=null;
+    const id=++count, by=clock()+8000;
+    return new P(resolve=>{
+      pending={id,resolve,sent:false};
+      function submit(input){
+        if(!pending || pending.id!==id || pending.sent)return;
+        if(document.hidden || flying && clock()>by)return finish(id,null);
+        pending.sent=true;
+        try{
+          const {rules,state,moves=[],write=''}=input;
+          const raw=pack([rules,state,moves,write]);
+          if(!raw || raw.length>2304)return finish(id,null);
+          send('!play:'+proof+':'+id+':'+raw);
+          later(()=>finish(id,null),95000);
+        }catch(_){finish(id,null);}
+      }
+      if(!flying){submit(card || {});return;}
+      then(card,value=>submit(value || {}),()=>finish(id,null));
+      later(()=>{if(pending && pending.id===id && !pending.sent)finish(id,null);},8000);
+    });
+  }
+  const none=()=>({ok:false,cards:[]});
+  function finishBook(id,result){
+    if(!opening || opening.id!==id)return;
+    const done=opening.resolve;opening=null;done(result || none());
+  }
+  bridge.addEventListener('message',e=>{
+    const a=e.data;
+    if(a && a.kind==='cards_result')finishBook(a.id,a.result);
+  });
+  function book(op,value){
+    if(opening || document.hidden || window!==window.top || typeof value!=='string' || value.length>1024)
+      return Promise.resolve(none());
+    if(op!=='cards'){
+      if(!bookClick || bookClick.eventPhase===0 || clock()>until)return Promise.resolve(none());
+      until=-1;bookClick=null;
+    }
+    const id=++count;
+    return new Promise(resolve=>{
+      opening={id,resolve};
+      try{
+        const raw=pack([op,value]);
+        if(!raw || raw.length>4096)return finishBook(id,null);
+        send('!book:'+proof+':'+id+':'+raw);
+        later(()=>finishBook(id,null),5000);
+      }catch(_){finishBook(id,null);}
+    });
+  }
+  let contact=null;
+  for(const event of ['click','pointerup','keyup','keydown']){
+    window.addEventListener(event,e=>{
+      if(e.isTrusted && window===window.top && !document.hidden)contact=e;
+    },true);
+  }
+  function shade(item){
+    if(!contact || !contact.eventPhase || document.hidden || !item)return false;
+    contact=null;
+    try {
+      const raw=pack([item.kind,item.x,item.y,item.veil]);
+      if(typeof raw!=='string' || raw.length>9100)return false;
+      send('!sun:'+proof+':'+raw);
+      return true;
+    } catch(_){return false;}
+  }
+  bridge.addEventListener('message',e=>{
+    const a=e.data;
+    if(a && a.kind==='sunlight' && typeof window.__sunlight==='function')window.__sunlight(a.frame);
+  });
+  return {play,shade, cards:(offset=0)=>book('cards',String(offset)), keep:text=>book('keep',text), discard:id=>book('discard',id)};
+})('KEY');
+";
     // A public single-file work can emit a generic event while revealing a random
     // result. Compare short rendered text around a real click in that document.
     // Never monitor the desktop, form edits, worker checks or private trial frames.
@@ -189,7 +296,7 @@ window.addEventListener('click',function(e){
   }catch(_){}
 },true);";
 
-    private static string InitScript(bool publicStage)
+    private static string InitScript(bool publicStage, string gameKey = "")
     {
         string escapedCsp = StrictCsp.Replace("\\", "\\\\").Replace("\"", "\\\"");
         return
@@ -209,9 +316,11 @@ window.addEventListener('click',function(e){
             "    if (s.length <= 1024 && window.chrome && window.chrome.webview) window.chrome.webview.postMessage(s);" +
             "  }catch(_){}" +
             "}" +
+            (gameKey.Length == 32 ? GameScript.Replace("KEY", gameKey) : "const play=()=>Promise.resolve(null);") +
             (publicStage ? PublicChanges : "") +
             "var lastResizeAt = 0;" +
-            "window.lilithStage = Object.freeze({" +
+            "window.lilithStage = Object.freeze({play:play," +
+            (publicStage && gameKey.Length == 32 ? "cards,keep,discard,shade," : "") +
             "  emit: function(event, detail){" +
             (publicStage ? "emitSeq++;" : "") +
             "    post({ kind: 'stage_event', event: String(event || '').slice(0, 80), detail: detail == null ? '' : String(detail).slice(0, 600) });" +

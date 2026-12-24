@@ -41,7 +41,7 @@ internal sealed partial class DeepSeekClient
   omissions=p.Omissions.Select(o=>new{archive_id=o.Id,reason=o.Reason}),omissions_not_listed=p.OmissionsNotListed,next_cursor=p.NextCursor,
   scope="旧档记录可参与判断；交付不明不等于不可读，也不等于已完整显示。保留提交/回复接收/seed证据；说过、原作、事后叙述和实际事件须分别理解。缺项不抹除邻项，不扩大引用/修订权限。",
   continuation="仅确有需要时用archive_cursor翻页，或archive_id与archive_offset读长项后续；已有材料足够可直接回答。缺失/撤回项勿反复重试。",
-  used_calls=request.ReviewCalls,remaining_calls=Math.Max(0,ReviewContext.MaxCallsPerTurn-request.ReviewCalls),
+  used_calls=request.ReviewCalls,remaining_calls=Math.Max(0,request.ReadLimit - request.ReviewCalls),
   can_continue=request.CanStartReviewRead&&(p.NextCursor.Length>0||p.Records.Concat(p.RelatedContext??Array.Empty<LegacyArchiveView>()).Any(r=>r.NextOffset!=null))});
  private static ReviewToolOutcome FitLegacyArchive(BridgeConfig config,DialogueRequest request,ReviewToolArgs args,MemoryStore owner,
   Dictionary<string,object> payload,List<object> messages,string callId,ReviewToolOutcome original,NativeReadReceipts receipts)
@@ -61,6 +61,6 @@ internal sealed partial class DeepSeekClient
   // adapted hard gate remains authoritative; never hide this as a missing source.
   return ReviewProcess.Empty("unavailable","surrounding_request_budget") with {Json=ReviewContext.Serialize(new{
    mode="archive",status="unavailable",reason="surrounding_request_budget",records=Array.Empty<object>(),
-   omitted_records=packet.Matched,remaining_calls=Math.Max(0,ReviewContext.MaxCallsPerTurn-request.ReviewCalls),can_continue=false})};
+   omitted_records=packet.Matched,remaining_calls=Math.Max(0,request.ReadLimit - request.ReviewCalls),can_continue=false})};
  }
 }

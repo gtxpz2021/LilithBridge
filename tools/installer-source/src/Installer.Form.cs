@@ -97,7 +97,7 @@ namespace LilithSetup
                 case "NeedsLoaderConfiguration": title = "游戏加载器配置需要调整"; next = "现有加载器未启用或目标不正确。请保留现有配置，并按加载器说明调整；不确定时可反馈检查代码。"; break;
                 case "ConfirmedIncompatible": title = "当前游戏或加载器缺少插件所需的运行条件"; next = "先不要覆盖现有文件。请保留下方检查详情反馈，以便确认需要调整的组件。"; break;
                 case "NeedsHostReview": title = "暂时无法确认游戏类型"; next = "请选择《不/存在的莉莉丝》的安装目录。若目录正确，请保留检查代码反馈。"; break;
-                case "Il2CppRequiresLegacyInstaller": title = "当前游戏仍是 IL2CPP 版本"; next = "本包（v0.5.2-beta）只支持更新后的 Mono 版本：请继续使用 v0.5.1 安装器，或等 Steam 把游戏更新为 Mono 后再运行本安装器。本次不会安装或替换任何文件。"; break;
+                case "Il2CppRequiresLegacyInstaller": title = "当前游戏仍是 IL2CPP 版本"; next = "本包（v0.5.3-beta）只支持更新后的 Mono 版本：请继续使用 v0.5.1 安装器，或等 Steam 把游戏更新为 Mono 后再运行本安装器。本次不会安装或替换任何文件。"; break;
                 case "MonoReady":
                     title = "Mono 运行时与插件静态检查通过";
                     if (host.LoaderState == "NeedsSwitch") next = "将备份旧 BepInEx 6 IL2CPP 加载器与旧插件，并安装 BepInEx 5 Mono 加载器（其他模组/配置/数据保留）。请核对下方改动后点“安装并打开配置”。";

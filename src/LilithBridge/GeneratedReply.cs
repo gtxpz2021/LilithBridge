@@ -64,6 +64,10 @@ internal sealed class GeneratedReplyMetadata
     public StreamAppearanceEvidence[]? StreamAppearanceImports {get;set;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public PresenterEffectsReceipt? PresenterEffects {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ModelReceipt? Model { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AnswerConditions? Conditions { get; set; }
     public GeneratedReplyMetadata Copy() => JsonSerializer.Deserialize<GeneratedReplyMetadata>(JsonSerializer.Serialize(this))!;
 }
 
@@ -71,19 +75,29 @@ internal sealed class GeneratedReplySnapshot
 {
     private readonly GeneratedReplyMetadata _metadata;
     private string? _logicalOwnerKey;
+    private string? _publicExpressionIdentity;
     internal GeneratedReplySnapshot(GeneratedReplyMetadata metadata, string body,GeneratedReplySnapshot? finalProgress=null)
+        : this(metadata, body, finalProgress, takeOwnership: false) { }
+    // Only for a private deserialized record or another immutable storage view.
+    // A public metadata getter still returns a detached, writable copy.
+    internal static GeneratedReplySnapshot FromStorage(GeneratedReplyMetadata metadata, string body, GeneratedReplySnapshot? linked)
+        => new(metadata, body, linked, takeOwnership: true);
+    private GeneratedReplySnapshot(GeneratedReplyMetadata metadata, string body, GeneratedReplySnapshot? finalProgress, bool takeOwnership)
     {
-        _metadata = metadata.Copy(); Body = body;
+        _metadata = takeOwnership ? metadata : metadata.Copy(); Body = body;
         FinalProgress=finalProgress;
         VersionFingerprint = finalProgress==null?MemoryStore.SemanticTextHash(JsonSerializer.Serialize(_metadata)):
             MemoryStore.SemanticTextHash(JsonSerializer.Serialize(new{metadata=_metadata,linked_progress_version=finalProgress.VersionFingerprint}));
     }
     internal GeneratedReplySnapshot? FinalProgress {get;}
     internal GeneratedReplyMetadata ReadMetadata => _metadata;
+    internal string PublicExpressionIdentity => _publicExpressionIdentity ??= MemoryStore.ComputePublicExpressionIdentity(this);
     public GeneratedReplyMetadata Metadata => _metadata.Copy();
     public string Key => _metadata.Key;
     public string Body { get; }
     public string BodyText => Body;
+    private ISet<string>? _matchingTokens;
+    internal ISet<string> MatchingTokens => _matchingTokens ??= MemorySemantics.MatchingTokens(Body);
     public string Text => Body;
     public string BodyHash => _metadata.BodyHash;
     public string RequestId => _metadata.RequestId;

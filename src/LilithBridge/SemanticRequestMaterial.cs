@@ -92,6 +92,7 @@ internal sealed class SemanticRequestMaterial
             if(reason=="materials_rebased")_lastRebasedBoundary=owner.HttpAttempts;
         }
         Current=material;
+        owner.BindFirstLook(Result,material.Trace);
         owner.ReplaceSuppliedReflections(material.RecallSources);
         owner.MethodMaterialRevision++;
         owner.MethodRuntimeSources=(material.MethodRuntimeSources??Array.Empty<MemoryTurn>()).Select(t=>t.Copy()).ToArray();

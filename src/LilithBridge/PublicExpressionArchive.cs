@@ -33,6 +33,12 @@ internal sealed partial class DialogueRequest
     internal string PublicExpressionCarryText { get; set; } = "";
     internal bool PublicExpressionCarryTracked { get; set; } = true;
     internal bool PublicExpressionExternalPermissionSupplied { get; set; }
+    // Only suppress a second rendering when this exact request still carries
+    // the independently guarded recovery text. Never compare by wording alone.
+    internal IReadOnlyList<GeneratedReplySnapshot>? CarriedExpressionsIn(string extra)
+        => PublicExpressionCarrySources.Length > 0 && PublicExpressionCarryText.Length > 0
+            && extra.EndsWith(PublicExpressionCarryText, StringComparison.Ordinal)
+            ? PublicExpressionCarrySources : null;
     internal bool PublicExpressionExtraContextTracked(string text)
     {
         if (!PublicExpressionCarryTracked) return false;

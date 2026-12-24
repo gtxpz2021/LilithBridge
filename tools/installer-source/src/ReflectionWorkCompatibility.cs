@@ -65,7 +65,7 @@ namespace LilithSetup
                 || imageHash == "9a5c6c8056dcdfafe807824dbb77dcd233a1291ad968e26b213070d406cff674"
                 || imageHash == "7f44b518339f2449909092b3696deba67f34a0fc1bb2361b25328e541a52c090"
                 // v0.5.1-beta 3cc476c9 is the explicit previous target now that
-                // v0.5.2-beta 5703512a is CurrentWorkReader; keep rollback readable.
+                // v0.5.2-beta 5703512a remains a known window reader.
                 || imageHash == "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a"
                 // v0.5.1-mono rescue build (mono port of v0.5.1-beta; same Work envelope as 3cc476c9/5703512a).
                 || imageHash == "3e71a93de2dcea688fca6fbd8e0ba61067f8106d724f636ad167679a9d0fe5fa"
@@ -73,22 +73,14 @@ namespace LilithSetup
                 || IsCurrentWorkReader(imageHash);
         }
 
-        // This exact image keeps the receipt byte for byte and does not use the
-        // strict schema below as an install gate. Older images still do.
-        // v0.5.2-beta 5703512a...: Mono-runtime port + readonly_tool_batch image
-        // fix; Work/receipt envelope remains readable by this image. Installer
-        // hashes and preserves it. v0.5.1-beta 3cc476c9 remains explicitly
-        // supported above and in the receipt lists below for rollback.
-        internal const string CurrentWorkReader = "5703512a6a89261848e79d31253c39dc9e2b2ba81f2ccc7b1f829e1ad5056491";
-        // Rollback/upgrade reader set: v0.5.2-beta 5703512a, released v0.5.1-beta 3cc476c9, and the
-        // v0.5.1-mono rescue build 3e71a93 (mono port of v0.5.1-beta, installed by the rescue path on
-        // the real machine). All three share the same persisted Work/receipt envelope and readers, so
-        // they take the same fast path in Check and the same supports/receipt lists. This keeps
-        // v0.5.2 -> v0.5.1 rollback and rescue-state -> v0.5.2 upgrade/rollback readable without
-        // strict-parsing historical Work receipts.
+        // v0.5.3 retains the v4 reflection window reader and its recovery
+        // policy. Preserve its bytes; only the product can settle a pending pass.
+        // This pin is intentionally independent of the build profile.
+        internal const string CurrentWorkReader = "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334";
         internal static bool IsCurrentWorkReader(string imageHash)
         {
             return imageHash == CurrentWorkReader
+                || imageHash == "5703512a6a89261848e79d31253c39dc9e2b2ba81f2ccc7b1f829e1ad5056491"
                 || imageHash == "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a"
                 || imageHash == "3e71a93de2dcea688fca6fbd8e0ba61067f8106d724f636ad167679a9d0fe5fa";
         }

@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一起晒蓝</title>
+<style>
+*{box-sizing:border-box}
+:root{font:14px "Microsoft YaHei UI","PingFang SC",sans-serif;color:#29445a;background:#eadbbf}
+body{margin:0;min-height:100vh;display:grid;align-content:center;justify-items:center;user-select:none;background:linear-gradient(114deg,#5b676338 2%,transparent 19% 64%,#736d6030 65% 69%,transparent 70%),linear-gradient(172deg,#e8dbbf,#fff3d8 48%,#ecdbbc)}
+#wood,#bough{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#bough{filter:blur(5px);opacity:.19;fill:#575e48}
+main{position:relative;width:min(calc(100vw - 32px),max(315px,calc(149vh - 305px)),720px);padding:6px 0}
+header,nav,button,.sun{display:flex;align-items:center}
+header{height:48px;gap:14px;margin-bottom:9px}
+h1{font:bold 21px SimSun,serif;letter-spacing:.11em;margin:0}
+.sun{gap:7px}
+#time{font-size:13px;font-variant-numeric:tabular-nums}
+button{background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;justify-content:center;touch-action:none;-webkit-tap-highlight-color:transparent}
+button:focus-visible,#sheet:focus-visible{outline:2px solid #30628c;outline-offset:2px}
+#eye{margin-left:auto;gap:6px;background:#fff9e6a8;box-shadow:0 1px 3px #84663e38;border-radius:18px;font-size:13px;padding:7px 11px}
+#eye:hover{background:#fffbeb}
+#sheet{touch-action:none;position:relative;aspect-ratio:1052/706;background:#fbf7e5;box-shadow:0 1px 1px #967a58,1px 4px 6px #48331528,6px 13px 24px #4e3b2426}
+#paper,#shadow,#pending{position:absolute;width:100%;height:100%;pointer-events:none}
+#shadow{filter:none}
+#pending{opacity:.7}
+#clip{pointer-events:none;position:absolute;width:6%;top:-3%;left:80%;transform:rotate(12deg);filter:drop-shadow(1px 1px 1px #45342a77)}
+#hint{font-size:13px;letter-spacing:.04em;text-align:center;line-height:1.6;margin:18px 0 5px}
+#wait{position:absolute;inset:0;display:grid;place-items:center;color:#777058;letter-spacing:.14em}
+[hidden]{display:none!important}
+nav{justify-content:center;gap:clamp(4px,2.7vw,28px)}
+nav button{position:relative;flex-direction:column;gap:2px;width:clamp(52px,10vw,76px);font-size:13px;height:78px}
+nav svg{width:100%;height:52px;overflow:visible;filter:drop-shadow(0 1px .25px #69584094) drop-shadow(1px 3px 2px #60461a40);transition:transform .16s}
+nav button[aria-pressed=true] svg,nav button:hover:not(:disabled) svg{transform:translateY(-5px) rotate(-6deg)}
+nav button[aria-pressed=true] span{background:#30536c;color:#fff8e3}
+nav span{padding:1px 8px;border-radius:15px}
+#remove svg{width:29px;filter:none}
+#remove{border-left:1px solid #856d4e40;height:62px;padding-left:12px;width:66px}
+button:disabled{opacity:.4;cursor:default}
+@media(max-width:510px){main{width:calc(100vw - 24px)}header{gap:7px;margin-bottom:15px}.sun{gap:3px}h1{font-size:18px}#eye{padding:7px 9px}#time,#hint,#eye{font-size:12px}#hint{margin:20px 0 10px}nav{gap:1vw}nav button{width:17vw}#remove{width:17vw;padding-left:4px}nav span{padding:1px 4px}}
+@media(prefers-reduced-motion:reduce){nav svg{transition:none}}
+</style>
+<canvas id="wood"></canvas>
+<svg id="bough" viewBox="0 0 760 620" preserveAspectRatio="none">
+<defs><path id="leaf" d="M0 0 Q21 -27 86 -20 Q51 9 0 0"/></defs>
+<g id="branch"><path d="M-10 24 Q103 86 145 251 Q81 80 -10 34"/>
+<use href="#leaf" transform="translate(28 50) rotate(-11)"/><use href="#leaf" transform="translate(39 58) rotate(108) scale(1.4)"/>
+<use href="#leaf" transform="translate(56 72) rotate(75)"/><use href="#leaf" transform="translate(82 96) rotate(6) scale(1.4)"/>
+<use href="#leaf" transform="translate(99 123) rotate(109) scale(1.8)"/><use href="#leaf" transform="translate(119 165) rotate(38)"/>
+<use href="#leaf" transform="translate(135 218) rotate(90) scale(1.5)"/></g>
+<use href="#branch" transform="translate(770 580) rotate(169) scale(1.1)"/>
+<use href="#branch" transform="translate(784 88) rotate(79) scale(-1 1)"/>
+</svg>
+<main>
+<header>
+<div class="sun"><svg width="26" height="26" viewBox="0 0 32 32" fill="none" stroke-linecap="round" stroke="#ad6732" stroke-width="1.7"><path d="M2 21h28M6 25h20M12 29h8M16 3v4M7 6l2 3M1 13l4 1M25 6l-2 3M31 13l-4 1"/><path d="M8 20a8 8 0 1116 0" fill="#efb752"/></svg><h1>一起晒蓝</h1></div>
+<div id="time"></div>
+<button id="eye" disabled><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>只看纸面</span></button>
+</header>
+<div id="sheet" tabindex="0" aria-label="晒印纸，选好小物后可用方向键移动，回车放下">
+<canvas id="paper" width="1052" height="706"></canvas>
+<canvas id="shadow" width="1052" height="706"></canvas>
+<canvas id="pending" width="1052" height="706"></canvas>
+<svg id="clip" viewBox="0 0 36 76"><path id="wire" fill="none" stroke="#8b6c44" stroke-width="3" stroke-linecap="round" d="M5 15V55a11 11 0 0 0 22 0V11a7 7 0 0 0-14 0v36a3 3 0 0 0 6 0V16"/><use href="#wire" transform="translate(-.9 -.7)" style="filter:brightness(1.8)"/></svg>
+<div id="wait">等一张晒印纸</div>
+</div>
+<div id="hint" role="status"></div>
+<nav aria-label="挑一件小物"><button id="remove" disabled><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"><path d="M5 21v5h22v-5M16 20V5m-7 7 7-7 7 7"/></svg><span>拿开</span></button></nav>
+</main>
+<script>
+(()=>{
+'use strict';
+const $=s=>document.querySelector(s);
+const wood=$('#wood');wood.width=900;wood.height=700;
+const wc=wood.getContext('2d'),grain=wc.createImageData(900,700);
+let seed=33;
+for(let i=0;i<630000;i++){
+ const a=i%900,b=i/900|0;
+ grain.data[i*4]=86;grain.data[i*4+1]=57;grain.data[i*4+2]=21;
+ grain.data[i*4+3]=((seed=Math.imul(16807,seed)>>>0)%23)+4*Math.sin(2*b+.002*a+Math.sin(a*.014+b*.1))+2*Math.cos(b*.6+.009*a);
+}
+wc.putImageData(grain,0,0);
+function print(blue){
+const w=120,h=75;
+const S=8,M=46,W=w*S+2*M,H=h*S+2*M+14;
+const paper=new OffscreenCanvas(W,H),pen=paper.getContext('2d'),out=pen.createImageData(W,H),d=out.data;
+let seed=8093;
+const rnd=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
+const mix=(a,b,t)=>a+(b-a)*t;
+const f=(x,y)=>Number(blue[Math.max(0,Math.min(w-1,x))+w*Math.max(0,Math.min(h-1,y))])/9;
+const clamp=t=>Math.min(1,Math.max(0,t));
+const c=[[251,247,229],[172,207,213],[49,133,171],[12,74,140],[9,38,93]];
+const sm=t=>t*t*(3-2*t);
+for(let Y=0,q=0;Y<H;Y++)for(let X=0;X<W;X++){
+ const a=X-M,b=Y-M,r=rnd(),g=(r-.5)*14+(rnd()-.5)*8;
+ const x=(a+r*.85+.54*Math.sin(.15*b))/S-.5,y=(b+rnd()*.8+.65*Math.cos(.17*a))/S-.5;
+ const u=Math.floor(x),v=Math.floor(y),fx=sm(x-u),fy=sm(y-v);
+ const ink=mix(mix(f(u,v),f(u+1,v),fx),mix(f(u,v+1),f(u+1,v+1),fx),fy);
+ const edge=Math.min(a+1.6*Math.sin(.12*b),w*S-a+1.7*Math.sin(.22*b),b+Math.sin(.2*a),h*S-b+1.2*Math.sin(.14*a))
+            +2.4*Math.sin(.037*a+.03*b)+r*3;
+ const t=4*clamp(clamp((edge+2)/4)*ink*(.98+.026*Math.cos(.017*a+.005*b)+.02*Math.sin(.049*b)+.055*(rnd()-.5)));
+ const j=Math.min(3,Math.floor(t));
+ for(let k=0;k<3;k++)d[q++]=mix(c[j][k],c[j+1][k],t-j)+g;
+ d[q++]=255;
+}
+pen.putImageData(out,0,0);return paper;
+}
+const sheet=$('#sheet'), eye=$('#eye'), remove=$('#remove'), hint=$('#hint'), paper=$('#paper').getContext('2d'), shadow=$('#shadow').getContext('2d'), preview=$('#pending').getContext('2d');
+const designs={
+ ginkgo:['银杏','#e4a128',
+ 'M48 61Q49 76 35 92Q32 95 35 97Q38 98 40 94Q53 77 53 62Q64 56 81 52Q90 50 93 42Q96 40 93 35Q95 28 89 27Q89 20 82 21Q80 13 74 15Q72 9 65 12Q59 7 55 12L49 32L48 10Q42 5 36 11Q30 7 26 16Q18 15 17 23Q10 22 11 30Q3 31 7 38Q3 44 11 47Q26 51 48 61Z',
+ '<path d="M50 59Q37 43 12 36M50 59Q33 39 22 23M50 59Q39 34 33 17M50 59L42 17M50 59Q53 37 62 18M50 59Q60 34 74 22M50 59Q68 38 85 31M50 59Q70 46 86 43" stroke="#ffda6e" fill="none" stroke-width="2.4"/>'],
+ key:['钥匙','#ad663c',
+ 'M39 53L65 27L61 23L77 7L83 13L77 19L82 24L88 18L95 25L79 41L74 36L48 62A22 22 0 1 1 39 53ZM26 65A9 9 0 1 0 35 76A9 9 0 0 0 26 65Z',
+ '<path d="M41 56L67 30M63 41L56 34M49 55L43 49" stroke="#ffd788" stroke-width="3"/><circle cx="29" cy="73" r="16" fill="none" stroke="#e8a653" stroke-width="3"/>'],
+ whale:['鲸','#306c93',
+ 'M5 52C7 32 35 23 55 38C68 48 74 55 82 48Q67 47 69 29Q80 29 85 36Q89 24 99 24Q99 39 91 44C85 62 72 70 51 72Q43 84 30 80L34 72Q5 70 5 52Z M26 24Q21 8 11 16Q12 21 26 24ZM30 23Q31 6 40 11Q44 16 30 23Z',
+ '<path d="M6 55Q24 66 50 58Q42 66 35 71Q14 70 6 55" fill="#b9e4dc"/><circle cx="22" cy="48" r="3.5" fill="#fff5d9"/><path d="M31 77Q46 76 50 59" stroke="#80b3bd" stroke-width="3" fill="none"/>'],
+ plane:['纸飞机','#cf6452',
+ 'M3 38L97 12L66 86L47 63L31 77L29 51Z',
+ '<path d="M29 51L96 13L40 55L31 77Z" fill="#933e39"/><path d="M3 38L97 12L29 51Z" fill="#ffb984"/><path d="M40 55L96 13L66 86Z" fill="#e77d65"/><path d="M40 55L95 14" stroke="#ffe2bb" stroke-width="2"/>']
+};
+const buttons={},path={},stamp=new OffscreenCanvas(200,200),sc=stamp.getContext('2d',{willReadFrequently:true}),masks={};
+for(const [k,[name,color,d,detail]] of Object.entries(designs)){
+ const b=document.createElement('button');
+ b.innerHTML='<svg viewBox="0 0 100 100" aria-hidden="true"><path d="'+d+'" fill="'+color+'" fill-rule="evenodd" stroke="#fff9e9" stroke-linejoin="round" stroke-width="7" paint-order="stroke"/>'+detail+'</svg><span>'+name+'</span>';
+ remove.before(b);buttons[k]=b;b.disabled=true;
+ path[k]=new Path2D(d);
+ sc.clearRect(0,0,200,200);sc.save();sc.scale(2,2);sc.fill(path[k],'evenodd');sc.restore();
+ const alpha=sc.getImageData(0,0,200,200).data;
+ masks[k]=Array.from({length:625},(_,i)=>{
+   let sum=0;
+   for(let y=0;y<8;y++)for(let x=0;x<8;x++)sum+=alpha[4*((8*Math.floor(i/25)+y)*200+8*(i%25)+x)+3];
+   return String(Math.round(sum*9/(64*255)));
+ });
+}
+function veil(k,x,y){
+ const v=Array(9000).fill('0');
+ for(let j=0;j<25;j++)for(let i=0;i<25;i++){
+   let a=x+i-12,b=y+j-12;
+   if(a>=0&&a<120&&b>=0&&b<75)v[b*120+a]=masks[k][j*25+i];
+ }
+ return v.join('');
+}
+let f=null, show=true, selected='', drag=null, waiting=false, cursor=null;
+const editable=()=>f&&!f.fixed&&!waiting;
+function info(){
+ if(!f)return;
+ $('#time').textContent=(f.fixed?'已定影 · ':'已晒 ')+duration(f.elapsed);
+ $('#time').title='从白到深蓝需 '+duration(f.period)+'，她的剪影已放了 '+duration(f.since);
+ eye.disabled=!!f.fixed;eye.hidden=!!f.fixed;
+ eye.querySelector('span').textContent=show?'只看纸面':'看影子';
+ $('#shadow').hidden=!show||f.fixed;
+ for(const [k,b] of Object.entries(buttons)){
+   b.disabled=!editable();b.setAttribute('aria-pressed',String(k===selected));
+ }
+ remove.disabled=!editable()||!f.kind;
+ $('nav').hidden=!!f.fixed;
+ sheet.style.cursor=editable()&&(selected||f.kind)?'crosshair':'default';
+ const msg=f.fixed?'这张纸已经定影了。':waiting?'等纸面更新…':
+ selected?'把'+designs[selected][0]+'放到纸上，晒过的蓝会留下。':
+ f.kind?'你的'+designs[f.kind][0]+'在遮光。点别处移动，或换一件。':
+ '挑一件小物，点在纸上遮光。晒过的蓝会留下。';
+ if(hint.textContent!==msg)hint.textContent=msg;
+}
+function duration(s){
+ s=Math.floor(s);return (s>=60?Math.floor(s/60)+'分':'')+(s%60||!s?s%60+'秒':'');
+}
+const field=new OffscreenCanvas(120,75),ctx=field.getContext('2d');
+function tint(map,r,g,b,opacity){
+ if(!map)return;
+ const pixels=ctx.createImageData(120,75),a=pixels.data;
+ for(let i=0;i<9000;i++){
+  a[4*i]=r;a[4*i+1]=g;a[4*i+2]=b;a[4*i+3]=opacity*map[i]/9;
+ }
+ ctx.putImageData(pixels,0,0);
+ shadow.drawImage(field,46,46,960,600);
+}
+window.__sunlight=frame=>{
+ if(!frame||typeof frame.blue!=='string'||frame.blue.length!==9000)return;
+ const prev=f;
+ f=frame;waiting=false;$('#wait').hidden=true;
+ if(f.fixed||prev?.fixed){selected='';drag=null;ghost(null);show=!f.fixed}
+ if(!prev||f.blue!==prev.blue)paper.drawImage(print(f.blue),0,0);
+ if(!prev||prev.shade!==f.shade||prev.kind!==f.kind||prev.x!==f.x||prev.y!==f.y||prev.veil!==f.veil||prev.fixed!==f.fixed){
+   shadow.clearRect(0,0,1052,706);
+   if(!f.fixed){
+     tint(f.shade,25,42,71,73);
+     if(f.veil&&buttons[f.kind]){
+       tint(f.veil,18,30,48,125);
+       shadow.save();shadow.beginPath();shadow.rect(46,46,960,600);shadow.clip();
+       shadow.translate(46+8*(f.x-12),46+8*(f.y-12));shadow.scale(2,2);
+       shadow.globalAlpha=.94;
+       for(const el of buttons[f.kind].querySelectorAll('svg > *')){
+         const attr=n=>el.getAttribute(n);
+         const shape=el.tagName==='path'?new Path2D(attr('d')):new Path2D();
+         if(el.tagName==='circle')shape.arc(+attr('cx'),+attr('cy'),+attr('r'),0,2*Math.PI);
+         if(attr('fill')&&attr('fill')!=='none'){
+            shadow.fillStyle=attr('fill');shadow.fill(shape,'evenodd');
+         }
+         if(attr('stroke')&&el!==el.parentNode.firstElementChild){
+           shadow.strokeStyle=attr('stroke');shadow.lineWidth=+attr('stroke-width');shadow.stroke(shape);
+         }
+       }
+       shadow.restore();
+     }
+   }
+ }
+ info();
+};
+function position(e){
+ const box=sheet.getBoundingClientRect(),a=((e.clientX-box.left)*1052/box.width-46)/8,b=((e.clientY-box.top)*706/box.height-46)/8;
+ return a>=0&&b>=0&&a<120&&b<75?{x:Math.floor(a),y:Math.floor(b)}:null;
+}
+function ghost(p,k=selected||f?.kind){
+ preview.clearRect(0,0,1052,706);cursor=p;
+ if(!k||!p)return;
+ preview.save();preview.beginPath();preview.rect(46,46,960,600);preview.clip();
+ preview.translate(46+8*(p.x-12),46+8*(p.y-12));preview.scale(2,2);
+ preview.fillStyle='#ffc666';preview.fill(path[k],'evenodd');preview.strokeStyle='#fff8da';preview.lineWidth=1;preview.stroke(path[k]);preview.restore();
+}
+function send(e,k,p){
+ if(!e.isTrusted||!editable()||!p)return;
+ ghost(null);
+ const payload={kind:k,...p,veil:k?veil(k,p.x,p.y):''};
+ waiting=true;selected='';show=true;info();
+ try{if(window.lilithStage.shade(payload)===true)return}catch{}
+ waiting=false;info();hint.textContent='这次没放成，请稍后再试。';
+}
+function choose(k){
+ if(!editable())return;
+ selected=selected===k?'':k;show=true;ghost(null);info();
+}
+eye.onclick=()=>{show=!show;ghost(null);info()};
+remove.onclick=e=>send(e,'',{x:0,y:0});
+function start(e,k,fromTray){
+ if(!e.isTrusted||!e.isPrimary||e.button!==0||!editable()||!k||drag)return;
+ const p=position(e);if(!fromTray&&!p)return;
+ drag={id:e.pointerId,k,fromTray};
+ e.currentTarget.setPointerCapture(e.pointerId);
+ ghost(p,k);
+}
+for(const [k,b] of Object.entries(buttons)){
+ b.onpointerdown=e=>start(e,k,true);
+ b.onclick=e=>{if(e.detail===0)choose(k)};
+}
+sheet.onpointerdown=e=>start(e,selected||f?.kind,false);
+document.addEventListener('pointermove',e=>{
+ if(drag?.id===e.pointerId)ghost(position(e),drag.k);
+ else if(!drag&&selected&&editable()&&e.pointerType==='mouse')ghost(position(e));
+});
+document.addEventListener('pointerup',e=>{
+ if(drag?.id!==e.pointerId)return;
+ const {k,fromTray}=drag;drag=null;ghost(null);
+ const p=position(e);
+ if(p)send(e,k,p);
+ else if(fromTray&&buttons[k].contains(document.elementFromPoint(e.clientX,e.clientY)))choose(k);
+});
+function cancel(){drag=null;ghost(null)}
+document.addEventListener('pointercancel',cancel);
+window.addEventListener('blur',cancel);
+document.addEventListener('keydown',e=>{
+ if(!editable())return;
+ if(e.key==='Escape'){selected='';cancel();info();return}
+ const k=selected||f.kind;
+ if(!k||e.target!==sheet)return;
+ if(e.key==='Enter'&&!e.repeat){send(e,k,cursor||{x:60,y:37});return}
+ if(e.key.startsWith('Arrow')){
+   e.preventDefault();
+   const p=cursor|| (f.kind?{x:f.x,y:f.y}:{x:60,y:37});
+   ghost({x:Math.max(0,Math.min(119,p.x+(e.key==='ArrowRight')-(e.key==='ArrowLeft'))),y:Math.max(0,Math.min(74,p.y+(e.key==='ArrowDown')-(e.key==='ArrowUp')))});
+ }
+});
+})();
+</script>
+</html>

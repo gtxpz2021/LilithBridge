@@ -67,7 +67,7 @@ internal static class SelfPositionViewAssembler
     {
         string activeQuery = query ?? state.LastUserText ?? "";
         double score = double.NegativeInfinity;
-        bool allowHistory = !MemorySemantics.DeclinesArchiveRecall(activeQuery);
+        bool allowHistory = !MemorySemantics.SkipAutomaticRecall(activeQuery);
         var notes = allowHistory ? SelectReflectionChain(memory, activeQuery, out score) : Array.Empty<MemoryTurn>();
         var pair = allowHistory ? memory.SelectPositionB1Pair(config, activeQuery, score) : null;
         MemoryTurn? reading = relationship != null

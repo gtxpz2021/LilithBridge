@@ -693,6 +693,19 @@ internal static partial class ActionExecutor
         return LilithActionType.Think;
     }
 
+    internal static bool TryStandaloneEmotion(string name)
+    {
+        if (NativeBusyNow()) return false;
+        try
+        {
+            var controller = UnityEngine.Object.FindObjectOfType<CharacterController>(true);
+            if (controller == null || !controller.gameObject.activeInHierarchy) return false;
+            controller.PlayEmotion(name, true, true, true);
+            return true; // dispatched; no evidence about the player's attention
+        }
+        catch { return false; }
+    }
+
     private static bool NativeBusyNow()
     {
         try

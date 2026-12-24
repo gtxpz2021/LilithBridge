@@ -9,6 +9,8 @@ internal sealed record ThoughtRevisitTarget(DaySourceDependency Target, string V
 internal sealed record ThoughtRevisitChoice(DaySourceDependency Target, string Reason)
 {
     internal bool IncludeCurrentMessage { get; init; }
+    internal bool OwnTime { get; init; }
+    internal string[]? ExchangeIds { get; init; }
 }
 internal sealed record ThoughtRevisitReceipt(string Status, string Reason, string OperationId = "");
 
@@ -43,6 +45,15 @@ internal sealed class ThoughtRevisitAttempt
 
 internal sealed partial class DialogueRequest
 {
+    internal bool CanRevisitInOwnTime => ScopedParticipationRead && PersonalTime && SharedTurn == null
+        && ReviewCurrentText.Length == 0 && ReviewStore != null && ReviewToolEnabled
+        && OwnTimeRevisitEnabled(RequestConfig);
+    internal static bool OwnTimeRevisitEnabled(BridgeConfig cfg) => cfg.EmbodiedIdleLifeEnabled && cfg.EmbodiedVerbsEnabled
+        && cfg.ProactiveScopedReadEnabled && ReviewContextModes.Normalize(cfg.ReviewContextMode) == ReviewContextModes.OnDemand
+        && cfg.RevisitThoughtToolEnabled && cfg.ReflectionEnabled && cfg.LongTermMemoryEnabled
+        && cfg.ExperienceArchiveEnabled && cfg.MemoryDerivedWriteEnabled;
+    internal string[]? LastOpenedExchange { get; set; }
+
     internal ThoughtRevisitAttempt RevisitAttempt { get; } = new();
     internal Func<ThoughtRevisitChoice, string, ReflectionReasonBasis?, Func<bool>, Task<ThoughtRevisitReceipt>>? RevisitAction { get; set; }
     internal ThoughtRevisitTarget[] RevisitBaseTargets { get; set; } = Array.Empty<ThoughtRevisitTarget>();
@@ -84,15 +95,19 @@ internal sealed partial class DialogueRequest
     }
     internal void ResetRevisitToolContext()
     {
-        RevisitToolTargets.Clear(); RevisitToolBasis = null; _revisitThoughtPrefixes.Clear();
+        RevisitToolTargets.Clear(); OpenedSpeech = null; LastOpenedExchange = null; RevisitToolBasis = null; _revisitThoughtPrefixes.Clear();
         _reviewHandlesByAlias.Clear(); _reviewAliasesByHandle.Clear();
     }
     internal ReflectionReasonBasis? RevisitActionBasis() => MergeReflectionBases(ReflectionReasonBasis, RevisitToolBasis);
     internal void WithRevisitAdmission(Action admission) { lock (_b1Ownership) admission(); }
-    internal ThoughtRevisitTarget[] RevisitActionOffer() => RevisitAction == null || RevisitAttempt.Used
-        || IsCancelled || !RequestConfig.ReflectionEnabled || !CanChooseNativeTool
-        ? Array.Empty<ThoughtRevisitTarget>()
-        : RevisitBaseTargets.Concat(RevisitToolTargets)
+    internal ThoughtRevisitTarget[] RevisitActionOffer()
+    {
+        if (RevisitAction == null || RevisitAttempt.Used || IsCancelled || !RequestConfig.ReflectionEnabled
+            || !CanChooseNativeTool) return Array.Empty<ThoughtRevisitTarget>();
+        if (IsAutonomousImpulse)
+            return CanRevisitInOwnTime ? RevisitToolTargets.TakeLast(1).ToArray() : Array.Empty<ThoughtRevisitTarget>();
+        return RevisitBaseTargets.Concat(RevisitToolTargets)
             .GroupBy(t => t.Target).Select(g => g.First()).OrderBy(t => t.Target.EventId, StringComparer.Ordinal)
             .Take(32).ToArray();
+    }
 }

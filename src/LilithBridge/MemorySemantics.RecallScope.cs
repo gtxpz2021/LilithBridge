@@ -247,14 +247,23 @@ internal static partial class MemorySemantics
         return Array.Empty<string>();
     }
 
-    // A request-local abstention, never a delete/forget command. Quoted words
-    // are content and cannot switch retrieval off.
-    public static bool DeclinesArchiveRecall(string? query)
+    // A request to leave a subject out of conversation should not send
+    // related memories automatically. A refusal to look also closes reads.
+    // Neither changes the archive, a standing mention limit or access settings.
+    private const string NegativePrefix = @"(?:^|[，,。！？!?；;\r\n])\s*(?:今天|这次|本轮|现在)?(?:我们|我|你|请)?(?:也|还)?(?:先|暂时)?(?:不用|不要|不许|不准|别|无需|不)(?:现在)?(?:再)?(?:去)?";
+    private const string NegativeEnd = @"(?:了|吧)?(?=[，,。！？!?；;\s]|$)";
+
+    internal static bool SkipAutomaticRecall(string? query)
     {
         string value = MaskRecallQuotes(query ?? "");
-        return Regex.IsMatch(value, @"(?:^|[，,。；;])\s*(?:今天|这次|本轮|现在)?(?:我们|我|请)?(?:先|暂时)?(?:不|不用|不要|别|无需|先不)(?:再|去)?(?:翻|查|找|检索|回顾)(?:阅|看|找)?(?:以前的|过去的|之前的|旧|历史)(?:记录|纪录|档案|对话|聊天)(?:了|吧)?(?=[，,。！？?；;\s]|$)")
-            || Regex.IsMatch(value,@"(?:^|[，,。；;])\s*(?:今天|这次|本轮|现在)?(?:我们|我|请)?(?:先|暂时)?(?:不|不用|不要|别|无需)(?:再|去)?(?:聊|谈|提)(?:旧事|往事|过去的事|以前的事|历史话题)(?:了|吧)?(?=[，,。！？?；;\s]|$)");
+        return DeclinesRead(value) || Regex.IsMatch(value, NegativePrefix
+            + @"(?:聊|谈|提)(?:旧事|往事|过去的事|以前的事|历史话题)" + NegativeEnd);
     }
+
+    public static bool DeclinesArchiveRecall(string? query) => DeclinesRead(MaskRecallQuotes(query ?? ""));
+
+    private static bool DeclinesRead(string value) => Regex.IsMatch(value, NegativePrefix
+        + @"(?:翻|查|找|看|读|检索|回顾|回看|偷看)(?:阅|看|找)?(?:以前的|过去的|之前的|上次的|旧|历史)?(?:聊天|对话)?(?:记录|纪录|档案|对话|聊天|旧账|旧事|历史消息)" + NegativeEnd);
 
     internal static string MaskRecallQuotes(string text) => Regex.Replace(text,
         "“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|《[^》]*》|\\\"[^\\\"]*\\\"|'[^']*'", m => new string(' ',m.Length));

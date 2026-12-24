@@ -21,3 +21,11 @@ optional-recall/requirements-cpu-win-x64.candidate.lock.txt -text whitespace=cr-
 optional-recall/probe-fixture/semantic_worker.py -text
 tools/setup/optional-recall/probe-fixture/semantic_worker.py -text
 optional-recall/probe-fixture/model-manifest.json -text whitespace=cr-at-eol
+
+# Release inputs verified byte-for-byte.
+tools/setup/loader-files-mono5.json -text
+tools/setup/install-manifest.json -text
+tools/installer-source/release-profile.json -text
+RELEASE-NOTES.zh-CN.md -text
+UPGRADE-COMPATIBILITY.zh-CN.md -text
+CANDIDATE-VALIDATION.md -text

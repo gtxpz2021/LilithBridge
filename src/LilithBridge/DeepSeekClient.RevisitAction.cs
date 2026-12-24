@@ -35,6 +35,45 @@ internal sealed partial class DeepSeekClient
 
     private static object RevisitActionToolDefinition() => StaticRevisitToolDefinition;
 
+    // In her own time the tool only exists after an intentional, complete
+    // read. Do not repeat the note, supply a task, or suggest an outcome.
+    private static object QuietRevisitTool(DialogueRequest request)
+    {
+        var properties = new Dictionary<string, object>
+        {
+            ["target"] = new { type = "string", @enum = new[] { "#1" }, description = "最近主动读完的那条笔记。" },
+            ["reason"] = new { type = "string", minLength = 1, maxLength = 600, description = "简述缘由，随请求保留。不填私密推理。" }
+        };
+        if (request.LastOpenedExchange != null)
+            properties["include_exchange"] = new { type = "boolean", description = "也带上最近一次 back_then 翻出的交谈原话。省略只带旧依据。" };
+        return new { type = "function", function = new { name = RevisitActionToolName,
+            description = "把这条笔记及依据交给后台重读一次。可留下新版本或收起原页。受理后不用等待。",
+            parameters = new { type = "object", properties, required = new[] { "target", "reason" }, additionalProperties = false } } };
+    }
+
+    private static ThoughtRevisitChoice? ParseQuietRevisit(string json, ThoughtRevisitTarget[] offered,
+        DialogueRequest request, out string error)
+    {
+        error = "invalid_arguments";
+        if (!request.CanRevisitInOwnTime || offered.Length != 1) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var obj = doc.RootElement;
+            if (obj.ValueKind != JsonValueKind.Object || obj.EnumerateObject().GroupBy(p => p.Name)
+                .Any(g => g.Count() != 1 || g.Key is not ("target" or "reason" or "include_exchange"))
+                || !obj.TryGetProperty("target", out var target) || target.ValueKind != JsonValueKind.String || target.GetString() != "#1"
+                || !obj.TryGetProperty("reason", out var why) || why.ValueKind != JsonValueKind.String
+                || why.GetString() is not { Length: > 0 and <= 600 } reason || string.IsNullOrWhiteSpace(reason)) return null;
+            bool include = obj.TryGetProperty("include_exchange", out var add);
+            if (include && (request.LastOpenedExchange == null || add.ValueKind is not (JsonValueKind.True or JsonValueKind.False))) return null;
+            error = "";
+            return new(offered[0].Target, reason) { OwnTime = true,
+                ExchangeIds = include && add.GetBoolean() ? request.LastOpenedExchange : null };
+        }
+        catch (JsonException) { return null; }
+    }
+
     internal static string RevisitActionOfferContext(ThoughtRevisitTarget[] targets)
     {
         if (targets.Length == 0) return "";
@@ -108,7 +147,9 @@ internal sealed partial class DeepSeekClient
             envelope.Response.Outcome = "accepted_tool_call_invalid";
             return "";
         }
-        var choice = ParseRevisitAction(arguments, offered, out string error);
+        var choice = request.IsAutonomousImpulse
+            ? ParseQuietRevisit(arguments, offered, request, out string error)
+            : ParseRevisitAction(arguments, offered, out error);
         if (!request.CanExecuteNativeTool) return RejectCompletion(envelope, "attempt_limit", "No continuation budget remains");
         envelope.PendingNativeCall = new(NativeToolKind.RevisitAction, id, message.Clone(), Error: error,
             RejectedExtras: extras, Revisit: choice);
@@ -132,6 +173,6 @@ internal sealed partial class DeepSeekClient
         }
         return ReviewContext.Serialize(new { status = receipt.Status, reason = receipt.Reason,
             revisit_id = receipt.OperationId, completed = false,
-            continuation = "继续当前交流；没有自动续想、等待完成或插话" });
+            continuation = request.IsAutonomousImpulse ? "不必等待，也不用开口。" : "继续当前交流；没有自动续想、等待完成或插话" });
     }
 }

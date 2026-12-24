@@ -37,7 +37,7 @@ internal sealed partial class MemoryStore
     private IReadOnlyList<B1LateWord> B1LateRelatedWords(IReadOnlyList<B1Ref> roots,
         string query, string input, B1Document doc)
     {
-        if (roots.Count == 0 || MemorySemantics.DeclinesArchiveRecall(query)
+        if (roots.Count == 0 || MemorySemantics.SkipAutomaticRecall(query)
             || MemorySemantics.RequestedHistorySpeaker(query) == "assistant") return Array.Empty<B1LateWord>();
         var actualRoots = roots.Where(r => r.Kind == "utterance")
             .Select(r => (Ref:r, Turn:B1Turn(r.Kind, r.Version), Resolved:ResolveB1(r, doc, new())))
@@ -66,7 +66,7 @@ internal sealed partial class MemoryStore
             foreach (var later in users.Skip(start + 1))
             {
                 // A later ordinary turn cannot jump over an existing refusal.
-                if (MemorySemantics.DeclinesArchiveRecall(later.Text)) break;
+                if (MemorySemantics.SkipAutomaticRecall(later.Text)) break;
                 if (rootIds.Contains(later.EventId) || !B1QueryAllowsWord(later, query)) continue;
                 var value = content[later.EventId];
                 var spans = new List<(int Start, int End, double Weight)>();

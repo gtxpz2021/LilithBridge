@@ -57,6 +57,23 @@ internal sealed record TemporaryWorkCarry(string Context, Func<bool> Permitted, 
 internal sealed class TemporaryExpressionSession
 {
     private readonly List<(DialogueWorkSession Work, ApiResult? Final)> _retained = new();
+    // Only settle the automatic repair prompt. Keep the draft available to
+    // history, retrieval and explicit review with its actual delivery state.
+    private readonly List<(string Key, string Version, string Segment)> _settled = new();
+    internal void SettleRecoveredDrafts(IEnumerable<GeneratedReplySnapshot> carried)
+    {
+        foreach (var source in carried)
+        {
+            if (source.ReadMetadata.PublicExpression is not { FinalProgress.State: "response_not_completed" } expression)
+                continue;
+            _settled.RemoveAll(x => x.Key == source.Key);
+            _settled.Add((source.Key,source.VersionFingerprint,expression.SegmentId));
+            if (_settled.Count > 64) _settled.RemoveAt(0);
+        }
+    }
+    internal IReadOnlyDictionary<string,string> SettledVersions
+        => _settled.ToDictionary(x => x.Key, x => x.Version, StringComparer.Ordinal);
+    internal string[] SettledSegments => _settled.Select(x => x.Segment).ToArray();
     internal string[] RetainedOperationIds => _retained.Select(x=>x.Work.OperationId).ToArray();
     internal void Retain(DialogueWorkSession work, ApiResult? final = null)
     {
@@ -108,15 +125,19 @@ internal sealed class TemporaryExpressionSession
     {
         try
         {
+            // Nothing to carry. In particular, a delivered answer is no
+            // longer a draft, even while its work session remains retained.
+            if (final == null || final.Text.Length == 0 || final.Error.Length > 0 || final.Delivery?.IsFullyDelivered == true)
+                return "";
             // This is retained data, not another operation by the old owner.
             // With no history-read snapshots there is no such source to revalidate;
             // the live-owner gate would otherwise reject every cancelled draft.
             // Keep it for any supplied history, plus all other source/method checks.
-            bool hasHistorySources = final?.DialogueRequest?.ChatHistorySnapshots.Count > 0;
-            bool permitted = final != null && (includeCarryChain
+            bool hasHistorySources = final.DialogueRequest?.ChatHistorySnapshots.Count > 0;
+            bool permitted = includeCarryChain
                 ? final.RequestSourcesPermitted(includeChatHistory: hasHistorySources)
-                : final.RequestSelfSourcesPermitted(includeChatHistory: hasHistorySources));
-            if (final == null || final.Text.Length == 0 || final.Error.Length > 0 || final.Delivery?.IsFullyDelivered == true
+                : final.RequestSelfSourcesPermitted(includeChatHistory: hasHistorySources);
+            if (final.Text.Length == 0 || final.Error.Length > 0 || final.Delivery?.IsFullyDelivered == true
                 || final.SendPermission?.Allowed == false || !permitted
                 || final.DialogueRequest?.ReviewSupplyPermitted(includeChatHistory: hasHistorySources) == false
                 || final.DialogueRequest is { } owner && !DeepSeekClient.MethodProtocolPermitted(owner)) return "";
@@ -268,8 +289,7 @@ internal static class TemporaryExpressionMemoryPolicy
         if (display == null || display.RequestId != reply.RequestId || display.AttemptId != reply.Response.AttemptId
             || display.UserEventId != reply.SourceUserEventId
             || !display.ShownChunks.Any(chunk => chunk.Index == chunkIndex && chunk.Text == text)) return null;
-        return memory.AddHistory("assistant", text, reply.RequestId + ":" + chunkIndex,
-            sourceEventId: reply.SourceUserEventId, isLocalFallback: reply.IsLocalFallback,observedAtUtc:observedAtUtc);
+        return memory.AddDisplayedReply(reply, text, reply.RequestId + ":" + chunkIndex, observedAtUtc);
     }
 }
 

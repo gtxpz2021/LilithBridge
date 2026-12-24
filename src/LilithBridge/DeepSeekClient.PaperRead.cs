@@ -116,7 +116,7 @@ internal sealed partial class DeepSeekClient
             next_locator = p.NextCursor.Length == 0 ? null
                 : new { mode = "paper", history_scope = "focus", query = p.Query, history_cursor = p.NextCursor },
             used_calls = request.ReviewCalls,
-            remaining_calls = Math.Max(0, ReviewContext.MaxCallsPerTurn - request.ReviewCalls),
+            remaining_calls = Math.Max(0, request.ReadLimit - request.ReviewCalls),
             write_references_added = false
         });
     }

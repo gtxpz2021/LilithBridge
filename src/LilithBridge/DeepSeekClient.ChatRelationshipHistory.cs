@@ -81,7 +81,7 @@ internal sealed partial class DeepSeekClient
             locator_list_truncated=packet.LocatorCount>Math.Min(packet.Locators?.Count??0,packet.Reason=="request_budget"?4:24),
             not_expanded_list_truncated=packet.NotExpandedCount>Math.Min(packet.NotExpanded?.Count??0,packet.Reason=="request_budget"?4:24),
             coverage_note="Page completion only means the selected candidates were examined. It does not mean bodies, declared provenance, the whole family or the question are complete. older_catalog_range_exhausted applies below catalog_before_revision only. Missing, denied, not expanded and budget-omitted differ. Expression/interpretation is not proof that its content happened. Links do not prove causation. Other dependencies are checked for permission, not automatically expanded. Cursor binds source identity and range; it is not a secret token or permission.",
-            used_calls=request.ReviewCalls,remaining_calls=Math.Max(0,ReviewContext.MaxCallsPerTurn-request.ReviewCalls),
+            used_calls=request.ReviewCalls,remaining_calls=Math.Max(0,request.ReadLimit - request.ReviewCalls),
             remaining_reconsider=Math.Max(0,ReviewContext.MaxReconsiderPerTurn-request.ReconsiderCalls),
             can_rephrase=packet.Status=="not_found",
             has_more_locators=packet.NotExpanded?.Count>0||packet.NextBeforeRevision!=null||packet.NextCursor.Length>0,
@@ -143,7 +143,7 @@ internal sealed partial class DeepSeekClient
         {
             var prospective=new Dictionary<string,object>(payload){["messages"]=messages.Concat(new object[]{
                 new {role="tool",tool_call_id=callId,content=result}}).ToArray()};
-            long bytes=Encoding.UTF8.GetByteCount(AdaptHistoryBudgetPayload(config,SerializeTimed(prospective)));
+            long bytes=HistoryBudget.Charge(AdaptHistoryBudgetPayload(config,SerializeTimed(prospective)));
             return request.ChatHistoryRequestFits(bytes);
         }
         catch{return false;}
@@ -182,7 +182,7 @@ internal sealed partial class DeepSeekClient
             Json=ReviewContext.Serialize(new {status="unavailable",reason="request_budget_omitted",mode="history",
                 scope_complete=false,family_exhausted=false,records=Array.Empty<object>(),
                 note="The requested page did not fit this request. No material was supplied; this does not mean it is absent. The locating request is retained locally.",
-                used_calls=request.ReviewCalls,remaining_calls=Math.Max(0,ReviewContext.MaxCallsPerTurn-request.ReviewCalls),can_rephrase=false})};
+                used_calls=request.ReviewCalls,remaining_calls=Math.Max(0,request.ReadLimit - request.ReviewCalls),can_rephrase=false})};
     }
 
     // Optional reconsider must leave space for an ordinary main continuation.
@@ -195,7 +195,7 @@ internal sealed partial class DeepSeekClient
         try
         {
             var prospective=new Dictionary<string,object>(payload){["messages"]=messages.ToArray()};
-            long main=Encoding.UTF8.GetByteCount(AdaptHistoryBudgetPayload(config,SerializeTimed(prospective)));
+            long main=HistoryBudget.Charge(AdaptHistoryBudgetPayload(config,SerializeTimed(prospective)));
             var worst=Enumerable.Range(0,Math.Clamp(config.ReviewMaxRecords,1,ReviewContext.MaxRecordsLimit))
                 .Select(i=>new ReviewMaterialView("a:budget"+i,"lilith",DateTimeOffset.UnixEpoch,"delivered",0,700,new string('界',700),false)).ToArray();
             var args=new ReviewToolArgs(new string('界',ReviewContext.MaxQuestionChars),"reconsider","",Array.Empty<string>(),false);

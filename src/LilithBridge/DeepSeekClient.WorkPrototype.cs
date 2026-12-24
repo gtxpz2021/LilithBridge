@@ -90,7 +90,7 @@ internal sealed partial class DeepSeekClient
     private static bool TryParsePublicExpression(string raw, string question, out ApiResult? expression)
     {
         expression = null;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
+        if (string.IsNullOrWhiteSpace(raw) || SimulatesPrivateLine(raw, question)) return false;
         // Reject malformed/unknown JSON before ParseReply's intentional plain
         // text fallback. This prototype accepts only expression-only JSON.
         string clean = StripJsonFences(raw).Trim();

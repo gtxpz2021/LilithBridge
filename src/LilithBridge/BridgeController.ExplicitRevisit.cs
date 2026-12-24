@@ -24,7 +24,7 @@ internal sealed partial class BridgeController
             || _reflectionWindow.PassActive || _memory.ReadB1ReflectionJournal() is not { Work: null }
             || !ReflectionMayPrepare() || ReflectionClock() < _nextReflectionAt || ReflectionClock() < _nextReflectionPreparationAt) return false;
         reason = "not_configured_or_provider_wait";
-        if (string.IsNullOrWhiteSpace(_config.ApiKey) || string.IsNullOrWhiteSpace(_config.ReflectionModel)
+        if (!_config.HasModelConnection || string.IsNullOrWhiteSpace(_config.ReflectionModel)
             || !_client.CanStartOpenAIBackground(_config, "reflection")) return false;
         var memory = _memory; var config = _config;
         var owner = new ReflectionPreparation(++_reflectionGeneration, memory.SemanticDataRoot,
@@ -48,7 +48,10 @@ internal sealed partial class BridgeController
                     if (!CurrentReflectionPreparation(owner, memory) || token.IsCancellationRequested)
                     { completion.TrySetCanceled(token.IsCancellationRequested ? token : new CancellationToken(true)); return; }
                     Task<HttpResponseMessage>? sent = null;
-                    bool allowed = memory.TryUseReflectionRequest(owner, snapshot, () =>
+                    bool permitted = invocation.Main is not { OwnTime: true } quiet ||
+                        DialogueRequest.OwnTimeRevisitEnabled(_config)
+                        && (quiet.ExchangeIds == null || _config.PreviousSessionOnDemandEnabled);
+                    bool allowed = permitted && memory.TryUseReflectionRequest(owner, snapshot, () =>
                     {
                         if (!memory.BeginExplicitRevisitWork(_reflectionWindow, snapshot)) return false;
                         owner.Staged = true;

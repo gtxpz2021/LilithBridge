@@ -70,7 +70,9 @@ internal sealed class GeneratedReadableView
         view=null;reason="unsupported_generated_metadata";
         // New streaming/appearance schemas keep their original complete projection.
         // Do not silently omit advanced meaning.
-        var known=new HashSet<string>(new[]{"SchemaVersion","Key","SessionId","RequestId","AttemptId","SourceUserEventId","SourceUserFingerprint","Origin","BodyHash","BodyChars","BodyUtf8Bytes","CapturedAtUtc","PublicTextExtent","NetworkBodyComplete","NetworkOutcome","NetworkTerminalEvent","NetworkFinishReason","NetworkIncompleteReason","Revision","DisplayPlanVersion","DisplayMappingState","PlanChunks","WhitespaceOmissions","ShownRanges","DeliveryTerminal","DeliveryOutcome","DeliveryReason","DeliveryEndedAtUtc","UnknownChunks","UnknownChars","AbandonedChunks","AbandonedChars","PublicExpression","PublicExpressionFinalSources","PublicResponseItem","PublicResponseItems","FinalPublicCanonical","StreamAppearanceImports","PresenterEffects"},StringComparer.Ordinal);
+        // Model only identifies the request route for an optional inquiry.
+        // It has no delivery semantics and stays off ordinary reading pages.
+        var known=new HashSet<string>(new[]{"SchemaVersion","Model","Key","SessionId","RequestId","AttemptId","SourceUserEventId","SourceUserFingerprint","Origin","BodyHash","BodyChars","BodyUtf8Bytes","CapturedAtUtc","PublicTextExtent","NetworkBodyComplete","NetworkOutcome","NetworkTerminalEvent","NetworkFinishReason","NetworkIncompleteReason","Revision","DisplayPlanVersion","DisplayMappingState","PlanChunks","WhitespaceOmissions","ShownRanges","DeliveryTerminal","DeliveryOutcome","DeliveryReason","DeliveryEndedAtUtc","UnknownChunks","UnknownChars","AbandonedChunks","AbandonedChars","PublicExpression","PublicExpressionFinalSources","PublicResponseItem","PublicResponseItems","FinalPublicCanonical","StreamAppearanceImports","PresenterEffects"},StringComparer.Ordinal);
         if(typeof(GeneratedReplyMetadata).GetProperties().Any(p=>!known.Contains(p.Name)))return false;
         var metadataSnapshots=sources.Select(source=>source.ReadMetadata).ToArray();
         // Schema1 can carry the presenter's dispatch receipt independently of
@@ -90,7 +92,7 @@ internal sealed class GeneratedReadableView
             || identities[i].Request!=source.RequestId || identities[i].Attempt!=source.AttemptId
             || !identities[i].SameAnswers.SequenceEqual(new[]{ContextRelevanceViewIdentity.GeneratedRef(source)})).Any()))
         {reason="generated_selector_identity_mismatch";return false;}
-        var s=new StringBuilder("[未完整展示的草稿回复（参考草稿，未展示部分玩家未看到）]\n");var slices=new List<GeneratedReadableSlice>();
+        var s=new StringBuilder("[当时生成的公开回复与展示记录。缺少确认时，是否展示未知。展示也不能证明玩家读过。]\n");var slices=new List<GeneratedReadableSlice>();
         void Line(string value="")=>s.Append(value).Append('\n');
         for(int record=0;record<sources.Count;record++)
         {
@@ -99,7 +101,8 @@ internal sealed class GeneratedReadableView
                 || !PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(body))).Equals(source.BodyHash,StringComparison.OrdinalIgnoreCase))
             {reason="generated_body_identity_mismatch";return false;}
             string localTime = metadata.CapturedAtUtc == default ? "" : metadata.CapturedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
-            Line($"〔草稿{record + 1}{(localTime.Length > 0 ? " | " + localTime : "")}〕{(pageChars >= 0 ? "（分页原文）" : "")}");
+            var partial = GeneratedReplyProjection.PartialDisplay(source);
+            Line($"〔回复{record + 1}{(localTime.Length > 0 ? " | " + localTime : "")}〕{(pageChars >= 0 ? "（分页原文）" : "")}");
             var confirmed=new List<GeneratedReplyProjection.ConfirmedRange>();
             var other=new List<GeneratedReplyDisplayRange>();
             foreach(var range in metadata.ShownRanges)
@@ -153,7 +156,9 @@ internal sealed class GeneratedReadableView
                 }
                 string mergedText = body.Substring(runStart, runEnd - runStart);
                 if (string.IsNullOrWhiteSpace(mergedText)) continue;
-                string prefix = shown ? "- 已展示：" : "- 未展示/未确认：";
+                string prefix = shown ? "- 已展示：" :
+                    partial is { Cancelled: true } p && runStart >= p.End
+                        ? "- 已生成，后续展示已取消：" : "- 已生成，是否展示未知：";
                 s.Append(prefix);
                 int textStart = s.Length;
                 s.Append(mergedText);

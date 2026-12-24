@@ -10,7 +10,7 @@ LilithBridge 为 **《不/存在的莉莉丝》（The NOexistenceN of Lilith）*
 |---|---|
 | 系统 | Windows x64 |
 | 游戏 | 正版[《不/存在的莉莉丝》](https://store.steampowered.com/app/4643090/?l=schinese)，Steam App ID 4643090 |
-| 加载环境 | `v0.5.2-beta` 面向 Steam 更新后的 Mono 游戏，使用随安装器内置的 BepInEx 5.4.23.6 + Doorstop 4.6.0 + BCL 覆盖层与公共化 patcher；旧 IL2CPP 游戏请用 `v0.5.1-beta`，见[依赖说明](DEPENDENCIES.md) |
+| 加载环境 | `v0.5.3-beta` 面向 Steam 更新后的 Mono 游戏，使用随安装器内置的 BepInEx 5.4.23.6 + Doorstop 4.6.0 + BCL 覆盖层与公共化 patcher；旧 IL2CPP 游戏请用 `v0.5.1-beta`，见[依赖说明](DEPENDENCIES.md) |
 | 聊天服务 | 自己的 DeepSeek API Key；费用与数据处理规则以服务商说明为准 |
 
 安装器会检查所选游戏目录及运行所需组件，不只看游戏版本号。检查不通过时，先按提示处理；不同游戏版本和更新仍可能存在兼容问题。
@@ -66,8 +66,8 @@ API 可能按使用量收费。聊天时，你的发言和本次选入的历史�
 | 遇到的情况 | 下一步 |
 |---|---|
 | 找不到 `Lilith.exe` | 从 Steam 的“管理 → 浏览本地文件”打开游戏目录，再重新选择。 |
-| 提示缺少加载器或 interop 文件 | Mono 游戏请运行 `v0.5.2-beta` Setup 写入 BepInEx 5 加载链（不再需要 interop）；旧 IL2CPP 游戏请用 `v0.5.1-beta`，按[依赖说明](DEPENDENCIES.md)准备旧加载器。旧安装器在 Mono 游戏上无法自更新，请手动下载新版 Setup。 |
-| 提示当前环境不支持 | 先核对游戏运行时（旧 IL2CPP 用 `v0.5.1-beta`，Steam 更新后的 Mono 用 `v0.5.2-beta`）与加载器是否符合发布说明。保留原文件，不要修改清单或覆盖加载器来强行通过。 |
+| 提示缺少加载器或 interop 文件 | Mono 游戏请运行 `v0.5.3-beta` Setup 写入 BepInEx 5 加载链（不再需要 interop）；旧 IL2CPP 游戏请用 `v0.5.1-beta`，按[依赖说明](DEPENDENCIES.md)准备旧加载器。旧安装器在 Mono 游戏上无法自更新，请手动下载新版 Setup。 |
+| 提示当前环境不支持 | 先核对游戏运行时（旧 IL2CPP 用 `v0.5.1-beta`，Steam 更新后的 Mono 用 `v0.5.3-beta`）与加载器是否符合发布说明。保留原文件，不要修改清单或覆盖加载器来强行通过。 |
 | 提示游戏正在运行、文件被占用 | 正常退出游戏及占用程序，再检查。 |
 | 提示没有写入权限 | 检查所选目录及权限，或选择自己有权限的游戏副本。 |
 | 提示重复或未知插件 | 先备份并核对现有 LilithBridge 插件，保留当前文件，避免反复覆盖。 |

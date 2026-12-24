@@ -20,6 +20,9 @@ internal sealed partial class BridgeConfig
     // are on by default. Explicit false in config.json still wins; the in-game
     // B1 switch controls the outer B1ContinuityEnabled gate.
     public bool B1ReflectionEnabled { get; set; } = true;
+    // DeepSeek only. The ordinary reflection and memory tasks keep their
+    // own budgets when this one background read is allowed to reason.
+    public string B1ReflectionThinkingMode { get; set; } = "off";
 
     public string ApiKey { get; set; } = "";
     public string BaseUrl { get; set; } = "https://api.deepseek.com";
@@ -63,6 +66,7 @@ internal sealed partial class BridgeConfig
     public bool PreviousSessionOnDemandEnabled { get; set; } = true;
     public bool SealedEncounterEnabled { get; set; } = true;
     public bool PersistedSelfDraftEnabled { get; set; } = true;
+    public bool FutureThreadsEnabled { get; set; } = true;
     public bool ProactiveScopedReadEnabled { get; set; } = true;
     public bool ReadOnlyToolBatchEnabled { get; set; } = true;
     public bool InterventionInquiryEnabled { get; set; } = true;
@@ -70,7 +74,9 @@ internal sealed partial class BridgeConfig
     public float DialogueNoThinkTopP { get; set; } = 0.95f;
     public float DialogueNoThinkFrequencyPenalty { get; set; } = 0.22f;
     public float DialogueNoThinkPresencePenalty { get; set; } = 0.15f;
-    public int DialogueThinkingMaxTokens { get; set; } = 4096;
+    public int DialogueThinkingMaxTokens { get; set; } = 16384;
+    public int CraftMaxTokens { get; set; } = DeepSeekModels.DefaultCraftTokens;
+    public string CraftThinkingMode { get; set; } = "high";
     // Offline candidate switches. No migration or UI choice; legacy remains the default.
     public bool DialogueSourceEnvelopeEnabled { get; set; } = false;
     public bool DialogueNativeToolsEnabled { get; set; } = false;
@@ -161,6 +167,7 @@ internal sealed partial class BridgeConfig
     public bool EmbodiedWebForageEnabled { get; set; } = true;
     public bool EmbodiedStageActEnabled { get; set; } = true;
     public bool EmbodiedRoomEnabled { get; set; } = true;
+    public bool EmbodiedCodeEnabled { get; set; } = true;
     public bool EmbodiedRoomTrialEnabled { get; set; } = true;
     public bool EmbodiedIdleLifeEnabled { get; set; } = true;
     public bool WorkbenchEnabled { get; set; } = false;
@@ -726,6 +733,7 @@ internal static partial class ConfigStore
                 config.ThoughtSourceExpansionEnabled = ReadBoolean(dialogue, "thought_source_expansion_enabled", config.ThoughtSourceExpansionEnabled);
                 config.PreviousSessionOnDemandEnabled = ReadBoolean(dialogue, "previous_session_ondemand_enabled", config.PreviousSessionOnDemandEnabled);
                 config.SealedEncounterEnabled = ReadBoolean(dialogue, "sealed_encounter_enabled", config.SealedEncounterEnabled);
+                config.FutureThreadsEnabled = ReadBoolean(dialogue, "future_threads_enabled", config.FutureThreadsEnabled);
                 config.PersistedSelfDraftEnabled = ReadBoolean(dialogue, "persisted_self_draft_enabled", config.PersistedSelfDraftEnabled);
                 config.ProactiveScopedReadEnabled = ReadBoolean(dialogue, "proactive_scoped_read_enabled", config.ProactiveScopedReadEnabled);
                 config.ReadOnlyToolBatchEnabled = ReadBoolean(dialogue, "readonly_tool_batch_enabled", config.ReadOnlyToolBatchEnabled);
@@ -746,7 +754,7 @@ internal static partial class ConfigStore
                     config.DialogueNativeToolsEnabled = tools.GetBoolean();
                 if (dialogue.TryGetProperty("thinking_max_tokens", out var budget)
                     && budget.ValueKind == JsonValueKind.Number && budget.TryGetInt32(out int tokens))
-                    config.DialogueThinkingMaxTokens = Math.Clamp(tokens, 256, 8192);
+                    config.DialogueThinkingMaxTokens = Math.Clamp(tokens, 256, DeepSeekModels.MaxThinkingTokens);
                 if (dialogue.TryGetProperty("prompt_cache_history_stride", out var stride)
                     && stride.ValueKind == JsonValueKind.Number && stride.TryGetInt32(out int parsedStride))
                     config.PromptCacheHistoryStride = Math.Clamp(parsedStride, 0, 24);
@@ -767,6 +775,10 @@ internal static partial class ConfigStore
                 config.B1SharedActivityReadOnlyEnabled = ReadBoolean(b1, "shared_activity_read_only_enabled", false);
                 config.B1ReflectionEnabled = ReadBoolean(b1, "reflection_reconsideration_enabled",
                     ReadBoolean(b1, "retrospective_development_enabled", config.B1ReflectionEnabled));
+                config.B1ReflectionThinkingMode = ReadString(b1, "reflection_thinking_mode")?.Trim().ToLowerInvariant() switch
+                {
+                    "low" => "low", "high" or "medium" => "high", _ => "off"
+                };
             }
             if (root.TryGetProperty("review_context", out JsonElement reviewContext)
                 && reviewContext.ValueKind == JsonValueKind.Object)
@@ -776,7 +788,7 @@ internal static partial class ConfigStore
                 config.ReviewContextSlimSchema = ReadBoolean(reviewContext, "slim_schema", config.ReviewContextSlimSchema);
                 if (reviewContext.TryGetProperty("thinking_max_tokens", out JsonElement reviewBudget)
                     && reviewBudget.ValueKind == JsonValueKind.Number && reviewBudget.TryGetInt32(out int reviewTokens))
-                    config.ReviewThinkingMaxTokens = reviewTokens > 0 ? Math.Clamp(reviewTokens, 256, 8192) : 0;
+                    config.ReviewThinkingMaxTokens = reviewTokens > 0 ? Math.Clamp(reviewTokens, 256, DeepSeekModels.MaxThinkingTokens) : 0;
                 if (reviewContext.TryGetProperty("max_records", out JsonElement reviewMaxRecords)
                     && reviewMaxRecords.TryGetInt32(out int parsedReviewMaxRecords))
                 {
@@ -1405,6 +1417,7 @@ internal static partial class ConfigStore
             RequestSendPermissions.CaptureProviderIdentity(config);
             ApplyOpenAISelection(config);
             ApplyChatGPTSelection(config);
+            ApplyLocalSettings(config);
             PersonaSourceDiagnostics.RecordResolution(config, personaSourceKind, personaFileConfigured, personaFileExists);
             return config;
         }
@@ -1415,6 +1428,7 @@ internal static partial class ConfigStore
         RequestSendPermissions.CaptureProviderIdentity(config);
         ApplyOpenAISelection(config);
         ApplyChatGPTSelection(config);
+        ApplyLocalSettings(config);
         PersonaSourceDiagnostics.RecordResolution(config, "config_error_fallback_builtin", false, false);
         return config;
     }
@@ -1449,7 +1463,7 @@ internal static partial class ConfigStore
         if (provider.TryGetProperty("timeout_ms", out JsonElement timeout)
             && timeout.TryGetInt32(out int parsedTimeout))
         {
-            config.RequestTimeoutSeconds = Math.Clamp(parsedTimeout / 1000, 10, 180);
+            config.RequestTimeoutSeconds = Math.Clamp(parsedTimeout / 1000, 10, 360);
         }
         if (provider.TryGetProperty("thinking_mode", out JsonElement thinkingMode)
             && thinkingMode.ValueKind == JsonValueKind.String)
@@ -1487,6 +1501,14 @@ internal static partial class ConfigStore
         config.EmbodiedWebForageEnabled = ReadBoolean(emb, "web_forage_enabled", config.EmbodiedWebForageEnabled);
         config.EmbodiedStageActEnabled = ReadBoolean(emb, "stage_act_enabled", config.EmbodiedStageActEnabled);
         config.EmbodiedRoomEnabled = ReadBoolean(emb, "room_enabled", config.EmbodiedRoomEnabled);
+        config.EmbodiedCodeEnabled = ReadBoolean(emb, "code_enabled", config.EmbodiedCodeEnabled);
+        config.CraftThinkingMode = ReadString(emb, "craft_thinking_mode")?.Trim().ToLowerInvariant() switch
+        {
+            "off" => "off", "low" => "low", "high" or "medium" => "high", _ => config.CraftThinkingMode
+        };
+        if (emb.TryGetProperty("craft_max_tokens", out var craftBudget) && craftBudget.ValueKind == JsonValueKind.Number
+            && craftBudget.TryGetInt32(out int craftTokens))
+            config.CraftMaxTokens = Math.Clamp(craftTokens, 1024, DeepSeekModels.MaxThinkingTokens);
         config.EmbodiedRoomTrialEnabled = ReadBoolean(emb, "room_trial_enabled", config.EmbodiedRoomTrialEnabled);
         config.EmbodiedIdleLifeEnabled = ReadBoolean(emb, "idle_life_enabled", config.EmbodiedIdleLifeEnabled);
     }

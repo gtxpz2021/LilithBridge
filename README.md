@@ -2,7 +2,7 @@
 
 > To call up a demon, you must learn its name.
 
-[![Version](https://img.shields.io/badge/Version-v0.5.2--beta%20%C2%B7%205703512a-79677f?style=flat-square)](RELEASE-NOTES.zh-CN.md)
+[![Version](https://img.shields.io/badge/Version-v0.5.3--beta%20%C2%B7%20c07095aa-79677f?style=flat-square)](RELEASE-NOTES.zh-CN.md)
 [![Game Target](https://img.shields.io/badge/Game-Steam%20Mono%20%C2%B7%20Windows%20x64-6e7781?style=flat-square)](NORMAL-USE.zh-CN.md)
 [![Voice](https://img.shields.io/badge/Voice-SenseVoice%20%2B%2048kHz%20Qwen3--TTS-5c786b?style=flat-square)](NORMAL-USE.zh-CN.md)
 [![License](https://img.shields.io/badge/License-MIT-3fb950?style=flat-square)](LICENSE)
@@ -12,6 +12,16 @@
 LilithBridge 是桌面伴侣游戏[《不/存在的莉莉丝》](https://store.steampowered.com/app/4643090/?l=schinese)的非官方开源 MOD。它把游戏里的莉莉丝、云端大语言模型，以及本机上的连续性记忆、双子空间语义检索和可选的离线 48kHz 双向语音接在一起。真实说出口的话、中途的打断、慢半拍补上的后句、闲下来的回看，以及几天后还能接上的线索，都留在这台电脑上。
 
 [**安装与使用指南**](NORMAL-USE.zh-CN.md) · [**3 步快速开始**](QUICK-START.md) · [**更新说明**](RELEASE-NOTES.zh-CN.md) · [**架构入门**](ARCHITECTURE.md) · [**升级兼容边界**](UPGRADE-COMPATIBILITY.zh-CN.md) · [**AI 助手接手与二创指南**](AGENTS.md) · [**问题反馈**](FEEDBACK.zh-CN.md)
+
+## v0.5.3-beta · 留到下次见面
+
+这次，你们可以在同一张纸上画画。你画一条街，她接着画一盏灯。下次打开画册，两个人各自动过的笔都还在。
+
+- **一起玩**　坐上《差不多到了》的夜车，在《风的邮局》寄一封信，或到晒印窗前放一枚小物件，看它慢慢留下轮廓。
+- **接着做**　从稿页选一段文字，或圈住画里的一角点「聊这里」。她可以取回原稿、另存新作，也可以拿先前写过的程序处理这次选的材料。
+- **再想想**　她可以翻到聊天窗口以外的原话，核对自己当时怎么理解、又说出了哪些话。想起什么、要不要再提，仍取决于当下的对话和模型。
+
+[**下载 Windows 一键安装器**](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.3-beta/LilithBridge-Setup-0.5.3-beta-cn36-c07095aa.exe) · [本次更新与升级提醒](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.3-beta)
 
 ---
 
@@ -52,11 +62,10 @@ LilithBridge 是桌面伴侣游戏[《不/存在的莉莉丝》](https://store.s
 ## 3 步快速开始（首次一键安装与老玩家无损升级通用）
 
 > [!IMPORTANT]
-> **Steam 已将游戏更新为 Mono 运行时**。本版 Setup 会识别运行时，升级时保留现有 `LilithBridgeData`、`config.json`、记忆库、API Key、登录态与游戏原生存档；动手前请先**正常退出游戏**。旧 IL2CPP 游戏请继续使用 `v0.5.1-beta`；旧安装器在 Mono 游戏上无法自更新，请手动下载新版 Setup。迁移与回退细节见[升级兼容边界](UPGRADE-COMPATIBILITY.zh-CN.md)。
+> **本版适用于 Steam 的 Windows x64 Mono 游戏。** 如果游戏目录中还有 `GameAssembly.dll` 且游戏使用 IL2CPP，请继续使用 [v0.5.1-beta](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.1-beta)。[查看迁移与回退说明](UPGRADE-COMPATIBILITY.zh-CN.md)
 
-1. **获取安装包（与可选语音分卷）**：前往 [**Releases 发布页**](https://github.com/gtxpz2021/LilithBridge/releases/latest)（或同步分发的网盘懒人文件夹）下载 **`LilithBridge-Setup-*.exe`**（旧 IL2CPP 游戏请到 v0.5.1-beta Release 下载旧 Setup）。
-   - 若需要离线语音对话与 48kHz 语音播报：将分卷包 **`LilithBridge-VoicePack-v1.zip.001`** 与 **`.002`** 与安装器放在**同一个文件夹**即可（**无需安装 WinRAR/7-Zip，也不用手动解压合并**）。
-2. **双击安装 / 升级**：向导自动识别 `Lilith.exe` 与运行时，默认选好推荐组件（插件与加载链、本地向量召回与检测到的同目录语音包）；已经装过召回环境的只更新脚本，不会重下模型和 Python。旧 IL2CPP 加载器/插件会先备份再切换。先退出游戏。
+1. **下载并退出游戏和舞台**。从 [Releases](https://github.com/gtxpz2021/LilithBridge/releases/latest) 取 `LilithBridge-Setup-*.exe`。已装的语音包可以继续使用。首次加装语音时，将通用分卷 [`.001`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.4.1/LilithBridge-VoicePack-v1.zip.001) 和 [`.002`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.4.1/LilithBridge-VoicePack-v1.zip.002) 与安装器放在一起，无需解压。
+2. **核对位置后点「一键安装」或「一键更新」**。可以先不填 Key。新装默认准备本地记忆检索，向模型发送第一作资料片段需单独勾选授权。升级默认沿用服务、记忆目录和原组件开关。加装语音、指定离线资源或回退上次安装时，展开「更多选项」。
 3. **游戏内启用**：启动游戏，点击右上角 **`⋯ → 模型与资料设置`**：
    - 配好模型（填入 DeepSeek / OpenAI API Key，或在 **「认证账户」** 点击 **`Continue with ChatGPT`** 浏览器登录免 Key 直连）；
    - 看屏、理解保存、按需回看和日用连续性开关已默认开启，不必先改配置；旧配置首次启动会迁移一次。想微调可在 **「对话过程」** 页开关看屏 / B1 / 按需回看，点顶部 **`推荐使用设置`** 可补齐旧配置缺失项。回到桌面主界面按 **回车键（Enter）**（或按 `F8` 直接开口说话）即可开聊。

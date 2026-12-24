@@ -9,10 +9,21 @@ internal sealed partial class BridgeController
     private readonly SubmitEnterGate _submitEnter = new();
     private bool _attachmentPickerOpen;
     private float _characterFocusLeaseUntil = -1f;
-    private float _swallowEnterReleaseUntil = -1f;
     private IntPtr _leaseExternalForegroundHwnd;
 
     internal bool IsInputListening => _listening;
+    private float _characterPressAt = float.NegativeInfinity;
+    private const float CharacterPressSeconds = 5f;
+
+    internal void NotifyCharacterPress()
+    {
+        _characterPressAt = Time.unscaledTime;
+        NotifyDirectCharacterInteraction(CharacterPressSeconds);
+    }
+
+    // Give the same click its chance to open chat before preparing an idle turn.
+    private bool AwaitingChatGesture(float now) =>
+        HasActiveCharacterFocusLease(now) && now - _characterPressAt < CharacterPressSeconds;
 
     internal void NotifyDirectCharacterInteraction(float leaseSeconds = 5.0f)
     {
@@ -39,7 +50,7 @@ internal sealed partial class BridgeController
         bool mouseDown = NativeInput.IsKeyDown(KeyCode.Mouse0) || NativeInput.IsKeyDown(KeyCode.Mouse1)
             || NativeInput.IsKeyDown(KeyCode.Mouse2);
         bool outsideClick = !isGameForeground && mouseDown && !_inputField.ContainsPointer(Input.mousePosition)
-            && !TransparentWindowNew.IsCursorOverCharacter;
+            && !TransparentWindowNew.IsCursorOverCharacter && !IsOnLilith(Input.mousePosition);
         if (!DialogueUiFocus.RetainLease(isGameForeground, _leaseExternalForegroundHwnd,
             NativeInput.GetForegroundWindowHandle(), outsideClick))
         {
@@ -130,8 +141,6 @@ internal sealed partial class BridgeController
             });
         });
     }
-    internal bool ReadEnterKey(bool down, bool focused)
-        => _submitEnter.Read(down, focused, _listening, Time.unscaledTime);
     private bool ConsumeReviewAuthorization() => _reviewAuthorization.Consume();
     private bool CanOpenReplyWindow()
     {
@@ -151,7 +160,6 @@ internal sealed partial class BridgeController
     {
         using var preparationObservation=BeginPreparationObservation();
         _submitEnter.Submitted(Time.unscaledTime);
-        _swallowEnterReleaseUntil = Time.unscaledTime + 0.25f;
         NotifyDirectCharacterInteraction(8.0f);
         // The authorization belongs to the submitted input even when a local
         // memory command or an empty input ends the turn without a model call.
@@ -174,8 +182,12 @@ internal sealed partial class BridgeController
     {
         // Settings UI changes must apply to the very next submission, not a later reload tick.
         _config = ConfigStore.Load();
+        // Retrying the same failed click cannot turn a model-authored label
+        // into a command, a local path or a player profile declaration.
+        if (attachment != null) ClearRetryChoiceFeedback();
+        else if (!isStageChoiceClick) isStageChoiceClick = RetryingChoiceClick(text);
         // Auto-detect a pasted local image/small text file path if no chip was already attached.
-        // Never allow AI-authored stage choice labels to trigger local file reads or slash commands.
+        // Never allow AI-authored stage choice labels to trigger local file reads.
         if (!isStageChoiceClick && attachment == null && ChatAttachmentLoader.TryExtractPathFromUserInput(text, out string detectedPath, out string remaining))
         {
             if (ChatAttachmentLoader.TryLoadFile(detectedPath, _config, out PendingChatAttachment? pathAttachment, out string pathError)
@@ -193,8 +205,25 @@ internal sealed partial class BridgeController
         }
         // A normal text attachment has a visible name and an independently
         // readable body. A caption never doubles as a command or goes to the desk.
+        CellInput? delivery = null;
+        if (attachment?.Kind == ChatAttachmentKind.Delivered)
+        {
+            using var mention = _memory.BeginMentionRequest(text, true);
+            if (!isStageChoiceClick && _config.EmbodiedVerbsEnabled && _config.EmbodiedCodeEnabled)
+                delivery = attachment.Delivery?.Resolve(_memory);
+            if (delivery == null || (delivery.Picture != null && !DeepSeekModels.AllowsImages(_config)))
+            {
+                _inputField.StageReplyFailure(text, true, delivery == null
+                    ? "刚才指的文件已变化或不可用，消息还没发出。" : "当前模型只读文字，换到能看图的模型再试。");
+                if (NativeInput.IsGameForeground() && CanOpenReplyWindow()) OpenInput();
+                return;
+            }
+        }
         bool sealedFile = !isStageChoiceClick && _config.SealedEncounterEnabled
             && attachment?.Kind == ChatAttachmentKind.TextFile;
+        // Capture how the player submitted the item before assigning any
+        // visible placeholder. A literal caption can have the same spelling.
+        bool gestureOnly = attachment != null && !isStageChoiceClick && string.IsNullOrWhiteSpace(text);
         if (sealedFile)
         {
             var placed = EncounterSubmission.Stage(DataPaths.Root(), text, attachment!);
@@ -206,24 +235,40 @@ internal sealed partial class BridgeController
             text = placed.PublicText;
             attachment = null;
         }
-        // Preserve the submitted words; command/lookup normalization belongs
+        // Preserve the submitted words; lookup normalization belongs
         // to its own consumers, not to the archived or outbound user body.
         if (string.IsNullOrWhiteSpace(text) && attachment == null) return;
-        if (!isStageChoiceClick && !sealedFile && attachment == null)
-        {
-            string cmd = text.Trim();
-            if (string.Equals(cmd, "/room", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(cmd, "/房间", StringComparison.Ordinal))
-            {
-                TryOpenLilithRoomFolder("slash_command", fromAutonomousImpulse: false);
-                return;
-            }
-        }
         string extraContext = "";
+        ManuscriptExcerpt? submittedPage = null;
         VisionImage? attachedImage = null;
         if (attachment != null)
         {
-            if (attachment.Kind == ChatAttachmentKind.Image)
+            if (delivery != null)
+            {
+                if (gestureOnly) text = DeliveryReference.Gesture;
+                extraContext = DeliveryReference.Context(delivery, gestureOnly);
+                attachedImage = delivery.Picture;
+                _sessionState.WorkingDesk.ObserveUserTurn(text);
+            }
+            else if (attachment.Kind == ChatAttachmentKind.Manuscript)
+            {
+                using var mention = _memory.BeginMentionRequest(text, true);
+                submittedPage = !isStageChoiceClick && _config.SealedEncounterEnabled
+                    ? attachment.PageReference?.Resolve(new SealedEncounterWorkspace(DataPaths.Root()), _memory) : null;
+                if (submittedPage == null)
+                {
+                    _inputField.StageReplyFailure(text, true, "原先指的稿页已不可用，这句话还没发出。");
+                    if (NativeInput.IsGameForeground() && CanOpenReplyWindow()) OpenInput();
+                    return;
+                }
+                if (gestureOnly)
+                {
+                    text = ManuscriptExcerpt.Gesture;
+                    submittedPage = submittedPage with { GestureOnly = true };
+                }
+                _sessionState.WorkingDesk.ObserveUserTurn(text);
+            }
+            else if (attachment.Kind == ChatAttachmentKind.Image)
             {
                 if (!DeepSeekModels.AllowsImages(_config))
                 {
@@ -262,27 +307,38 @@ internal sealed partial class BridgeController
         ValidPlayerSubmission();
         CancelAiSpeech("input_submit");
         _proactiveRequest=false;_activeProactiveKind="";_pendingProactiveReason=null;
-        if (!skipProfileCapture && !isStageChoiceClick)
+        if (!skipProfileCapture && !isStageChoiceClick && !gestureOnly)
             _memory.CaptureProfile(text);
         MemoryTurn? userTurn;
-        using(PreparationTiming.Measure("input.archive"))userTurn=_memory.AddHistory("user",text);
+        using (PreparationTiming.Measure("input.archive"))
+            userTurn = delivery != null ? _memory.AddDeliveryGesture(text, gestureOnly, delivery) : submittedPage != null
+                ? _memory.AddPageSubmission(text, submittedPage.Position, gestureOnly)
+                : gestureOnly ? _memory.AddAttachmentGesture(text)
+                : _memory.AddPlayerInput(text, isStageChoiceClick ? ChoiceOutcomeKind.Clicked : _lastTurnChoiceKind);
         PreparationTiming.Current?.Mark("input.archived");
         _reviewHandoff.Trim(_memory,_config);
         UserMemoryOperationResult? memoryOutcome = null;
-        if (!isStageChoiceClick && TryHandleMemoryCommand(userTurn, out memoryOutcome)) return;
+        if (!isStageChoiceClick && !gestureOnly && TryHandleMemoryCommand(userTurn, out memoryOutcome)) return;
         bool reusedUserTurn = _sessionState.LastUserEventId.Length > 0 && userTurn != null && _sessionState.LastUserEventId == userTurn.EventId;
         _sessionState.LastUserText=text;_sessionState.LastUserEventId=userTurn?.EventId??"";
         if (!reusedUserTurn)
         {
             string cleanInteractionSummary = StructuredInputHygiene.SummarizeForInteractionLog(text);
             _sessionState.AddSceneEvent(new LilithSceneEvent{EventId=userTurn?.EventId??Guid.NewGuid().ToString("N"),Kind=SceneEventKind.UserInput,Actor="player",Details=cleanInteractionSummary});
-            if (!isStageChoiceClick && !StructuredInputHygiene.IsSyntheticAttachmentPlaceholder(text))
+            if (!isStageChoiceClick && !gestureOnly && !StructuredInputHygiene.IsSyntheticAttachmentPlaceholder(text))
                 _memory.AddInteractionMemory("玩家说："+cleanInteractionSummary,"","user_input");
         }
         NativeEventLog.Trace("chat.send","mod","player",text);
         SubmitRequest(text, extraContext: extraContext, userEventId: userTurn?.EventId ?? "",
             memoryOperation: memoryOutcome, reviewAuthorized: reviewAuthorized, attachedImage: attachedImage,
-            skipNaturalMemory: isStageChoiceClick);
+            skipNaturalMemory: isStageChoiceClick || gestureOnly, submittedPage: submittedPage,
+            submittedFile: attachment == null || isStageChoiceClick ? null : attachment.Kind switch
+            {
+                ChatAttachmentKind.Delivered => delivery,
+                ChatAttachmentKind.TextFile => new CellInput(attachment.DisplayName, attachment.TextContent),
+                ChatAttachmentKind.Image when attachedImage != null => new CellInput(attachment.DisplayName, "", attachedImage),
+                _ => null
+            });
     }
     private void InjectPlayerText(string text)
     { SubmitPlayerText(text,ConsumeReviewAuthorization());_lastTestInputSentAt=Time.unscaledTime; }

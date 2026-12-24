@@ -90,8 +90,10 @@ internal sealed partial class MemoryStore
             .Concat(_history.GroupBy(t => t.EventId).Select(g => g.First())
                 .Where(t => (!archive.ContainsId(t.EventId) || denied.Contains(t.EventId)) && IsNativeHistoryRecord(t)))
             .OrderBy(t => t.Timestamp).ThenBy(t => t.Sequence).ToList();
+        // Both passes belong to the same synchronous read under _experienceLock.
+        // Recheck history fallbacks against this read's suppression set too.
         var native = raw.Where(t => IsNativeUtterance(t) && t.DeliveryState == "delivered"
-            && !IsExperienceSuppressed(t.EventId) && IsMentionAllowed(t)).ToList();
+            && !denied.Contains(t.EventId) && IsMentionAllowed(t)).ToList();
         var artifacts = _autonomous.Concat(_reflectionNotes).Concat(_reflectionLessons)
             .Concat(_relationshipReadings).Concat(_dreams).Concat(_summaries).Concat(_profile).ToList();
         var currentClosure = new HashSet<string>(currentSources, StringComparer.Ordinal);
@@ -174,7 +176,7 @@ internal sealed partial class MemoryStore
             var (history, currentSources, raw, native, artifacts, currentClosure)
                 = BuildNativeDialoguePools(playerDirected, contextConfig, authorization);
             var selected = new List<MemoryTurn>();
-            bool mayRecall = playerDirected && query.Length > 0
+            bool mayRecall = playerDirected && query.Length > 0 && !MemorySemantics.SkipAutomaticRecall(query)
                 && MemorySemantics.RequestedHistorySpeaker(query) != "user"
                 && MemorySemantics.ExtractPlayerClaim(query).Length == 0
                 && !Regex.IsMatch(query, @"(?:别|不要|不用|先不|不想).{0,6}(?:提|聊|谈|讲)");
@@ -184,7 +186,10 @@ internal sealed partial class MemoryStore
                 // One synchronous request can test/rank the same text several
                 // times. Reuse only pure lexical values here; selected ids and
                 // every live eligibility filter below are still rebuilt.
-                var queryTokens = MemorySemantics.MatchingTokens(query);
+                bool namesNative = NamesNativeSpeech(query), refersLatest = RefersToLatestSpeech(query);
+                // Calling her by name used to match the whole name plus its two
+                // bigrams. An incidental greeting alone could recall months-old dialogue.
+                var queryTokens = NativeRecallTokens(query, namesNative);
                 var matches = new Dictionary<string, MemorySemantics.MatchingResult>(StringComparer.Ordinal);
                 MemorySemantics.MatchingResult Match(string text)
                 {
@@ -193,7 +198,6 @@ internal sealed partial class MemoryStore
                             ExperienceBodyTokens(text)));
                     return match;
                 }
-                bool namesNative = NamesNativeSpeech(query), refersLatest = RefersToLatestSpeech(query);
                 // Reuse the existing relevance/ranking and archive, without changing
                 // their threshold. A bare shared topic is not enough to replay idle lines.
                 var archiveNative = GetExperienceValidationView().HasAmbiguousEventIds
@@ -261,6 +265,12 @@ internal sealed partial class MemoryStore
         }
         return new MentionScope(() => _nativeDialoguePolicy.Value = previous);
     }
+
+    internal static HashSet<string> NativeRecallTokens(string query, bool explicitSpeech)
+        // A generic invitation to play can also hit three overlapping pairs
+        // in a stock line. Keep specific topic words and explicit lookups.
+        => MemorySemantics.MatchingTokens(explicitSpeech ? query
+            : query.Replace("莉莉丝", " ").Replace("一起玩", " "));
 
     private static bool NamesNativeSpeech(string query) => Regex.IsMatch(query,
         @"(?:原生|游戏|剧情|开场).{0,12}(?:对白|对话|台词|说|讲|回顾)|(?:对白|台词).{0,10}(?:什么|哪|回顾|说|讲|记得)")

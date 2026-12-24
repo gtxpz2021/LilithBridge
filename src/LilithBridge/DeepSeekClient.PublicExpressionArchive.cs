@@ -16,7 +16,7 @@ internal sealed partial class DeepSeekClient
         // history/process grant. Preserve the body, but withhold recovery.
         if(owner.HasChatHistorySupply||owner.ReviewBudget!=null){tracked=false;error="ephemeral_review_or_history_grant_not_transferable";}
         if(owner.StorySupplyChecks.Count>(owner.HasGeneratedReplySupplyGuard?1:0)){tracked=false;error="external_story_permission_not_serializable";}
-        if(generated.Any(g=>g.Metadata.PublicExpression?.Sources.Complete==false||g.Metadata.PublicExpressionFinalSources?.Sources.Complete==false))
+        if(generated.Any(g=>g.ReadMetadata.PublicExpression?.Sources.Complete==false||g.ReadMetadata.PublicExpressionFinalSources?.Sources.Complete==false))
         {tracked=false;error="prior_public_expression_closure_unavailable";}
         if(store!=null)
         {

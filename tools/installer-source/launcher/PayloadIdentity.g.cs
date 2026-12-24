@@ -1,1 +1,1 @@
-namespace LilithSetupLauncher { internal static class PayloadInfo { internal const string Hash="b12e324103d7d59bf08550157e1fbb2ed29d9bb67081f644e10ae481eb86e6bc"; internal const long Bytes=61269176L; } }
+namespace LilithSetupLauncher { internal static class PayloadInfo { internal const string Hash="cfd8f17a83584012e8f6a567e1ff0eb309feb5a67e7cbe07e379d690cb8fa34d"; internal const long Bytes=29104386L; } }

@@ -74,7 +74,7 @@ internal sealed partial class DeepSeekClient
     private static ReviewToolOutcome ThoughtReadUnavailable(ThoughtReadPacket p, DialogueRequest request)
         => ReviewProcess.Empty(p.Status, p.Reason) with { Json = ThoughtReadJson(p, request), ReadDataVersion = p.DataVersion };
 
-    private static string ThoughtReadJson(ThoughtReadPacket p, DialogueRequest request)
+    internal static string ThoughtReadJson(ThoughtReadPacket p, DialogueRequest request)
     {
         string RegisterItem(ThoughtReadItem i) => request.RegisterReviewHandle("thought", i.Material.Ref.Key,
             i.Material.Ref.Kind == "day" ? i.Turn.EventId : "", i.Material.VersionFingerprint);
@@ -118,7 +118,7 @@ internal sealed partial class DeepSeekClient
             next_locator = p.NextCursor.Length == 0 ? null : p.Options.Scope == "focus"
                 ? (object)new { mode = "thought", history_scope = "focus", query = p.Query, history_cursor = p.NextCursor }
                 : new { mode = "thought", history_scope = "sources", history_ref = sourceAlias, history_cursor = p.NextCursor },
-            used_calls = request.ReviewCalls, remaining_calls = Math.Max(0, ReviewContext.MaxCallsPerTurn - request.ReviewCalls),
+            used_calls = request.ReviewCalls, remaining_calls = Math.Max(0, request.ReadLimit - request.ReviewCalls),
             write_references_added = false
         });
     }

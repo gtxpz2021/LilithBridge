@@ -16,10 +16,11 @@ internal sealed class PublicFinalDraft
     private readonly Func<bool> _permission;
     private readonly Func<string,string> _project;
     private readonly StringBuilder _raw=new();
+    private static readonly char[] TerminalSyntax = { '<', '`' };
     private readonly List<string> _ready=new();
     private string _response="",_item="",_segment="",_body="",_reason="";
     private int _output=-1,_sequence=-1,_through,_revision;
-    private bool _part,_blocked,_syntaxBlocked,_sealed,_selected;
+    private bool _part,_blocked,_sealed,_selected,_checkProjection=true;
     internal string LatestKey {get;private set;}="";
     internal string GenerationId {get;private set;}="";
     internal PublicStreamItemIdentity? Identity {get;private set;}
@@ -65,18 +66,30 @@ internal sealed class PublicFinalDraft
         }
         if(type!="response.output_text.delta"||!Matches(e))return;
         if(!_part||!e.TryGetProperty("delta",out var d)||d.ValueKind!=JsonValueKind.String){_blocked=true;return;}
-        _raw.Append(d.GetString());
-        if(_raw.Length>131072){_blocked=true;_reason="public_prefix_limit";return;}
-        string raw=_raw.ToString(),start=raw.TrimStart();
-        if(start.Length==0)return;
-        if(start[0] is '{' or '[' or '<' or '`'){_syntaxBlocked=true;return;}
-        int cut=raw.IndexOfAny(new[]{'<','`'});
-        string body=MemoryStore.Clean(cut<0?raw:raw[..cut]);
+        // Only the prefix before a possible control or code span is eligible.
+        // Do not keep copying/scanning the withheld suffix with every delta.
+        // The protocol still consumes the whole stream and validates the full item.
+        string delta=d.GetString()!;
+        int cut=delta.IndexOfAny(TerminalSyntax);
+        int length=cut<0?delta.Length:cut;
+        if(_raw.Length+length>131072){_blocked=true;_reason="public_prefix_limit";return;}
+        if(cut>=0)_blocked=true;
+        if(length==0)return;
+        _raw.Append(delta,0,length);
+        string body=MemoryStore.Clean(_raw.ToString());
+        if(body.Length==0)return;
+        if(body[0] is '{' or '['){_blocked=true;return;}
+        if(_checkProjection||delta.Contains('['))
+        {
+            _checkProjection=ReplySanitizer.DeferPublicPrefix(body,_owner.ReviewCurrentText,out bool terminalOnly);
+            if(terminalOnly)_blocked=true;
+            if(_checkProjection)return;
+        }
         if(!body.StartsWith(_body,StringComparison.Ordinal)){_blocked=true;_reason="projection_changed";return;}
         _body=body;
         if(_segment.Length==0&&!Checkpoint(body,Array.Empty<string>(),0,"receiving"))
         {_blocked=true;_reason="initial_checkpoint_unavailable";return;}
-        if(_syntaxBlocked||_revision>=24)return;
+        if(_revision>=24)return;
         var units=StableUnits(body,_through);if(units.Through<=_through||_ready.Count+units.Chunks.Length>48)return;
         if(!Checkpoint(body,_ready.Concat(units.Chunks).ToArray(),units.Through,"receiving"))
         {_blocked=true;_reason="checkpoint_unavailable";}
@@ -163,10 +176,10 @@ internal sealed class PublicFinalDraft
     {
         if(_segment.Length==0)return;
         if(S(response,"id")!=_response||!response.TryGetProperty("output",out var output)||output.ValueKind!=JsonValueKind.Array
-            ||_output>=output.GetArrayLength())throw Mismatch();
+            ||_output>=output.GetArrayLength())throw Mismatch("response_or_output");
         var item=output[_output];
         if(S(item,"id")!=_item||S(item,"type")!="message"||S(item,"role")!="assistant"
-            ||S(item,"phase") is not ("" or "final_answer")||output.EnumerateArray().Count(x=>S(x,"id")==_item)!=1)throw Mismatch();
+            ||S(item,"phase") is not ("" or "final_answer")||output.EnumerateArray().Count(x=>S(x,"id")==_item)!=1)throw Mismatch("item_identity");
     }
     internal bool Seal(string wire,bool selected)
     {
@@ -176,7 +189,9 @@ internal sealed class PublicFinalDraft
         {
             string body=MemoryStore.Clean(_project(wire));
             var committed=_work.FinalProgressCommitted(_segment);
-            if(committed.Through>body.Length||body[..committed.Through]!=_body[..committed.Through])throw Mismatch();
+            if(committed.Through>body.Length||body[..committed.Through]!=_body[..committed.Through])
+                throw Mismatch(wire.StartsWith(_raw.ToString(),StringComparison.Ordinal)?"projection_changed":"wire_changed",
+                    committed.Through,body.Length);
             // The not-yet-submitted suffix may be revised by a terminal item. Its
             // preceding immutable checkpoint remains available under the same owner.
             string[] ready=selected?committed.Chunks:committed.Chunks.Concat(BubbleChunks.Split(body[committed.Through..])).ToArray();
@@ -222,5 +237,13 @@ internal sealed class PublicFinalDraft
     }
     internal StreamAppearanceEvidence[] Appearance()=>_segment.Length==0?Array.Empty<StreamAppearanceEvidence>():_work.FinalProgressAppearance(_segment);
     internal PublicFinalCanonical? Canonical=>_selected&&LatestKey.Length>0?new(GenerationId,LatestKey):null;
-    private static OpenAIProtocolException Mismatch()=>new("openai_public_final_mismatch","最终答复与已提交显示的公开前缀不一致；原片段及显示状态保留，本轮其余内容和控制未交付。");
+    private OpenAIProtocolException Mismatch(string reason,int committed=-1,int terminal=-1)
+    {
+        // Fixed categories and lengths only. Do not record either version of the text.
+        _reason="terminal_"+reason;
+        string lengths=committed<0?"":$";committed_chars={committed};terminal_chars={terminal}";
+        try{NativeEventLog.Trace("public_final.mismatch","mod","system","final stream reconciliation rejected",
+            "reason="+reason+lengths);}catch{}
+        return new("openai_public_final_mismatch","最终答复与已提交显示的公开片段不一致；已显示的内容保留，其余回复和操作已停止。");
+    }
 }

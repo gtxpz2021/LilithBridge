@@ -34,7 +34,8 @@ internal static partial class ConfigStore
 {
     private static void ReadOpenAISelection(BridgeConfig config, JsonElement root)
     {
-        config.ModelProvider = ReadString(root, "llm_provider") == "openai" ? "openai" : "deepseek";
+        config.ModelProvider = ProviderName(ReadString(root, "llm_provider"));
+        ReadLocalSettings(config, root);
         if (!root.TryGetProperty("openai", out var settings) || settings.ValueKind != JsonValueKind.Object) return;
         config.OpenAIModel = ReadString(settings, "model") ?? config.OpenAIModel;
         config.OpenAIReasoningEffort = OpenAIProtocol.NormalizeEffort(config.OpenAIModel, ReadString(settings, "reasoning_effort"));
@@ -83,7 +84,9 @@ internal static partial class ConfigStore
                 ?? throw new InvalidDataException("Config root must be an object");
             if (name == "provider")
             {
-                if (value is not ("openai" or "deepseek")) throw new ArgumentException("Invalid provider");
+                if (value is not ("openai" or "deepseek" or "local")) throw new ArgumentException("Invalid provider");
+                if (value == "local" && !LocalInference.Installed(root))
+                    throw new InvalidOperationException("本机模型还未就绪，保留原选择。");
                 document["llm_provider"] = value;
             }
             else

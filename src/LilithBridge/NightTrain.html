@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="lilith-stage-size" content="720x600">
+<title>差不多到了</title>
+<!-- 原型和第一、二条线路源于小房间的一次独立试演。桥上整理了盲选、返程、画面和票夹。 -->
+<style>
+*{box-sizing:border-box}
+html{font-size:16px}
+html,body{margin:0;height:100%;overflow:hidden;background:#03060c}
+body{display:flex;align-items:center;justify-content:center;color:#cfd9e8;
+ font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif}
+#app{position:relative;flex:0 0 auto;width:45rem;height:37.5rem;overflow:hidden;border-radius:.5rem;
+ background:radial-gradient(120% 95% at 50% -10%,#11203a 0%,#070d18 52%,#04070d 100%);
+ box-shadow:0 0 0 1px rgba(120,165,230,.10),0 1.5rem 4rem rgba(0,0,0,.75)}
+.win{position:absolute;left:1.7rem;right:1.7rem;top:1.5rem;height:16rem;border-radius:.45rem;
+ overflow:hidden;cursor:crosshair;background:linear-gradient(180deg,#0d1a2d,#0a1220 55%,#060b13);
+ box-shadow:inset 0 0 3.5rem rgba(0,0,0,.85),0 0 0 1px rgba(140,180,240,.13)}
+.lights{position:absolute;inset:0;transition:opacity .6s}
+.light{position:absolute;left:0;border-radius:50%;opacity:0;box-shadow:0 0 1.1rem currentColor;
+ animation-name:drift;animation-timing-function:linear;animation-iteration-count:infinite}
+@keyframes drift{0%{transform:translateX(48rem);opacity:0}9%{opacity:.9}90%{opacity:.75}100%{transform:translateX(-8rem);opacity:0}}
+.win.waiting .lights{opacity:.55}
+.win.brake .lights{animation:settle .5s ease-out}
+@keyframes settle{0%{transform:translateX(-.7rem)}60%{transform:translateX(.18rem)}100%{transform:translateX(0)}}
+.win.rush .lights{animation:shudder .5s ease-out}
+@keyframes shudder{0%{transform:translateX(3.2rem);filter:blur(.22rem)}100%{transform:translateX(0);filter:blur(0)}}
+.wtop{position:absolute;left:0;right:0;top:0;z-index:5;display:flex;justify-content:space-between;
+ padding:.7rem .95rem;font-size:.7rem;letter-spacing:.14rem;color:#5c708c;pointer-events:none}
+.winhint{position:absolute;left:1rem;right:1rem;bottom:.7rem;z-index:5;text-align:center;
+ font-size:.74rem;color:#8b9fbb;opacity:0;transition:opacity .4s;pointer-events:none}
+.winhint.on{opacity:.95}
+.signboard{position:absolute;left:50%;top:50%;z-index:4;opacity:0;white-space:nowrap;
+ transform:translate(-50%,-50%) rotate(-1.6deg) scale(1.2);
+ background:#f2f4f7;color:#080d16;padding:.55rem 1.35rem;border-radius:.22rem;
+ font-size:1.5rem;font-weight:700;letter-spacing:.2rem;
+ box-shadow:0 .55rem 1.8rem rgba(0,0,0,.65);transition:opacity .3s,transform .3s}
+.signboard.on{opacity:1;transform:translate(-50%,-50%) rotate(-1.6deg) scale(1)}
+.signboard.flash{animation:flashby .75s ease-out both}
+@keyframes flashby{
+ 0%{opacity:0;filter:blur(.4rem);transform:translate(-16%,-50%) rotate(9deg) scale(1.5)}
+ 40%{opacity:1;filter:blur(0);transform:translate(-50%,-50%) rotate(-1.6deg) scale(1)}
+ 100%{opacity:1;filter:blur(0);transform:translate(-50%,-50%) rotate(-1.6deg) scale(1)}}
+.panel{position:absolute;left:1.7rem;right:1.7rem;top:18.3rem;height:7rem}
+.clue{font-size:.92rem;line-height:1.55;color:#93a7c2;min-height:2.9rem;font-style:italic}
+.clue b{color:#e8effa;font-style:normal;font-weight:600;margin-right:.35rem}
+.clue .lili{color:#f0e6d2;font-style:normal}
+.clue .mini{color:#68788f;font-style:normal;font-size:.74rem}
+.opts{display:flex;gap:.9rem;margin-top:.5rem}
+.opt{flex:1;padding:.82rem .3rem;border-radius:.3rem;font-family:inherit;cursor:pointer;
+ background:rgba(255,255,255,.035);border:1px solid rgba(150,190,240,.2);color:#e3ecf8;
+ font-size:1.12rem;font-weight:600;letter-spacing:.14rem;white-space:nowrap;
+ transition:background .18s,border-color .18s,transform .18s,color .18s}
+.opt:hover:not(:disabled){background:rgba(150,190,240,.13);border-color:rgba(150,190,240,.55);transform:translateY(-.08rem)}
+.opt:disabled{cursor:default;opacity:.3}
+.opt.picked{background:#f2f4f7;border-color:#f2f4f7;color:#080d16;opacity:1}
+.ticket{position:absolute;left:1.7rem;right:1.7rem;top:26.3rem;height:10rem;border-radius:.28rem;
+ padding:.7rem .9rem;display:flex;flex-direction:column;color:#141a26;
+ background:linear-gradient(160deg,#fbf8f1,#e6e0d3);box-shadow:0 .7rem 1.8rem rgba(0,0,0,.55)}
+.thead{display:flex;justify-content:space-between;font-size:.64rem;letter-spacing:.2rem;color:#8d8472;
+ padding-bottom:.4rem;border-bottom:1px dashed rgba(30,40,60,.25)}
+.stamps{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:.55rem;padding-top:.6rem}
+.stamp{border:1px dashed rgba(30,40,60,.22);border-radius:.2rem;display:flex;flex-direction:column;
+ align-items:center;justify-content:center;gap:.3rem}
+.stamp .nm{font-size:.84rem;font-weight:700;letter-spacing:.04rem;color:#9a3b2e;
+ border:.13rem solid #9a3b2e;border-radius:.15rem;padding:.1rem .28rem;
+ transform:rotate(-3deg);opacity:0;transition:opacity .3s}
+.stamp.done .nm{opacity:.88;animation:pop .45s ease-out}
+@keyframes pop{0%{transform:rotate(-3deg) scale(1.8);opacity:0}60%{transform:rotate(-3deg) scale(.94)}100%{transform:rotate(-3deg) scale(1);opacity:.88}}
+.stamp .tg{font-size:.58rem;letter-spacing:.12rem;color:#8d8472;opacity:0;transition:opacity .3s .22s}
+.stamp.done .tg{opacity:1}
+.endcard{position:absolute;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;
+ background:rgba(3,6,12,.88);opacity:0;pointer-events:none;transition:opacity .45s}
+.endcard.on{opacity:1;pointer-events:auto}
+.paper{width:35rem;max-height:33rem;display:flex;flex-direction:column;gap:.55rem;
+ padding:1.15rem 1.35rem;border-radius:.3rem;color:#141a26;
+ background:linear-gradient(160deg,#fbf8f1,#e7e1d4);box-shadow:0 1.5rem 3.5rem rgba(0,0,0,.7)}
+.ptitle{font-size:.95rem;font-weight:700;letter-spacing:.16rem;color:#1c2a3d;
+ padding-bottom:.5rem;border-bottom:1px dashed rgba(30,40,60,.25)}
+.prow{display:flex;align-items:baseline;gap:.55rem;font-size:.8rem;line-height:1.5;
+ padding-bottom:.45rem;border-bottom:1px dashed rgba(30,40,60,.14)}
+.pn{flex:0 0 7.2rem;font-weight:700;color:#1c2a3d}
+.pt{flex:0 0 auto;font-size:.56rem;letter-spacing:.1rem;color:#9a3b2e;
+ border:.1rem solid #9a3b2e;border-radius:.12rem;padding:0 .2rem;transform:translateY(-.1rem)}
+.pl{flex:1;color:#4b5567;font-style:italic}
+.again{margin-top:.5rem;align-self:flex-start;font-family:inherit;cursor:pointer;
+ padding:.5rem 1.3rem;border-radius:.25rem;border:1px solid #1c2a3d;background:transparent;
+ color:#1c2a3d;font-size:.8rem;letter-spacing:.14rem;transition:.2s}
+.again:hover{background:#1c2a3d;color:#f6f3ec}
+/* Night service */
+body{font-family:"Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
+.win{background:linear-gradient(#091528 2%,#1a3453 52%,#a57471 87%,#1a1928)}
+.moon{position:absolute;right:22%;top:25%;width:2.25rem;height:2.25rem;border-radius:50%;background:#fff3ca;box-shadow:0 0 2rem #ffc87488}
+.sky{position:absolute;bottom:1.7rem;left:0;height:9rem;width:200%;animation:rail 38s linear infinite}
+.near{bottom:0;height:7.5rem;animation-duration:20s}
+.win.brake .sky,.win.brake .post{animation-play-state:paused}
+@keyframes rail{to{transform:translateX(-50%)}}
+.post{position:absolute;inset:3.9rem auto 0 0;width:.35rem;box-shadow:1rem 2rem 0 -.04rem #081020;background:#070e1a;animation:post 5.7s linear infinite}
+.post:before,.post:after{content:'';position:absolute;top:.3rem;left:-1.1rem;width:2.7rem;height:.17rem;background:#060e1c}
+.post:after{top:.69rem;left:-.7rem;width:2.1rem}
+@keyframes post{from{transform:translateX(72rem)}to{transform:translateX(-5rem)}}
+.rails{position:absolute;inset:0;background:linear-gradient(178deg,transparent 32%,#040c1688 32.2%, transparent 32.7%),linear-gradient(178deg,transparent 34%,#040d1988 34.3%,transparent 34.6%),linear-gradient(to top,#050b16 1%,#050b1655 6%,transparent 19%);box-shadow:inset 0 0 2rem #02050f99}
+.wtop,.clue .mini{color:#abc0dc}.wtop{z-index:3}.winhint{letter-spacing:.05rem;color:#f3f4fc;text-shadow:0 .1rem .28rem #000;background:#060b16ca;padding:.25rem .55rem;border-radius:.2rem}
+.lights{opacity:.65}.opt{font-size:1.04rem;letter-spacing:.11rem}.opt:focus-visible,.again:focus-visible,.prow:focus-visible{outline:2px solid #be7646}
+.ticket{background:radial-gradient(circle at left center, transparent .45rem, #fffdf3 .49rem, #ece4d7 94%)}
+.thead{color:#766d5e;align-items:center;font-size:.73rem}.stamp .tg{font-size:.68rem;color:#65584c}.stamp .nm{font-size:.94rem}
+#book{border:0;outline-offset:2px;background:none;font:inherit;cursor:pointer;letter-spacing:.12rem;color:#8a402d;padding:0 .3rem}
+#book:hover{text-decoration:underline}#book:disabled{visibility:hidden}
+#route{background:none;border:0;padding:.15rem 0;font:inherit;letter-spacing:.12rem;text-align:left;color:#82402b;cursor:pointer}
+#route:not(:disabled):after{content:" ⇄";font-size:.93rem;line-height:.63rem}
+#route:not(:disabled):hover{text-decoration:underline}
+#route:disabled{color:inherit;cursor:default;opacity:1}
+.departure .times{display:flex;gap:.7rem;align-items:center;justify-content:space-between}
+.times .again{flex:1;padding:.55rem .5rem;margin-top:.35rem}
+.departure .ptitle{display:flex;align-items:baseline;justify-content:space-between}
+.departure .ptitle small{color:#82402b;font-size:.72rem;font-weight:500;letter-spacing:.08rem}
+.departure .platform{background:transparent;border:none;padding:0 .5rem;display:flex;align-items:center;width:100%;font:inherit;
+ font-size:.94rem;color:#213044;cursor:pointer;position:relative;border-radius:.25rem;text-align:left}
+.departure .platform:hover,.departure .platform:focus-visible{background:#76380f0c}
+.departure .platform b{width:2.8rem;color:#984c34;font-size:.72rem;margin:.95rem 0;letter-spacing:.13rem}
+.departure .platform span{flex:1;overflow-wrap:anywhere;padding:.35rem .4rem .35rem 1.6rem;border-left:.09rem solid #c28d6d}
+.departure .platform span:before{content:"";position:absolute;top:calc(50% - .24rem);left:3.09rem;width:.38rem;height:.38rem;border:1px solid #984c34;border-radius:1rem;background:#fff8e9}
+.departure .platform em{font-style:normal;font-size:.74rem;color:#79422e;letter-spacing:.1rem}
+.departure .platform:hover span:before{background:#984c34}
+.departure .back{border-top:1px dashed #bbaa99;margin:.35rem 0 0;display:flex;justify-content:space-between;align-items:baseline}
+.departure .back span{font-size:.78rem;color:#615744}
+.paper{width:39.4rem;max-height:34.6rem;overflow-y:auto;overflow-wrap:anywhere;gap:.62rem}
+.paper>*{flex-shrink:0}.pn{flex-basis:7.85rem}.pl{font-size:.83rem;line-height:1.62}
+button.prow{display:flex;width:100%;font:inherit;font-size:.88rem;color:#1c2a3d;text-align:left;background:none;border:0;border-bottom:1px dashed #bbaea2;cursor:pointer;padding:.6rem .14rem}
+button.prow:not(:disabled):hover,button.prow.active{background:#dfd1bb}button.prow:disabled:not(.active){opacity:.6;cursor:default}
+.actions{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}.actions .again{padding:.54rem .76rem}
+.again.dark{background:#1b314a;color:#f5f1e8}.again.dark:hover{background:#345171}
+.again:disabled{cursor:default;opacity:.5}
+.note{font-size:.87rem;color:#5e5047;line-height:1.72;white-space:pre-line}
+.postcard{border-left:.16rem solid #9f483c;padding:.5rem 1rem .5rem 1rem;font-size:.99rem;line-height:1.75;white-space:pre-line;color:#172332;background:#fff8ee70}
+.stub{border-top:1px dashed #a89887;padding-top:.6rem}.stub .again{padding:.35rem .7rem;font-size:.74rem}
+.keepnote{color:#774638;font-size:.8rem}
+/* The postmark on the other half of the map. */
+#rook[hidden],#mapCase[hidden]{display:none}
+#rook{position:absolute;z-index:3;left:9%;top:1.38rem;border:0;width:6.9rem;height:6.1rem;padding:0;overflow:visible;cursor:pointer;background:transparent}
+#rook svg{display:block;width:100%;height:100%;overflow:visible}
+#rook svg .bill{transform-origin:64px 32px;animation:nod 5s infinite}
+#rook:hover .bill{animation:none;transform:rotate(10deg)}
+#rook svg .slip{transform-origin:93px 34px;animation:slip 2.4s infinite ease-in-out}
+#rook:focus-visible{outline:1px solid #fef2d2;border-radius:2rem}
+#rook:disabled{cursor:default;opacity:.72}
+@keyframes nod{0%,74%,88%,100%{transform:rotate(0)}79%{transform:rotate(7deg)}83%{transform:rotate(-4deg)}}
+@keyframes slip{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(12deg)}}
+#win.birdline{background:radial-gradient(ellipse at 71% 110%,#f7b591 0,#be8490 24%,#54567d 51%,#242d54 76%,#0d1430 100%)}
+.birdline .moon{background:#ffebb4;box-shadow:0 0 2.3rem #f9c98288}
+.departure .times .special{position:relative;color:#89442a;border-color:#a4583f}
+.departure .times .special.dark,.departure .times .special:hover{color:#fff4dc;background:#92412f}
+#mapCase{position:absolute;inset:0;display:grid;place-items:center;z-index:12;background:linear-gradient(180deg,#0a1024b8,#020407ec)}
+.chart{position:relative;width:39.5rem;background:#f6eddb;color:#213740;border-radius:.32rem;padding:.95rem 1.15rem .78rem;
+ box-shadow:0 .55rem 3rem #0105158c,0 0 0 .05rem #e9daca;overflow:hidden}
+.chart:before,.chart:after{position:absolute;content:"";top:75%;background:#11141d;border-radius:1rem;width:.84rem;height:.84rem;left:-.46rem}
+.chart:after{right:-.46rem;left:auto}
+.chart .top{display:flex;align-items:center;justify-content:space-between;padding-bottom:.56rem}
+.chart h2{margin:0;font-size:1.11rem;letter-spacing:.22rem}
+.chart .ticketNo{font:600 .77rem Georgia,serif;color:#95432d;letter-spacing:.12rem}
+.chart .art{position:relative;aspect-ratio:600/300;width:100%;background:#efe2c9;isolation:isolate;
+ border:.065rem solid #9b866b;box-shadow:inset 0 0 1.3rem #aa896728}
+.chart .art svg{width:100%;height:100%;display:block}
+.chart .torn{pointer-events:none;stroke:#9c8161;stroke-width:1.4;fill:none;stroke-linejoin:round;
+ filter:drop-shadow(2px 0 #fffdf1)}
+.chart .places{position:absolute;inset:0}
+.chart .places button{position:absolute;transform:translate(-50%,-50%);font-family:inherit;
+ color:#203c43;background:#fff9e7;border:1px solid #4f675c;box-shadow:0 .14rem .1rem #594d3320;
+ font-size:.9rem;font-weight:600;letter-spacing:.1rem;border-radius:.16rem;cursor:pointer;white-space:nowrap;padding:.32rem .56rem}
+.chart .places button:after{content:"";position:absolute;left:0;right:0;bottom:100%;height:3.3rem}
+.chart .places button:hover:not(:disabled),.chart .places button:focus-visible{color:white;background:#264850}
+.chart .places button:disabled{cursor:default;opacity:1}
+.chart .places .her{color:#933e29;border-color:#a1412d;box-shadow:0 0 0 2px #f6e7cc,0 0 0 3px #a1412d;transform:translate(-50%,-50%) rotate(-5deg)}
+.chart .places .my{color:#fff9e7;background:#264850}
+.chart .places .her.my{color:white;background:#98402a}
+.chart .sideNote{display:flex;gap:.95rem;min-height:4.8rem;align-items:center;padding:.55rem .32rem;
+ border-bottom:1px dashed #b29a76}
+.chart .mark{flex:none;display:grid;place-items:center;border:1px solid currentColor;border-radius:50%;
+ font:bold .92rem/1.35 "Microsoft YaHei",sans-serif;text-align:center;white-space:pre-line;
+ width:3.25rem;height:3.25rem;color:#a3412c;box-shadow:0 0 0 2px #f6eddb,0 0 0 3px #a3412c;transform:rotate(-10deg)}
+.chart .riddle{font-weight:500;font-size:.97rem;line-height:1.65;max-height:5.85rem;overflow-y:auto;flex:1}
+.chart .foot{display:flex;align-items:center;justify-content:space-between;min-height:3rem;gap:.5rem;padding-top:.35rem}
+.chart .note{font-size:.79rem;line-height:1.52;flex:1;color:#5b5146}
+.chart .foot button{flex:none;margin:0;padding:.45rem .72rem}
+#arc{fill:none;stroke:#9f422c;stroke-width:2.7;stroke-dasharray:5 4;stroke-linecap:round;pointer-events:none}
+@media(prefers-reduced-motion:reduce){#rook svg .bill,#rook svg .slip{animation:none}}
+@media(prefers-reduced-motion:reduce){.light,.sky,.post{animation-play-state:paused!important}.post{display:none}.signboard.flash{animation:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="win" id="win">
+    <div class="moon"></div><div id="town"></div>
+    <div class="lights" id="lights"></div><div class="post"></div><div class="rails"></div>
+    <button id="rook" title="乌鸦只卖半张地图" aria-label="找乌鸦买半张地图" hidden>
+<svg viewBox="0 0 128 112" aria-hidden="true">
+ <g stroke="#131721" stroke-linecap="round">
+  <path d="M51 63l-5 13-9 1m9-1 5 3m8-15-1 11-6 2m6-2 6 3" stroke-width="2.8" fill="none"/>
+  <path fill="#111724" d="M42 52L3 73 23 71 12 79 47 64Q69 74 74 54L77 33C69 14 51 33 42 52Z"/>
+  <path fill="#25314c" d="M68 38Q55 30 38 49L13 67 37 63Q54 58 68 38" stroke="#354462"/>
+  <path d="M62 39Q53 41 40 51m20-6-22 13m16-5-12 8" stroke="#5b6994" opacity=".7"/>
+ </g>
+ <g class="bill"><path d="M53 39Q52 12 73 18Q80 20 82 26L105 34 83 35 90 39 77 37 72 49Z" fill="#101625"/>
+  <path d="M77 26L103 34 79 32" fill="#353d55"/><path d="M54 30Q58 14 73 19" fill="none" stroke="#a6adde" opacity=".8"/>
+  <circle cx="73" cy="26" r="2.3" fill="#fdda8b"/><circle cx="74" cy="26.2" r="1.3" fill="#212131"/>
+  <g class="slip"><path d="M94 34L108 50 104 52 106 56 99 57 98 60 92 60 82 48Z" fill="#fee0a0" stroke="#ffedce"/>
+  <path d="M88 46l7 5 8-1M94 38l4 15" stroke="#ad4b26" stroke-width="1.3" fill="none" stroke-dasharray="2 1"/>
+  <circle cx="98" cy="52" r="2.3" fill="#c44d2c"/></g>
+ </g>
+</svg></button>
+    <div class="wtop"><span id="prog">第 1 站 / 共 4 站</span><span>终点 · 差不多到了</span></div>
+    <div class="signboard" id="signboard"></div>
+    <div class="winhint" id="winhint"></div>
+  </div>
+  <div class="panel">
+    <div class="clue" id="clue"></div>
+    <div class="opts"><button class="opt" id="o0"></button><button class="opt" id="o1"></button></div>
+  </div>
+  <div class="ticket">
+    <div class="thead"><button type="button" id="route" title="换一班车，挑一站上车">夜车 001 次</button><span id="routehint">你选开头，她选后半，就有了新站</span><button id="book">票夹 ↗</button></div>
+    <div class="stamps" id="stamps"></div>
+  </div>
+  <div class="endcard" id="endcard"><div class="paper" id="paper"></div></div>
+<div id="mapCase" hidden>
+ <section class="chart" role="dialog" aria-modal="true" aria-label="半张地图">
+  <div class="top"><h2>半张地图</h2><span class="ticketNo">LATE POST　/　№ 004</span></div>
+  <div class="art">
+   <svg viewBox="0 0 600 300" preserveAspectRatio="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+     <pattern id="squares" width="22" height="22" patternUnits="userSpaceOnUse">
+      <path d="M22 0H0V22" stroke="#9b8462" stroke-width=".7" fill="none" opacity=".38"/>
+     </pattern>
+     <pattern id="waves" width="23" height="15" patternUnits="userSpaceOnUse">
+      <path d="M-4 3Q0 7 5 3T15 3M11 9Q15 13 20 9T30 9" stroke="#fdf5df" opacity=".6" fill="none"/>
+     </pattern>
+     <pattern id="orchard" width="25" height="21" patternUnits="userSpaceOnUse">
+      <path d="M7 4v7m-4-1 4-8 4 8M17 11v8m-3-2 3-8 4 8" stroke="#416052" stroke-width="1.1" fill="none" opacity=".5"/>
+     </pattern>
+     <g id="pine" stroke="#546855" stroke-width="1.3"><path d="M0 0v-5" fill="none"/><path d="M-6 -4L-2 -12H-5L0 -22 5 -12H2L6 -4Z" fill="#829676"/></g>
+     <g id="plot"><path d="M0 0l7-6 11 1 3 5v8H1Z" fill="#d6a46f" stroke="#876a4e"/><path d="M7-6l3 6H22M10 0v8m-7-5h3v5" fill="none" stroke="#876a4e"/></g>
+     <path id="water" d="M242-8C160 45 324 66 338 95S414 141 406 190C400 228 446 274 484 305H611V-8Z"/>
+    </defs>
+    <rect width="600" height="300" fill="#f2e3c6"/>
+    <path d="M0 0H207L190 15 166 20 159 8 112 4 84 32 38 51 18 88 0 98Z M0 215L23 195 59 194 86 211 110 217 109 262 147 290 185 302H0Z M252 210L290 191 362 183 398 218 427 259 373 292 282 272" fill="#b5bc8f" opacity=".58"/>
+    <path d="M-1 0H178L104 13 72 39 35 57 12 82-1 84ZM0 212L42 193 81 228 102 267 130 300H0ZM283 219L358 192 411 244 380 275 310 275Z" fill="url(#orchard)"/>
+    <use href="#water" fill="#82b5b3" stroke="#588b90" stroke-width="3"/>
+    <use href="#water" fill="url(#waves)"/>
+    <path d="M600 44Q549 33 527 68T491 136Q484 162 527 183T567 266L600 284" stroke="#769c8f" stroke-width="2" fill="#e4dcbb"/>
+    <path d="M587 72Q557 67 541 95T517 142L582 180H602V74" fill="url(#orchard)"/>
+    <path d="M-8 144Q62 97 75 80T148 48 201 20M84 312Q114 251 162 220T195 161L214-7M-5 143L69 170 86 181Q140 160 173 167T315 141L399 160M248 126L227 220 249 269 280 295M275 120L259 68" stroke="#ceb691" stroke-width="7" fill="none"/>
+    <path d="M-8 144Q62 97 75 80T148 48 201 20M84 312Q114 251 162 220T195 161L214-7M-5 143L69 170 86 181Q140 160 173 167T315 141L399 160M248 126L227 220 249 269 280 295M275 120L259 68" stroke="#fcf4dd" stroke-width="4" fill="none"/>
+    <rect width="600" height="300" fill="url(#squares)"/>
+    <g fill="none" stroke="#796c5b"><path id="tracks" d="M-8 266C166 269 0 39 185 84S294 178 233 218Q170 254 226 272T330 306" stroke-width="5" stroke-dasharray="1.5 3.7"/>
+     <path d="M-8 266C166 269 0 39 185 84S294 178 233 218Q170 254 226 272T330 306" stroke-width="1.1"/></g>
+    <g opacity=".86"><use href="#plot" x="27" y="118"/><use href="#plot" x="31" y="136"/><use href="#plot" x="60" y="146"/>
+     <use href="#plot" x="228" y="183"/><use href="#plot" x="252" y="172"/><use href="#plot" x="245" y="194"/>
+     <use href="#plot" x="183" y="63"/><use href="#plot" x="162" y="56"/>
+     <use href="#plot" x="330" y="100"/><use href="#plot" x="322" y="132"/><use href="#plot" x="347" y="145"/>
+     <use href="#pine" x="152" y="163"/><use href="#pine" x="167" y="167"/><use href="#pine" x="158" y="180"/>
+     <use href="#pine" x="248" y="69"/><use href="#pine" x="257" y="79"/><use href="#pine" x="264" y="73"/></g>
+    <g transform="translate(558,40)" stroke="#344951"><circle r="16" stroke-width="1.1" fill="#f3e5cb"/>
+     <path d="M-21 0H21M0-21V21"/><path d="M0-18L5 0 0 17-5 0Z" fill="#fcf1d9"/><path d="M0-18L5 0H-5Z" fill="#99402d"/></g>
+    <path class="torn" d="M303-2L299 15 303 20 295 33 298 61 290 83 301 115 296 133 302 167 294 190 297 202 292 224 298 252 295 271 298 300"/>
+    <g id="mapIcons" stroke="#2d454a" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round">
+     <g transform="translate(112 46)" fill="#ffefc6">
+      <path d="M-11 27V-5H11V27ZM-16 27h32v5h-32Z"/>
+      <path d="M-15-5 0-20 15-5Z" fill="#b24e34"/><path d="M0-20v-6m0 0 8 2-8 2m0 39v7"/>
+      <circle cy="5" r="7"/><path d="M0 0v5l4 2" fill="none"/>
+     </g>
+     <g transform="translate(178 188)" fill="#af4e39">
+      <path d="M-11 26v-33h22v33M-14-7q0-12 14-12t14 12ZM-14 26h28v6h-28Z"/>
+      <path d="M-6 6H6v11H-6Z" fill="#fae9c7" stroke-width="1.3"/>
+      <path d="M-7 0H7m-7-20v-3"/>
+     </g>
+     <g transform="translate(454 43)" fill="#fff1cc">
+      <path d="M-27 32q8-13 17-7l11-4 17 3 12 8z" fill="#ae9771"/>
+      <path d="M-7-6h14l4 32h-22Z"/><path d="M-8 4H8l1 11H-9Z" fill="#b45338"/>
+      <path d="M-6-6v-11H6v11M-10-17l10-7 10 7ZM-10-6h20" fill="#f6be56"/>
+      <path d="M-12-12l-17-3m41 3 17-3M0-24v-5" fill="none"/>
+     </g>
+     <g transform="translate(457 192)" fill="#f9edcc">
+      <path d="M-28 5h56L16 17h-32Z" fill="#a65538"/>
+      <path d="M-16 5v-15h30V5Zm-6-15h41M-11-10v-9h7v9"/>
+      <path d="M-10-5h2m6 0h2m6 0h2M-36 17q6 4 12 0t12 0 12 0 12 0 12 0 12 0" fill="none"/>
+      <path d="M-8-22q-6-6-12-3t-12-2" fill="none" stroke="#f5edd7"/>
+     </g>
+    </g>
+    <path id="arc" d=""/>
+   </svg>
+   <div class="places" id="mapButtons"></div>
+  </div>
+  <div class="sideNote"><div class="mark" id="seal"></div><div id="riddle" class="riddle"></div></div>
+  <div class="foot"><span class="note" id="mapFooter"></span><button type="button" id="mapBack" class="again">回到车窗</button></div>
+ </section>
+</div>
+</div>
+<script>
+(function(){
+'use strict';
+const $=s=>document.getElementById(s);
+const root=document.documentElement;
+function fit(){ root.style.fontSize=(16*Math.min(innerWidth/720,innerHeight/600))+'px'; }
+fit(); addEventListener('resize',fit);
+const emit=(e,t)=>{try{window.lilithStage&&window.lilithStage.emit(e,t);}catch(_){}};
+
+const SETS=[
+[
+ {o:['凌晨便利店','周四洗衣店'],
+  p:'窗上的雾被擦开一小块，招牌忽明忽暗，像有人在里面一枚一枚地数硬币。',
+  l:'路边的绳子上晾着一排白衬衫，风把它们吹得快要飞起来。'},
+ {o:['旧城照相馆','海边理发店'],
+  p:'玻璃反光里有一点红在慢慢转，像什么东西正被卷动。',
+  l:'风里有股咸味，一只海鸥站在门框上，一直看着车这边。'},
+ {o:['午夜面包房','秋分修理铺'],
+  p:'门缝往外飘着热气，暖得让人想把脸贴上去。',
+  l:'窗台上摆着一只生锈的闹钟，指针停在那儿一动不动。'},
+ {o:['末班电影馆','落雨钟表店'],
+  p:'窗上一格一格的光在跳，不紧不慢地换着画面。',
+  l:'水珠沿着玻璃往下爬，一滴，又一滴，很有节奏。'}
+],
+[
+ {o:['二号出版社','午夜洗衣房'],
+  p:'门牌上挂着几个亮着的字母，一闪一闪，像没关好的灯箱。',
+  l:'排水管往下滴着水，一股肥皂味顺着风钻进窗缝。'},
+ {o:['凌晨旧书店','雨天服装店'],
+  p:'窗上晃着一行一行竖着的字，像有人在慢慢翻页。',
+  l:'屋檐下挂着一排还没干的衣服，一路滴着水。'},
+ {o:['子夜唱片行','午后杂货铺'],
+  p:'一段旋律从某个方向漏出来，忽高忽低地追着车跑。',
+  l:'门口堆着纸箱，一袋盐倒在地上，洒了一半。'},
+ {o:['深蓝电影院','初雪小饭馆'],
+  p:'一大片窗帘一暗一亮，像有人在里面换镜头。',
+  l:'一口锅在灶上冒着白气，那股味道呛了我一下。'}
+],
+[
+ {o:['入夏游泳池','南风书报亭'], p:'一排玻璃门上贴着本周的时间表，蓝色横线一层一层推过来。',l:'一张旧报纸折成的帆船，停在瓷砖砌的浅滩上。'},
+ {o:['空中修伞铺','三月天文台'], p:'一把黑伞张在天台上，伞骨朝外，像在搜寻什么信号。',l:'两片圆玻璃之间卡住了一朵云，旁边有一管用剩的胶。'},
+ {o:['报春录音室','薄荷花鸟店'], p:'隔音棉上长出了第一片叶子，鸟叫忽然倒过来唱了一遍。',l:'有只鹦鹉学会了咳嗽。红灯亮它就知道该闭嘴了。'},
+ {o:['白塔摆渡口','新月裁缝铺'], p:'一条长得量不到头的白带子，从岸上放进了水里。',l:'那人咬断一根线，水面上的月亮就松开了。'}
+],
+[
+ {o:['雨季旧伞铺','晴天候车室'], p:'橱窗里最后一把伞被人买走了。门外的雨也停了一小会儿。',l:'长椅背上晒着一块阳光，好像有人替谁占了座。'},
+ {o:['桌角小房间','忘在后台的那扇窗'], p:'桌角亮着一盏小小的灯，灯下压着一张没写完的便签，边角被夜风掀起来又落回去。',l:'一扇没关严的窗背后，有个人还坐在那儿，像是在等谁回来把话说完。'},
+ {o:['绿漆旧邮局','蓝色水族馆'], p:'两只信箱挨得很近，右边那只比左边的多收一封信。',l:'水里有一封不会湿的信，吐出一串小小的泡泡。'},
+ {o:['半张地图铺','故事尽头站'], p:'那人用一只手付钱，摊开另一只手，掌纹上多出了一条路。',l:'铁轨在前头断了，站台短得只停得下一节车厢，旧牌子上写着两个歪歪的字：到了。'}
+]
+];
+const DETAILS=[
+ '一盏路灯立在原地，来不及看清就过去了。',
+ '有人家的窗还亮着，电视的光在里面跳。',
+ '一辆自行车锁在电线杆上，后座积着雨。',
+ '便利店的自动门开了一下，又合上，没人出来。',
+ '有人在天台上收衣服，动作很慢。',
+ '路口的红绿灯只剩黄灯在闪。',
+ '一只猫蹲在墙头，看车过去，没动。',
+ '晾衣绳上夹着一张纸，被风吹得翻了个面。',
+ '站牌下有人抬头看了一眼表，又低下头。',
+ '一小片水洼映着灯，被车轮压成一瞬的星。'
+];
+const RULES='夜车小游戏《差不多到了》。每到一站只有两个候选站名，车上的两人各看窗外一眼，各自凭自己看到的选一个。选得一样：车稳稳靠站，用这个名字。选得不一样：车窗外多出一个地方，站名拼成『同伴选的前缀＋你选的后缀』，一个新站。没有标准答案。四站跑完到终点。轮到你时，请选一个候选，再写一句话给车上的同伴听。';
+
+const ST={set:0,i:0,rec:[],phase:'idle',p:-1,q:-1,line:''};
+const win=$('win'),lightsEl=$('lights'),sb=$('signboard'),hintEl=$('winhint'),
+ clue=$('clue'),o0=$('o0'),o1=$('o1'),stamps=$('stamps'),prog=$('prog'),
+ endcard=$('endcard'),paper=$('paper');
+const OPT=[o0,o1];
+
+// Two halves of the same strip repeat in a single compositor layer.
+function skyline(near){
+ const ns='http://www.w3.org/2000/svg';
+ function rect(parent,x,y,w,h,tint){
+  const r=document.createElementNS(ns,'rect');
+  for(const [k,v] of Object.entries({x,y,width:w,height:h,fill:tint}))r.setAttribute(k,v);
+  parent.appendChild(r);
+ }
+ const town=document.createElementNS(ns,'svg'),g=document.createElementNS(ns,'g');
+ town.setAttribute('class','sky'+(near?' near':''));town.setAttribute('viewBox','0 0 1400 144');town.setAttribute('preserveAspectRatio','none');
+ let seed=near?145:98;
+ function r(){seed=seed*16807%2147483647;return seed/2147483647;}
+ for(let x=0;x<700;){
+  const w=Math.min(700-x,20+Math.floor(r()*53)), y=(near?65:34)+Math.floor(r()*(near?65:80));
+  const c=near?'#0a1627':r()>.46?'#23334b':'#192e4a';
+  rect(g,x,y,w,144-y,c);
+  if(w>20&&r()>.36){rect(g,x+6,y-5,11,6,c);rect(g,x+7,y-17,1.3,16,c);rect(g,x+6.5,y-17,2,2,'#ef9a72');}
+  for(let i=6;i<w-6;i+=9)for(let j=y+7;j<133;j+=11)
+    if(r()<.29)rect(g,x+i,j,near?5:3,near?4:2,r()>.65?'#ffcf8f':'#83a3bc');
+  x+=w;
+ }
+ const copy=g.cloneNode(true);copy.setAttribute('transform','translate(700 0)');
+ town.append(g,copy);$('town').append(town);
+}
+skyline(false);skyline(true);
+const LIGHTS=[];
+(function(){
+ const cols=['#ffd28a','#ffe9c4','#9fc4ff','#ff9b7a','#c9d8ff'];
+ for(let i=0;i<14;i++){
+  const d=document.createElement('i');d.className='light';
+  const sz=0.18+Math.random()*0.44;
+  d.style.width=sz+'rem';d.style.height=sz+'rem';
+  d.style.top=(55+Math.random()*40)+'%';
+  const c=cols[(Math.random()*cols.length)|0];
+  d.style.background=c;d.style.color=c;
+  const dur=6+Math.random()*9;
+  d.style.animationDuration=dur+'s';
+  d.style.animationDelay=(-Math.random()*dur)+'s';
+  lightsEl.appendChild(d);LIGHTS.push({el:d,dur});
+ }
+})();
+function setLights(m){
+ LIGHTS.forEach(o=>{
+  o.el.style.animationPlayState = m==='brake'?'paused':'running';
+  o.el.style.animationDuration = (m==='rush'?o.dur*0.35:o.dur)+'s';
+ });
+}
+let hintTimer=0;
+function hint(t,ms){
+ hintEl.textContent=t;hintEl.classList.add('on');clearTimeout(hintTimer);
+ if(ms) hintTimer=setTimeout(()=>hintEl.classList.remove('on'),ms);
+}
+function showSign(txt,miss){
+ sb.classList.remove('on','flash');sb.textContent=txt;void sb.offsetWidth;
+ sb.classList.add('on');if(miss) sb.classList.add('flash');
+}
+
+let past=null, lastStop=null, kept=false, stops=[];
+// A glimpse on one side of the carriage sometimes belongs to the
+// same place as a quite different glimpse on the other side. Only the two
+// travellers get to decide which signs to connect. No ground-truth score.
+const OTHER_WINDOWS=[
+ [
+  ['穿围裙的人给冷柜里的饭团挨个贴上半价。','圆玻璃背后，那件条纹睡衣一圈又一圈地追自己的袖子。'],
+  ['有人搓着一小截底片，把路灯一格一格举到眼前。','门口那根红白蓝柱子一直往上拧，好像拧不完。'],
+  ['一排奶油色的月亮在铁架上发起来，快把纸袋撑破了。','一颗小螺丝滚到门口，有人追出来，放大镜还卡在眼窝里。'],
+  ['黑里传来一阵笑，银幕上的人却在哭。','一个人放慢脚步，拿自己的手腕和橱窗里的圆盘对了对。']
+ ],
+ [
+  ['有人伏在窗下给整版铅字找错，红笔尖一路跑到底。','一个男孩站在门口，等晾衣杆上自己的球衣滴完最后一滴。'],
+  ['门外一摞摞旧东西，最上面压着半本翻卷了的地图册。','窗里一家三口穿得整整齐齐，脸上谁也没有五官。'],
+  ['金色的针沿着黑色的圆环走，哼出一小段旋律。','门帘下面堆着洗衣粉、果丹皮和一把五颜六色的鸡毛掸子。'],
+  ['夜一黑下来，就有一束亮光从最后一排越过所有人的头。','白汽把玻璃糊满了，有人在上面用手写了个「面」字。']
+ ],
+ [
+  ['一个人跨过台子，把一顶蓝色胶帽扣在耳朵上。','一叠早报刚从单车上卸下，头版上是一片蓝色。'],
+  ['透明的布伸出八根细指头，响了一声，忽然又收成一束。','一个小圆顶慢慢张开，露出一只专看星星的眼睛。'],
+  ['墙上红灯亮起，玻璃另一头的人把两只耳朵捂上了。','细铁丝围着一小片春天，开口说话却是个老头的声音。'],
+  ['岸边的大船把舌头慢慢搭上水泥台，等人走过去。','有人把缝线含在嘴里，另一只手捏着那颗怎么也配不上的扣子。']
+ ],
+ [
+  ['一滴雨顺着十六根辐条兜了一圈，又坐回了人的肩头。','椅子下面有只鞋，鞋尖冲着来车的方向。'],
+  ['有人推开一扇很窄的小门，门里没有走廊，只有一张桌角和一把椅子。','玻璃上浮着一行没发出去的字，光标在后面一闪一闪地等。'],
+  ['一条开口朝上的小鱼，肚子里偶尔传来纸张滑落的动静。','隔着玻璃，所有人的嘴巴都在开开合合。'],
+  ['路口被从中间撕开了，卖路的人正在拿翅膀找零。','印在最后一页的那个句号，凑近一看是车轮。']
+ ]
+];
+function makeRoute(list){
+ const nearby=Math.floor(Math.random()*4), apart=(nearby+1+Math.floor(Math.random()*3))%4;
+ return list.map((s,i)=>{
+  let left=s.p,right=s.l;
+  if(i===nearby || i!==apart && Math.random()<.5){
+   const details=OTHER_WINDOWS[ST.set][i];
+   if(Math.random()<.5)right=details[0];else left=details[1];
+  }
+  const [p,l]=Math.random()<.5?[left,right]:[right,left];
+  // The description, not a fixed left/right position, should matter.
+  return {p,l,o:Math.random()<.5?s.o.slice():s.o.slice().reverse()};
+ });
+}
+const ticket=$('book');
+function fromWindows(r){
+ return '你猜「'+r.you+'」　'+r.p+'\n她猜「'+r.her+'」　'+r.l;
+}
+function compareWindows(){
+ reveal();
+ paper.append(node('div','ptitle','同一趟车 · 两扇窗外'));
+ const actions=node('div','actions');
+ actions.append(action('回到车票',finish,true));paper.append(actions);
+ for(const r of ST.rec){
+  const block=node('div','stub');
+  block.append(node('strong','pn',r.name),node('div','note',fromWindows(r)));
+  paper.append(block);
+ }
+}
+const walk=()=>ST.rec.map(r=>r.name+'（'+(r.ontime?'停靠':'新站')+'）').join('、');
+const short=(v,n)=>Array.from(String(v||'')).slice(0,n).join('');
+function inView(){
+ const from=past&&ST.i===0?'从旧票上「'+past.move+'」再出发。票背曾写「'+short(past.line,95)+'」。':'';
+ const seen=ST.rec.length?'列车刚经过'+walk()+'。':'';
+ // Let a piece of scenery recur, without quoting the previous line at every stop.
+ const view=ST.i===3?'第二站你们窗口两边的景象是 '+stops[1].p+stops[1].l:'';
+ return from+seen+view+(ST.rec.length===mail?.at?mapNote():"");
+}
+function start(boardAt=0){
+ kept=false;lastStop=null;mail=null;stops=makeRoute(SETS[ST.set]);
+ // Rotate only after the alternate views have been paired with their stop.
+ if(boardAt)stops=stops.slice(boardAt).concat(stops.slice(0,boardAt));
+ $('route').textContent='夜车 00'+(ST.set+1)+' 次';
+ $('routehint').textContent=past?'从「'+past.move+'」再出发':'猜岔了，取你的开头、她的后半';
+ ST.i=0;ST.rec=[];ST.p=-1;ST.q=-1;ST.phase='player';
+ stamps.innerHTML='';
+ for(let k=0;k<4;k++){
+  const d=document.createElement('div');d.className='stamp';
+  d.innerHTML='<span class="nm"></span><span class="tg"></span>';
+  stamps.appendChild(d);
+ }
+ endcard.classList.remove('on');
+ renderStation();
+}
+function renderStation(){
+ ticket.disabled=false;$('route').disabled=ST.i!==0;
+ const st=stops[ST.i];
+ ST.phase='player';ST.p=-1;updateBird();
+ prog.textContent='第 '+(ST.i+1)+' 站 / 共 4 站';
+ win.classList.remove('brake','rush','waiting');
+ setLights('run');
+ cacheClear();
+ sb.classList.remove('on','flash');
+ hintEl.classList.remove('on');
+ OPT.forEach((b,k)=>{b.textContent=st.o[k];b.disabled=false;b.className='opt';b.style.visibility='visible';});
+ clue.textContent='';
+ const b=document.createElement('b');b.textContent='你看见：';
+ clue.append(b,document.createTextNode(st.p));
+}
+function cacheClear(){clearTimeout(hintTimer);}
+
+function choose(k){
+ if(ST.phase!=='player'||!casefile.hidden||mail?.waiting) return;
+ const st=stops[ST.i];
+ ST.phase='wait';ST.p=k;rook.disabled=true;ticket.disabled=true;$('route').disabled=true;
+ OPT[k].classList.add('picked');OPT[1-k].disabled=true;
+
+ askLilith(st);
+}
+function retry(){ if(ST.phase!=='retry')return; ST.phase='wait'; askLilith(stops[ST.i]); }
+
+async function askLilith(st){
+ win.classList.add('waiting');setLights('run');
+ OPT.forEach((b,i)=>{b.disabled=true;b.style.visibility='visible';b.textContent=st.o[i];});
+ OPT[1].style.visibility='visible';
+ clue.textContent='';
+ const b1=document.createElement('b');b1.textContent='她低头看窗外：';
+ const s1=document.createElement('span');s1.style.color='#a9bdd8';s1.textContent=st.l;
+ clue.append(b1,s1);
+ hint('她还没回头……（等她的时候，点点车窗）',0);
+ let a=null;
+ try{
+  a=await window.lilithStage.play({
+   rules:RULES,
+   state:'第'+(ST.i+1)+'站，共4站。两个候选站名：'+st.o[0]+' / '+st.o[1]+
+    '。你这一侧的车窗：'+st.l+inView(),
+   moves:st.o.slice(),
+   write:ST.i===3||past&&ST.i===0?'给身边人一句话，把这趟夜车上的两样东西偷偷连起来。二十个字左右。':'坐在窗边悄悄跟同伴讲一句，十几个字就好。'
+  });
+ }catch(e){ a=null; }
+ if(!a){
+  ST.phase='retry';
+  clusterRetry();
+  return;
+ }
+ ST.q=st.o.indexOf(a.move);
+ if(ST.q<0){ST.phase='retry';clusterRetry();return;}
+ ST.line=(a.line==null?'':String(a.line)).trim();
+ settle(st);
+}
+function clusterRetry(){
+ clue.textContent='';
+ const b=document.createElement('b');b.textContent='她好像没听见。';
+ clue.append(b,document.createTextNode('再喊她一次试试。'));
+ OPT[0].textContent='再喊她一次';OPT[0].disabled=false;OPT[0].className='opt';OPT[0].style.visibility='visible';
+ OPT[1].textContent='';OPT[1].disabled=true;OPT[1].style.visibility='hidden';
+ hint('（她没接上，可以再试一次）',0);
+}
+
+function settle(st){
+ OPT.forEach(b=>b.classList.remove('picked'));
+ ST.phase='result';
+ const p=ST.p,q=ST.q,ontime=p===q;
+ const name = ontime ? st.o[p] : st.o[p].slice(0,2)+st.o[q].slice(2);
+ ST.rec.push({name,ontime,line:ST.line||'……',you:st.o[p],her:st.o[q],p:st.p,l:st.l});
+ win.classList.remove('waiting');
+ hintEl.classList.remove('on');
+ clue.textContent='';
+ const lb=document.createElement('b');lb.textContent='她说的：';
+ const ls=document.createElement('span');ls.className='lili';ls.textContent=ST.line||'……';
+ const mi=document.createElement('span');mi.className='mini';
+ mi.textContent = ontime?' ｜ 想到一处了，车稳稳靠站。':' ｜ 你的「'+st.o[p].slice(0,2)+'」和她的「'+st.o[q].slice(2)+'」拼出了一站。';
+ clue.append(lb,ls,mi);
+ showSign(name,!ontime);
+ if(ontime){win.classList.add('brake');setLights('brake');}
+ else{win.classList.add('rush');setLights('rush');}
+ const cell=stamps.children[ST.i];
+ cell.classList.add('done');
+ cell.title='你的窗外  '+st.p+'\n她的窗外  '+st.l+'\n'+(ST.line||'');
+ cell.querySelector('.nm').textContent=name;
+ cell.querySelector('.tg').textContent = ontime?'停靠':'新站';
+ emit('station_result','第'+(ST.i+1)+'站定名「'+name+'」，'+(ontime?'稳稳靠站':'没停，滑过去')+'。');
+ setTimeout(next,Math.max(3800,Math.min(8200,ST.line.length*210)));
+}
+function next(){
+ win.classList.remove('brake','rush');
+ setLights('run');
+ sb.classList.remove('on','flash');
+ if(ST.i<3){ ST.i++; renderStation(); } else finish();
+}
+
+function node(type,cls,text=''){
+ const el=document.createElement(type);el.className=cls;el.textContent=text;return el;
+}
+function action(txt,handler,accent=false){
+ const cl=node('button','again'+(accent?' dark':''),txt);cl.onclick=handler;return cl;
+}
+function changeTrain(from){
+ past=from;
+ ST.set=(ST.set+1)%SETS.length;
+ start();
+ if(from)hint('从「'+from.move+'」开来的返程车。车票背面写着：'+short(from.line,60),7200);
+}
+function reveal(){
+ paper.replaceChildren();endcard.classList.add('on');
+ paper.scrollTop=0;
+}
+async function alight(idx){
+ if(lastStop||ST.phase!=='end')return;
+ ST.phase='finale';
+ const chosen=ST.rec[idx].name;
+ const note=$('invite');
+ note.textContent='你把手指按在「'+chosen+'」上。等她也选一站……';
+ paper.querySelectorAll('button').forEach(b=>b.disabled=true);
+ paper.querySelectorAll('.prow')[idx].classList.add('active');
+ let response;
+ try{
+  response=await window.lilithStage.play({
+   rules:'夜车结束前最后一折。你们分别在四站中选一个想下车逛的地方。之前没停的也能回去。两个人可能一起下车，也可能站在两处。',
+   state: '四站车票：'+ST.rec.map(r=>r.name+' / 你说「'+short(r.line,58)+'」').join('，')+'。'+mapNote()+'你还不知道同伴会挑哪一站。',
+   moves:ST.rec.map(r=>r.name),
+   write:'把你下车遇到的一件出人意料的小事写在票背，留给同伴看。三两句就好。'
+  });
+ }catch(_){}
+ ST.phase='end';
+ if(!response||!ST.rec.some(r=>r.name===response.move)){
+   finish();$('invite').textContent='车门还没开。可以再点一次站牌。';return;
+ }
+ kept=false;
+ lastStop={you:chosen,her:response.move,line:response.line||''};
+ finish();
+}
+function finish(){
+ if(ST.phase!=='end')emit('routeslip','四站跑完，票根摊开：'+walk()+'。');
+ ST.phase='end';
+ reveal();
+ paper.append(node('div','ptitle','差不多到了  ·  '+(lastStop?'票根的背面':'把车票翻到背面')));
+ const guide=node('div','note','在哪一站下车？点一个站名，看看她想去哪。开过头的地方也来得及。');
+ guide.id='invite';
+ if(!lastStop)paper.append(guide);
+ ST.rec.forEach((r,i)=>{
+  const row=node(lastStop?'div':'button','prow');
+  if(!lastStop)row.onclick=()=>alight(i);
+  row.append(node('span','pn',(i+1)+' · '+r.name),node('span','pt',r.ontime?'停靠':'新站'),node('span','pl','「'+r.line+'」'));
+  paper.append(row);
+ });
+ if(lastStop){
+  const {you,her,line}=lastStop;
+  const caption= you===her?'你们一起在「'+her+'」下了车。':'你留在「'+you+'」。这里有一张从「'+her+'」寄来的票。';
+  paper.append(node('div','note',caption),node('div','postcard',line));
+ }
+ if(mapNote())paper.append(node('div','note',mapNote()));
+ const actions=node('div','actions');
+ const info=node('div','keepnote');
+ if(!kept&&typeof window.lilithStage?.keep==='function'){
+  const keep=action('收进票夹',async()=>{
+   keep.disabled=true;
+   const slip='夜车《差不多到了》经过'+walk()+'。'+(lastStop?'走完四站才各自回选一站，乘客下车站「'+lastStop.you+'」，莉莉丝下车站「'+lastStop.her+'」。':'两人尚未选择下车的站。')+mapNote()+(mail?.guess?' 她的暗号「'+short(mail.line,64)+'」':'');
+   const back=ST.rec.map((r,i)=>r.name+'　她说「'+short(r.line,48)+'」\n'+fromWindows(r)).join('\n');
+   try{kept=!!(await window.lilithStage.keep((slip+'\n'+back).slice(0,1024)))?.ok;}catch(_){}
+   keep.disabled=kept;
+   keep.textContent=kept?'已收下':'再收一次';
+   info.textContent=kept?'以后还能从票夹里接着走。':'这张还没收好。';
+  },true);
+  actions.append(keep);
+ }else if(kept)info.textContent='票夹里有这张了。';
+ actions.append(action('两扇窗外',compareWindows),action('再搭一趟',()=>changeTrain(null)),action('翻票夹',()=>album()));
+ paper.append(actions,info);
+}
+async function album(offset=0){
+ const wasEnd=ST.phase==='end';
+ reveal();
+ const buttons=node('div','actions');
+ const close=()=>{if(wasEnd)finish();else endcard.classList.remove('on');};
+ buttons.append(action(wasEnd?'回到车票':'回到车窗',close,true));
+ paper.append(node('div','ptitle','夜车  /  旧票夹'),buttons);
+ const pad=node('div','note','翻找车票……');paper.append(pad);
+ let result=null;
+ try{result=await window.lilithStage.cards(offset);}catch(_){}
+ const items=result?.cards||[];
+ if(!items.length){pad.textContent=result?.ok?'车跑完四站，可以挑一张票收在这里。':'票夹在桌角共玩时打开。';return;}
+ pad.textContent='';
+ if(offset>0)buttons.append(action('更新的',()=>album(Math.max(0,offset-64))));
+ if(result.next>=0)buttons.append(action('更早的',()=>album(result.next)));
+ items.forEach(rec=>{
+  const box=node('div','stub');
+  const [front,...rest]=rec.text.split('\n');
+  const meta=node('div','note',new Date(rec.at).toLocaleDateString('sv-SE')+'   /   '+front);
+  const actions=node('div','actions');
+  const remove=action('取下',async()=>{
+   if(remove.textContent==='取下'){remove.textContent='从票夹里取下？';return;}
+   remove.disabled=true;
+   try{
+    const result=await window.lilithStage.discard(rec.id);
+    if(result.ok){if(past?.id===rec.id)past=null;box.remove();return;}
+   }catch(_){}
+   remove.disabled=false;remove.textContent='取下';
+  });
+  actions.append(action('从「'+rec.move+'」再出发',()=>changeTrain(rec),true),remove);
+  box.append(meta,node('div','postcard',rec.line),actions);
+  if(rest.length){
+   const more=node('details','note');
+   more.append(node('summary','keepnote','沿途的车窗'),node('div','note',rest.join('\n')));
+   box.append(more);
+  }
+  pad.append(box);
+ });
+}
+function timetable(set){
+ if(ST.i!==0||ST.phase!=='player')return;
+ reveal();
+ const list=node('div','departure');
+ const title=node('div','ptitle','从哪一站上车？');
+ title.append(node('small','','夜车 · 沿途四站'));
+ const times=node('div','times');
+ SETS.forEach((_,i)=>{
+  const btn=action(i===3?'004 · 半张地图':'夜车 '+String(i+1).padStart(3,'0')+' 次',()=>timetable(i),i===set);
+  if(i===3)btn.classList.add('special');
+  btn.setAttribute('aria-pressed',String(i===set));times.append(btn);
+ });
+ list.append(title,times);
+ SETS[set].forEach((stop,i)=>{
+  const btn=node('button','platform');
+  btn.append(node('b','',String(i+1).padStart(2,'0')),node('span','',stop.o.join('　／　')),node('em','','上车 ↗'));
+  btn.onclick=()=>{if(ST.phase==='player'&&ST.i===0){ST.set=set;start(i);}};
+  list.append(btn);
+ });
+ const back=node('div','back');
+ back.append(node('span','','从这一站出发，绕一圈再下车。'),action('留在原座',()=>endcard.classList.remove('on')));
+ list.append(back);paper.append(list);
+}
+
+// The crow offers one detour per ride. Keep the two players' choices separate until the guess.
+const addresses=['钟楼','邮筒','灯塔','渡船'];
+const dots=[[112,96],[178,239],[454,95],[457,231]];
+const rook=$('rook'),casefile=$('mapCase');
+let mail=null;
+function mapNote(){
+ if(!mail?.guess)return '';
+ return '乌鸦带来半张地图。莉莉丝在'+mail.move+'藏了邮戳，乘客去了'+mail.guess+'。';
+}
+function updateBird(){
+ const bird=ST.set===3,waiting=mail?.waiting;
+ win.classList.toggle('birdline',bird);
+ rook.hidden=!bird;
+ rook.disabled=ST.phase!=='player';
+ if(!bird)return;
+ $('routehint').textContent=waiting?'乌鸦在等回信…':!mail?.move?'点窗边的乌鸦，买半张地图':
+  mail.guess?'乌鸦帮你收着一枚「'+mail.move+'」的邮戳':'乌鸦在等你猜一个地方';
+ if(ST.phase==='player'){
+  ticket.disabled=!!waiting;$('route').disabled=!!waiting||ST.i!==0;
+  OPT.forEach(b=>b.disabled=!!waiting);
+ }
+}
+function showMap(){
+ const {waiting,move,line,guess}=mail;
+ const same=guess&&guess===move;
+ $('seal').textContent=waiting?'待寄':!move?'未寄':!guess?'密信':same?'相遇':'转寄';
+ $('riddle').textContent=line||(waiting?'乌鸦把另一半地图叼到她那边去了……':'乌鸦空着爪子回来了。再点它一下，也许它愿意多飞一趟。');
+ $('mapFooter').textContent=waiting?'可以先收起地图。收到回信，列车就能继续走。':!move?'先看窗外吧。':
+  !guess?'她把邮戳藏在哪儿了？点个地方去找她。':
+  same?'同一处落印。乌鸦退回了半张车票。':
+  '你去了'+guess+'，她在'+move+'。乌鸦替你们开了一条邮路。';
+ $('mapBack').textContent=guess?'带上邮戳':'收起地图';
+ $('arc').setAttribute('d','');
+ const places=$('mapButtons');
+ places.replaceChildren();
+ addresses.forEach((place,i)=>{
+  const [x,y]=dots[i],b=node('button','',place);
+  b.style.left=x/6+'%';b.style.top=y/3+'%';
+  b.disabled=!move||!!guess;
+  if(guess){
+   if(place===move)b.classList.add('her');
+   if(place===guess)b.classList.add('my');
+  }
+  b.onclick=()=>{
+   if(!mail?.move||mail.guess||casefile.hidden)return;
+   mail.guess=place;mail.at=ST.i;
+   showMap();updateBird();
+   emit('postmark',mapNote());
+   $('mapBack').focus({preventScroll:true});
+  };
+  places.append(b);
+ });
+ if(guess){
+  const [x,y]=dots[addresses.indexOf(guess)], [u,v]=dots[addresses.indexOf(move)];
+  $('arc').setAttribute('d',same?'M'+(x-42)+' '+(y-22)+' a42 50 0 1 0 84 0 a42 50 0 1 0 -84 0':
+   'M'+x+' '+y+' Q'+((x+u)/2+(Math.abs(x-u)<130?(x>300?-135:135):0))+' '+((y+v)/2+((y+v)>300?-90:90))+' '+u+' '+v);
+ }
+}
+function foldMap(){
+ casefile.hidden=true;
+ $('app').querySelectorAll('[data-fold]').forEach(el=>{el.inert=false;el.removeAttribute('data-fold');});
+ rook.focus({preventScroll:true});
+}
+$('mapBack').onclick=foldMap;
+casefile.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();foldMap();}};
+rook.onclick=async e=>{
+ e.stopPropagation();
+ if(ST.set!==3||ST.phase!=='player'||!casefile.hidden||endcard.classList.contains('on'))return;
+ casefile.hidden=false;
+ for(const el of $('app').children)if(el!==casefile&&!el.inert){el.inert=true;el.dataset.fold='';}
+ const request=!mail?.waiting&&!mail?.move;
+ if(request){mail={waiting:true};updateBird();}
+ showMap();$('mapBack').focus({preventScroll:true});
+ if(!request)return;
+ const sending=mail;
+ let reply;
+ try{
+  reply=await window.lilithStage.play({
+   rules:'夜车窗边的乌鸦把地图撕成两半卖给了你们。你挑个地方藏一枚邮戳，让车上的同伴猜。只有你知道答案。',
+   state:'你们这窗外刚才是这样的。'+stops[ST.i].l+' 地图上有钟楼、邮筒、灯塔和渡船。',
+   moves:addresses.slice(),
+   write:'给同伴捎一句暗号，留个能猜中的细节，别直接说出地名。'
+  });
+ }catch(_){}
+ if(mail!==sending)return;
+ mail=reply&&addresses.includes(reply.move)&&reply.line?{move:reply.move,line:String(reply.line)}:{};
+ updateBird();
+ if(!casefile.hidden)showMap();
+ else hint(mail.move?'乌鸦把回信夹在翅膀底下了。':'乌鸦还没拿到信。',4000);
+};
+$('route').onclick=()=>timetable(ST.set);
+ticket.onclick=()=>{if(ST.phase==='player')album();};
+
+o0.onclick=()=>{ if(ST.phase==='retry') retry(); else choose(0); };
+o1.onclick=()=>{ if(ST.phase==='retry') retry(); else choose(1); };
+win.addEventListener('click',()=>{
+ if(ST.phase==='end'||ST.phase==='idle') return;
+ const d=DETAILS[(Math.random()*DETAILS.length)|0];
+ hint(d,2800);
+ 
+});
+start();
+})();
+</script>
+</body>
+</html>

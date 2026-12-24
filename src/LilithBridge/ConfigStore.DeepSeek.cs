@@ -14,7 +14,7 @@ internal static partial class ConfigStore
             string? before=File.Exists(path)?File.ReadAllText(path):null;
             var doc=before==null?new JsonObject():JsonNode.Parse(before) as JsonObject
                 ??throw new InvalidDataException("Config root must be an object");
-            if(doc["llm_provider"]?.GetValue<string>()=="openai")throw new InvalidOperationException("Provider changed; choose again");
+            if(doc["llm_provider"]?.GetValue<string>() is "openai" or "local")throw new InvalidOperationException("Provider changed; choose again");
             if(doc["model_tasks"]==null)doc["model_tasks"]=new JsonObject();
             var tasks=doc["model_tasks"] as JsonObject??throw new InvalidDataException("Invalid task settings");
             if(tasks[task]==null)tasks[task]=new JsonObject();

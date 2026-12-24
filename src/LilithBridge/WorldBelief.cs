@@ -9,20 +9,27 @@ namespace LilithBridge;
 /// </summary>
 internal sealed class WorldBelief
 {
+    internal WorldBelief ForReading() => (WorldBelief)MemberwiseClone();
     public string Scene { get; set; } = "";
     public string Window { get; set; } = "";
     public string Interaction { get; set; } = "";
     public string Source { get; set; } = "";
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.MinValue;
 
+    public DateTimeOffset WindowAt { get; private set; } = DateTimeOffset.MinValue;
+    public DateTimeOffset NativeAt { get; private set; } = DateTimeOffset.MinValue;
     public void ObserveForeground(ForegroundAppInfo? app)
     {
         if (app == null)
+        {
+            Window = "";
+            WindowAt = DateTimeOffset.MinValue;
             return;
+        }
         Window = app.DescribeRedacted();
         Scene = app.Category;
         Source = "foreground_window";
-        UpdatedAt = DateTimeOffset.UtcNow;
+        UpdatedAt = WindowAt = DateTimeOffset.UtcNow;
     }
 
     public void ObserveNative(string nativeState)
@@ -32,19 +39,22 @@ internal sealed class WorldBelief
         Scene = "lilith_desktop";
         Interaction = nativeState;
         Source = "native_state";
-        UpdatedAt = DateTimeOffset.UtcNow;
+        UpdatedAt = NativeAt = DateTimeOffset.UtcNow;
     }
 
     public string Describe()
     {
-        if (UpdatedAt == DateTimeOffset.MinValue)
-            return "";
-        string window = Window.Length > 0 ? "；" + Window : "";
-        string interaction = Interaction.Length > 0 ? "；" + Interaction : "";
-        return "场景=" + Scene
-            + "；来源=" + Source
-            + "；更新时间=" + UpdatedAt.LocalDateTime.ToString("HH:mm")
-            + window
-            + interaction;
+        return DescribeAt(DateTimeOffset.UtcNow);
+    }
+
+    internal string DescribeAt(DateTimeOffset now)
+    {
+        bool Fresh(DateTimeOffset at) => at <= now && (now - at).TotalSeconds <= 6;
+        var facts = new System.Collections.Generic.List<string>(2);
+        if (Window.Length > 0 && Fresh(WindowAt))
+            facts.Add("前台窗口（" + WindowAt.LocalDateTime.ToString("HH:mm:ss") + " 采样）" + Window);
+        if (Interaction.Length > 0 && Fresh(NativeAt))
+            facts.Add("原生状态（" + NativeAt.LocalDateTime.ToString("HH:mm:ss") + " 采样）" + Interaction);
+        return string.Join("，", facts);
     }
 }

@@ -9,6 +9,7 @@ internal sealed partial class MemoryStore
     private ExperienceValidationView? _experienceValidationView;
     private Dictionary<MemoryTurn, string>? _retainedRawFingerprints;
     private Dictionary<string, List<CachedLogicalUnit>>? _retainedLogicalUnits;
+    private (LogicalTokenIndex? All, LogicalTokenIndex? Scoped) _retainedTokens;
 
     private sealed record CachedLogicalUnit(MemoryTurn[] OrigMembers, bool IsMessage, string? Coverage, LogicalDialogueUnit Unit);
 
@@ -64,6 +65,13 @@ internal sealed partial class MemoryStore
 
         internal Dictionary<MemoryTurn, string> RawFingerprints => _rawFingerprints;
         internal Dictionary<string, List<CachedLogicalUnit>> RetainedUnits => _retainedUnits;
+        internal (LogicalTokenIndex? All, LogicalTokenIndex? Scoped) Tokens
+            => (_logical.ExistingTokens, _scopedLogical.ExistingTokens);
+        internal void SeedTokens((LogicalTokenIndex? All, LogicalTokenIndex? Scoped) prior)
+        {
+            _logical.PriorTokens = prior.All;
+            _scopedLogical.PriorTokens = prior.Scoped;
+        }
         internal string GetRawFingerprint(MemoryTurn turn)
         {
             if (_rawFingerprints.TryGetValue(turn, out var fp)) return fp;
@@ -117,9 +125,10 @@ internal sealed partial class MemoryStore
         // visibility is evaluated on every read; only an unchanged projection
         // is reused, never an earlier permission decision.
         internal LogicalDialogueCatalog LogicalCatalog(Func<MemoryTurn, bool> visible, bool scoped, bool dialogueOnly)
-            => (dialogueOnly ? _messageLogical : scoped ? _scopedLogical : _logical).Read(Turns, visible, GetRawFingerprint, GetOrCreateLogicalUnit);
+            => (dialogueOnly ? _messageLogical : scoped ? _scopedLogical : _logical).Read(Turns, visible,
+                GetRawFingerprint, GetOrCreateLogicalUnit, scoped || dialogueOnly ? _logical : _semanticLogical);
         internal LogicalDialogueCatalog SemanticCatalog(Func<MemoryTurn, bool> visible)
-            => _semanticLogical.Read(Turns, visible, GetRawFingerprint, GetOrCreateLogicalUnit);
+            => _semanticLogical.Read(Turns, visible, GetRawFingerprint, GetOrCreateLogicalUnit, _logical);
         internal LogicalDialogueCatalog ReviewCatalog(Func<MemoryTurn, bool> visible)
             => _reviewLogical.Read(Turns, visible, GetRawFingerprint, GetOrCreateLogicalUnit);
 
@@ -127,9 +136,12 @@ internal sealed partial class MemoryStore
         {
             private bool[]? _visible;
             private LogicalDialogueCatalog? _catalog;
+            internal LogicalTokenIndex? PriorTokens;
+            internal LogicalTokenIndex? ExistingTokens => _catalog?.ExistingTokens ?? PriorTokens;
             internal LogicalDialogueCatalog Read(IReadOnlyList<MemoryTurn> turns, Func<MemoryTurn, bool> visible,
                 Func<MemoryTurn, string>? knownFingerprint = null,
-                Func<IReadOnlyList<MemoryTurn>, bool, string?, Func<MemoryTurn, string>, LogicalDialogueUnit>? getOrCreateUnit = null)
+                Func<IReadOnlyList<MemoryTurn>, bool, string?, Func<MemoryTurn, string>, LogicalDialogueUnit>? getOrCreateUnit = null,
+                LogicalArchiveView? other = null)
             {
                 var mask = new bool[turns.Count];
                 bool changed = _visible == null || _visible.Length != mask.Length;
@@ -140,7 +152,18 @@ internal sealed partial class MemoryStore
                 }
                 if (changed || _catalog == null)
                 {
-                    var catalog = LogicalDialogueCatalog.Build(turns.Where((_, i) => mask[i]), knownFingerprint, getOrCreateUnit);
+                    // All views here belong to the same immutable archive. A
+                    // matching mask after a full policy pass has identical
+                    // members and order, including any duplicate IDs.
+                    LogicalDialogueCatalog catalog;
+                    if (other?._catalog != null && other._visible != null && mask.SequenceEqual(other._visible))
+                        catalog = other._catalog;
+                    else
+                    {
+                        catalog = LogicalDialogueCatalog.Build(turns.Where((_, i) => mask[i]), knownFingerprint, getOrCreateUnit);
+                        catalog.SeedTokens(ExistingTokens);
+                    }
+                    PriorTokens = null;
                     _catalog = catalog; _visible = mask;
                 }
                 return _catalog;
@@ -160,6 +183,9 @@ internal sealed partial class MemoryStore
         _retainedLogicalUnits = preserveFingerprints
             ? (_experienceValidationView?.RetainedUnits ?? _retainedLogicalUnits)
             : null;
+        _retainedTokens = preserveFingerprints
+            ? (_experienceValidationView?.Tokens ?? _retainedTokens)
+            : default;
         _experienceValidationView = null;
         InvalidateSourceValidation();
     }
@@ -176,6 +202,8 @@ internal sealed partial class MemoryStore
             if (_experienceValidationView == null)
             {
                 _experienceValidationView = new ExperienceValidationView(_experienceCache!, _retainedRawFingerprints, _retainedLogicalUnits);
+                _experienceValidationView.SeedTokens(_retainedTokens);
+                _retainedTokens = default;
                 _retainedRawFingerprints = _experienceValidationView.RawFingerprints;
                 _retainedLogicalUnits = _experienceValidationView.RetainedUnits;
             }

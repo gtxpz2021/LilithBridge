@@ -17,7 +17,13 @@ internal sealed class RelationshipState
     public double Comfort { get; private set; } = 0.30;
     public double Boundary { get; private set; } = 0.48;
     public int SharedStories { get; private set; }
-    public List<string> Milestones { get; } = new();
+    public List<string> Milestones { get; private set; } = new();
+    internal RelationshipState ForReading()
+    {
+        var view = (RelationshipState)MemberwiseClone();
+        view.Milestones = new List<string>(Milestones);
+        return view;
+    }
     public DateTimeOffset LastUpdateAt { get; private set; } = DateTimeOffset.UtcNow;
 
     public string Stage { get; private set; } = "初次见面";

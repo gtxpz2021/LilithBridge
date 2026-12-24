@@ -15,6 +15,7 @@ internal sealed record InitiativeCandidate(string Kind, string Reason, double Pr
 {
     // This object, not the name of a trigger, identifies the discovery in Reason.
     internal PocketDiscovery? SuppliedDiscovery { get; init; }
+    internal PendingCraftReveal? SuppliedCraft { get; init; }
 }
 
 internal static class InitiativeSource
@@ -67,7 +68,7 @@ internal static class InitiativeSource
 
         // Historical material is a candidate, not evidence of unfinished work.
         if (unfinishedTopicEnabled
-            && !state.HasStartedConversation()
+            && !state.OpeningHandled
             && lastScene is { HasContent: true }
             && !lastScene.IsExpired(DateTimeOffset.UtcNow)
             && !string.IsNullOrWhiteSpace(lastScene.TopicText))
@@ -161,7 +162,7 @@ internal static class InitiativeSource
         // Mid-session quiet-companionship opportunity: bridges dead silence after an active session
         // without nagging or mislabeling past topics as unfinished tasks.
         if (!suppressAmbientByFocus
-            && state.HasStartedConversation()
+            && state.HasPlayerContribution
             && secondsSinceLastInteraction >= 360.0)
         {
             candidates.Add(new InitiativeCandidate(

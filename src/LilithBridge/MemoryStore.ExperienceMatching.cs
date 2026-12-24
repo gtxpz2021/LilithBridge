@@ -33,6 +33,28 @@ internal sealed partial class MemoryStore
             _experienceMatchingPreparation.Value = previous;
         });
     }
+    internal long ContextMutationStamp => Volatile.Read(ref _sourceMutationStamp);
+
+    // These two policies are immutable for a single request. The dictionary
+    // of pure matching results is thread-local and is never transferred.
+    internal Func<IDisposable> CaptureRequestReadScopes()
+    {
+        var mention = _mentionReadPolicy.Value;
+        var native = _nativeDialoguePolicy.Value;
+        return () =>
+        {
+            var previousMention = _mentionReadPolicy.Value;
+            var previousNative = _nativeDialoguePolicy.Value;
+            _mentionReadPolicy.Value = mention;
+            _nativeDialoguePolicy.Value = native;
+            return new MentionScope(() =>
+            {
+                _mentionReadPolicy.Value = previousMention;
+                _nativeDialoguePolicy.Value = previousNative;
+            });
+        };
+    }
+
     private HashSet<string> ExperienceBodyTokens(string text)
     {
         var current = _experienceMatchingPreparation.Value;

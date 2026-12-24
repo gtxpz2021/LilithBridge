@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using System.Linq;
 
 namespace LilithBridge;
 
@@ -21,8 +22,14 @@ internal sealed partial class BridgeController
                     || request.ReviewConfigRoot != _config.DataDirectory || request.ReviewSessionIdentity != _memory.ReviewSessionIdentity
                     || !request.CanExecuteNativeTool || !sourcePermission())
                 { completion.TrySetResult(new("not_accepted", "owner_or_source_changed")); return; }
-                using var mention = _memory.BeginMentionRequest(request.ReviewCurrentText, true);
-                using var native = _memory.BeginNativeDialogueRequest(request.ReviewCurrentText, true, _config);
+                if (choice.OwnTime != request.IsAutonomousImpulse || choice.OwnTime &&
+                    (!request.CanRevisitInOwnTime || !DialogueRequest.OwnTimeRevisitEnabled(_config)
+                        || !request.RevisitToolTargets.Any(t => t.Target == choice.Target)
+                        || choice.ExchangeIds != null && (!_config.PreviousSessionOnDemandEnabled
+                            || !ReferenceEquals(choice.ExchangeIds, request.LastOpenedExchange))))
+                { completion.TrySetResult(new("not_accepted", "owner_or_source_changed")); return; }
+                using var mention = _memory.BeginMentionRequest(request.ReviewCurrentText, !choice.OwnTime);
+                using var native = _memory.BeginNativeDialogueRequest(request.ReviewCurrentText, !choice.OwnTime, _config);
                 var invocation = _memory.MainRevisitInvocation(choice, request.Id, request.UserEventId, toolCallId, basis);
                 bool accepted = TryBeginExplicitThoughtRevisit(invocation, out string reason, out string operationId);
                 completion.TrySetResult(new(accepted ? "accepted" : reason == "busy" ? "busy" : "not_accepted", reason, operationId));

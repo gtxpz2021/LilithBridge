@@ -54,7 +54,9 @@ internal sealed partial class DeepSeekClient
                 if(!offered)work.FlushArchive();
             }
         }){AllowEarly=config.ExperimentalPublicStreamMessages&&owner.HttpAttempts==1&&work.ArchiveSnapshot().Length==0};
-        if(config.ExperimentalPublicFinalStream&&owner.HttpAttempts==1)
+        // Early checkpoints require a real source utterance. A proactive
+        // response has none and stays on the regular terminal delivery path.
+        if(config.ExperimentalPublicFinalStream && owner.HttpAttempts==1 && owner.UserEventId.Length>0)
         {
             var draft=new PublicFinalDraft(generation,owner,work,store,
                 CaptureWorkSourcesPermission(generation,owner),

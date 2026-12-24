@@ -1,4 +1,8 @@
 using System.Security.Cryptography;
+#if MONO
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+#endif
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
@@ -34,12 +38,38 @@ internal static class ChatGPTCredentials
 {
     internal static string DirectoryFor(string root) => Path.Combine(root, "chatgpt-signin");
     internal static string PathFor(string root) => Path.Combine(DirectoryFor(root), "accounts.dpapi");
+#if MONO
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr token, int informationClass, IntPtr buffer, int size, out int needed);
+#endif
+    private static SecurityIdentifier CurrentUser()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+#if MONO
+        // Unity Mono exposes the token but does not implement WindowsIdentity.User.
+        // TOKEN_USER begins with a SID pointer. Copy it before freeing the buffer.
+        const int tokenUser = 1, insufficientBuffer = 122;
+        GetTokenInformation(identity.Token, tokenUser, IntPtr.Zero, 0, out int size);
+        int error = Marshal.GetLastWin32Error();
+        if (error != insufficientBuffer || size < IntPtr.Size) throw new Win32Exception(error);
+        IntPtr buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (!GetTokenInformation(identity.Token, tokenUser, buffer, size, out _))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            return new SecurityIdentifier(Marshal.ReadIntPtr(buffer));
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+#else
+        return identity.User ?? throw new InvalidOperationException("Missing Windows user");
+#endif
+    }
     private static void PrepareDirectory(string root)
     {
         string directory=DirectoryFor(root);DataPaths.EnsureNoReparseAncestors(Path.GetFullPath(directory));
         Directory.CreateDirectory(directory);
         if(!PortCompat.IsWindows)throw new PlatformNotSupportedException("ChatGPT credentials require current-user Windows protection");
-        var owner=WindowsIdentity.GetCurrent().User??throw new InvalidOperationException("Missing Windows user");
+        var owner=CurrentUser();
         var access=new DirectorySecurity();access.SetAccessRuleProtection(true,false);
         access.AddAccessRule(new FileSystemAccessRule(owner,FileSystemRights.FullControl,
             InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));

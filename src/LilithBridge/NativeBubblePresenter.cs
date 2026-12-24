@@ -52,7 +52,7 @@ internal static partial class NativeBubblePresenter
         LilithActionType? Action, LilithActionType? NativeAction, NativeAppearanceWait Wait);
     private static PendingAppearance? _appearance;
     internal static Func<(double Time, int Frame)>? AppearanceClockForTests { get; set; }
-    private static (double Time, int Frame) AppearanceClock() => AppearanceClockForTests?.Invoke()
+    internal static (double Time, int Frame) AppearanceClock() => AppearanceClockForTests?.Invoke()
         ?? (NativeAppearanceClock.MonotonicSeconds(), Time.frameCount);
     private const float RetryIntervalSeconds = 0.5f;
     private const float RetryWindowSeconds = 3f;

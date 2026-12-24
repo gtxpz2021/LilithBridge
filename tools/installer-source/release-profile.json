@@ -1,18 +1,18 @@
 {
   "schema": 1,
-  "assembly_version": "0.1.5.35",
-  "build": "0.1.5.35-v0.5.2-beta.1",
-  "caption": "LilithBridge · v0.5.2-beta (5703512a) · 一键安装器 .35",
-  "launcher_caption": "LilithBridge 安装 · 一键版 v0.5.2-beta / 5703512a",
-  "manifest_id": "lilithbridge-0.5.2-beta-5703512a",
-  "installer_schema": 20,
+  "assembly_version": "0.1.5.36",
+  "build": "0.1.5.36-v0.5.3-beta.1",
+  "caption": "LilithBridge · v0.5.3-beta (c07095aa) · 一键安装器 .36",
+  "launcher_caption": "LilithBridge 安装 · 一键版 v0.5.3-beta / c07095aa",
+  "manifest_id": "lilithbridge-0.5.3-beta-c07095aa",
+  "installer_schema": 21,
   "config_schema": 1,
   "handoff_protocol": 1,
-  "product_sha256": "5703512a6a89261848e79d31253c39dc9e2b2ba81f2ccc7b1f829e1ad5056491",
+  "product_sha256": "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334",
   "model_revision": "7999e1d3359715c523056ef9478215996d62a620",
   "model_manifest_sha256": "c0f597c0cd4a19a54e08b3d589633b94154ea6f76df9c23365a9ff212eb07c17",
   "wheel_manifest_sha256": "17f66187aae50df1e0613305b0f1d8f42b2665ea499d8f1952483ca85d566891",
-  "worker_sha256": "aa41f9ae6b60a553442aded87d054da026fc7f20cdc06d4b774e041726411f0c",
+  "worker_sha256": "c83fb1ec29049e769bc518d0ca51f8f43f19d7c68eeb6d476e20d5b357c9252d",
   "assets": {
     "python": {
       "name": "python.3.12.10.nupkg",
@@ -42,6 +42,7 @@
     "torch_prefix": "https://mirrors.sjtug.sjtu.edu.cn/pytorch-wheels/",
     "torch_hosts": [
       "mirrors.sjtug.sjtu.edu.cn",
+      "ftp.sjtu.edu.cn",
       "s3.jcloud.sjtu.edu.cn"
     ],
     "modelscope_prefix": "https://modelscope.cn/models/BAAI/bge-small-zh-v1.5/resolve/8399f11f8da998fe932df2684586c92024219d05/",
@@ -57,7 +58,7 @@
       "us.aws.cdn.hf.co"
     ]
   },
-  "product_version": "0.5.2-beta",
-  "min_installer_schema": 20,
-  "artifact_suffix": "beta-cn35-5703512a"
+  "product_version": "0.5.3-beta",
+  "min_installer_schema": 21,
+  "artifact_suffix": "beta-cn36-c07095aa"
 }

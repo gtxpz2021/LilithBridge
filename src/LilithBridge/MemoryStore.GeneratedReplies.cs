@@ -14,20 +14,23 @@ internal sealed partial class MemoryStore
     // Parsed immutable storage only, never source qualification. Each load still
     // reads both current files and compares exact bytes, including same-size or
     // timestamp-preserving edits. Access is serialized by _generatedRepliesLock.
-    private sealed record GeneratedReadCacheEntry(byte[] MetadataBytes, byte[] BodyBytes,
-        GeneratedReplyMetadata Metadata, GeneratedReplySnapshot Snapshot);
+    private sealed record GeneratedReadCacheEntry(byte[] MetadataBytes, byte[] BodyBytes, GeneratedReplySnapshot Snapshot);
     private readonly Dictionary<string, GeneratedReadCacheEntry> _generatedReadCache = new(StringComparer.Ordinal);
+    private byte[]? _generatedCompareBuffer;
     private long _generatedReadCacheBytes;
-    private void RememberGeneratedRead(string key, byte[] metadataBytes, byte[] bodyBytes,
-        GeneratedReplyMetadata metadata, GeneratedReplySnapshot snapshot)
+    private void RememberGeneratedRead(string key, byte[] metadataBytes, byte[] bodyBytes, GeneratedReplySnapshot snapshot)
     {
+        // A full sequential scan must not evict the entire next scan once the
+        // archive outgrows the cache. Uncached entries still follow the same read.
+        // A single streamed answer may have up to 28 metadata checkpoints.
+        // Cap retained file bytes per store separately from the entry bound.
+        const long limit = 64 * 1024 * 1024;
         long bytes = (long)metadataBytes.Length + bodyBytes.Length;
-        if (bytes > 8 * 1024 * 1024) return;
         if (_generatedReadCache.Remove(key, out var old))
             _generatedReadCacheBytes -= (long)old.MetadataBytes.Length + old.BodyBytes.Length;
-        if (_generatedReadCache.Count >= 1024 || _generatedReadCacheBytes + bytes > 8 * 1024 * 1024)
-        { _generatedReadCache.Clear(); _generatedReadCacheBytes = 0; }
-        _generatedReadCache[key] = new(metadataBytes, bodyBytes, metadata, snapshot);
+        if (bytes > 8 * 1024 * 1024 || _generatedReadCache.Count >= 2048 || _generatedReadCacheBytes + bytes > limit)
+            return;
+        _generatedReadCache[key] = new(metadataBytes, bodyBytes, snapshot);
         _generatedReadCacheBytes += bytes;
     }
     private static readonly UTF8Encoding GeneratedUtf8 = new(false, true);
@@ -88,7 +91,8 @@ internal sealed partial class MemoryStore
                 }
                 else if(!sourceBound) AtomicGeneratedWrite(bodyPath, body, overwrite: false);
                 var metadata = new GeneratedReplyMetadata {
-                    SchemaVersion=sourceBound?2:1,
+                    SchemaVersion=sourceBound?2:1, Model=ModelReceipt.Capture(reply),
+                    Conditions=AnswerConditions.Capture(reply),
                     Key = key, SessionId = _sessionId, RequestId = reply.RequestId, AttemptId = reply.Response.AttemptId,
                     SourceUserEventId = reply.SourceUserEventId, SourceUserFingerprint = GeneratedSourceUserFingerprint(reply.SourceUserEventId),
                     Origin = reply.IsLocalFallback ? LocalFallbackOrigin : "model",
@@ -176,8 +180,8 @@ internal sealed partial class MemoryStore
                     && metadata.DeliveryReason == (delivery?.Reason ?? "delivery_record_unavailable")
                     && metadata.UnknownChunks == (delivery?.UnknownChunks ?? 0) && metadata.UnknownChars == (delivery?.UnknownChars ?? 0)
                     && metadata.AbandonedChunks == (delivery?.AbandonedChunks ?? 0) && metadata.AbandonedChars == (delivery?.AbandonedChars ?? 0)
-                    && snapshot.Metadata.DisplayPlanVersion == metadata.DisplayPlanVersion
-                    && snapshot.Metadata.PresenterEffects == reply.PresenterEffects)
+                    && snapshot.ReadMetadata.DisplayPlanVersion == metadata.DisplayPlanVersion
+                    && snapshot.ReadMetadata.PresenterEffects == reply.PresenterEffects)
                     return new(true,"end_already_recorded",key,snapshot.BodyHash);
                 metadata.DeliveryTerminal = true; metadata.DeliveryOutcome = effectiveOutcome;
                 metadata.DeliveryReason = delivery?.Reason ?? "delivery_record_unavailable";
@@ -206,7 +210,9 @@ internal sealed partial class MemoryStore
     private void AtomicGeneratedWrite(string path, byte[] bytes, bool overwrite)
     {
         InvalidateSourceValidation();
-        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        // A long data root plus the receipt id can already approach MAX_PATH.
+        // Give the sibling temporary file its own short name.
+        string temporary = Path.Combine(Path.GetDirectoryName(path)!, Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
             using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -225,31 +231,103 @@ internal sealed partial class MemoryStore
         return new(false,stage+"_io_or_validation_failure:"+error.GetType().Name,key);
     }
     private GeneratedReplySnapshot? LoadGenerated(string key) => LoadGeneratedForValidation(key);
+    private GeneratedReplySnapshot? TryLoadGenerated(string key)
+    {
+        try { return LoadGenerated(key); }
+        catch { return null; } // One unreadable record cannot suppress other generations.
+    }
     private GeneratedReplySnapshot? LoadGeneratedCore(string key)
     {
         lock (_generatedRepliesLock) return LoadGeneratedCoreLocked(key);
     }
+    // A stream's checkpoint metadata can exceed the large-object threshold.
+    // Compare against the immutable bytes in bounded chunks instead of allocating
+    // that whole file for every cache hit. Never trust size or mtime alone.
+    private byte[] ReadGeneratedBytes(string path, byte[]? cached, byte[]? scratch = null)
+    {
+        if (cached == null) return File.ReadAllBytes(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1);
+        int length = checked((int)stream.Length);
+        if (length == cached.Length)
+        {
+            var buffer = scratch ?? (_generatedCompareBuffer ??= new byte[64 * 1024]);
+            int offset = 0;
+            while (offset < length)
+            {
+                int count = stream.Read(buffer, 0, Math.Min(length - offset, buffer.Length));
+                if (count == 0) throw new EndOfStreamException();
+#if MONO
+                if (!PortCompat.BytesEqual(buffer, 0, cached, offset, count)) break;
+#else
+                if (!buffer.AsSpan(0, count).SequenceEqual(cached.AsSpan(offset, count))) break;
+#endif
+                offset += count;
+            }
+            if (offset == length) return cached;
+            stream.Position = 0;
+        }
+        var bytes = new byte[length];
+        for (int offset = 0; offset < length;)
+        {
+            int count = stream.Read(bytes, offset, length - offset);
+            if (count == 0) throw new EndOfStreamException();
+            offset += count;
+        }
+        return bytes;
+    }
+    // A warm semantic projection reads the complete store. Split only the
+    // immutable byte comparisons across a bounded number of lanes. Each lane owns its buffer
+    // and never enters the store or runs permission/canonical logic. The
+    // caller owns both locks and installs matches in this one synchronous
+    // read, just like LoadGeneratedCoreLocked. A different file, an error,
+    // or a canonical with a live link takes the ordinary path.
+    private void CompareGeneratedBatch(string[] keys, CancellationToken token)
+    {
+        if (keys.Length < 128 || _generatedReadCache.Count < 128
+            || CurrentSourceValidation is not { } state || Environment.ProcessorCount < 3) return;
+        var reuse = new GeneratedReplySnapshot?[keys.Length];
+        var entries = _generatedReadCache;
+        var root = GeneratedRepliesDirectory;
+        int lanes = Environment.ProcessorCount >= 8 ? 4 : 2;
+        var options = new ParallelOptions { MaxDegreeOfParallelism = lanes, CancellationToken = token };
+        Parallel.For(0, lanes, options, lane =>
+        {
+            var scratch = new byte[64 * 1024];
+            for (int i = lane; i < keys.Length; i += lanes)
+            {
+                token.ThrowIfCancellationRequested();
+                string key = keys[i];
+                if (!entries.TryGetValue(key, out var cached)
+                    || cached.Snapshot.ReadMetadata.FinalPublicCanonical != null) continue;
+                try
+                {
+                    string prefix = Path.Combine(root, key[10..]);
+                    if (ReferenceEquals(ReadGeneratedBytes(prefix + ".json", cached.MetadataBytes, scratch), cached.MetadataBytes)
+                        && ReferenceEquals(ReadGeneratedBytes(prefix + ".body.txt", cached.BodyBytes, scratch), cached.BodyBytes))
+                        reuse[i] = cached.Snapshot;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        });
+        for (int i = 0; i < keys.Length; ++i)
+            if (reuse[i] is { } hit) state.Loaded.TryAdd(keys[i], hit);
+    }
+
     private GeneratedReplySnapshot? LoadGeneratedCoreLocked(string key)
     {
         if (!ValidGeneratedKey(key)) return null;
-        byte[] metadataBytes = File.ReadAllBytes(GeneratedPath(key,".json"));
-        byte[] bytes = File.ReadAllBytes(GeneratedPath(key,".body.txt"));
-        if (_generatedReadCache.TryGetValue(key, out var cached)
-#if MONO
-            && PortCompat.BytesEqual(metadataBytes, cached.MetadataBytes)
-            && PortCompat.BytesEqual(bytes, cached.BodyBytes))
-#else
-            && metadataBytes.AsSpan().SequenceEqual(cached.MetadataBytes)
-            && bytes.AsSpan().SequenceEqual(cached.BodyBytes))
-#endif
+        _generatedReadCache.TryGetValue(key, out var cached);
+        byte[] metadataBytes = ReadGeneratedBytes(GeneratedPath(key,".json"), cached?.MetadataBytes);
+        byte[] bytes = ReadGeneratedBytes(GeneratedPath(key,".body.txt"), cached?.BodyBytes);
+        if (cached != null && ReferenceEquals(metadataBytes, cached.MetadataBytes) && ReferenceEquals(bytes, cached.BodyBytes))
         {
             // Canonical links depend on another live file version. Revalidate
             // that link even when this record's own bytes are unchanged.
-            if (!ValidatePublicFinalCanonical(cached.Metadata, cached.Snapshot.Body, out var linked)) return null;
+            if (!ValidatePublicFinalCanonical(cached.Snapshot.ReadMetadata, cached.Snapshot.Body, out var linked)) return null;
             if (linked?.VersionFingerprint == cached.Snapshot.FinalProgress?.VersionFingerprint)
                 return cached.Snapshot;
-            var revised = new GeneratedReplySnapshot(cached.Metadata, cached.Snapshot.Body, linked);
-            RememberGeneratedRead(key, metadataBytes, bytes, cached.Metadata, revised);
+            var revised = GeneratedReplySnapshot.FromStorage(cached.Snapshot.ReadMetadata, cached.Snapshot.Body, linked);
+            RememberGeneratedRead(key, metadataBytes, bytes, revised);
             return revised;
         }
         // Preserve the original StreamReader BOM/encoding behavior on a miss.
@@ -267,8 +345,19 @@ internal sealed partial class MemoryStore
             && (metadata.SchemaVersion == 1 ? metadata.PublicExpression == null&&metadata.PublicExpressionFinalSources==null
                 : metadata.PublicExpression!=null&&metadata.PublicExpressionFinalSources==null?ValidatePublicExpression(metadata,body)
                 : metadata.PublicExpression==null&&ValidatePublicExpressionFinalClosure(metadata)))) return null;
-        var snapshot = new GeneratedReplySnapshot(metadata, body, related);
-        RememberGeneratedRead(key, metadataBytes, bytes, metadata, snapshot);
+        // Stream revisions repeat the same immutable dependency list. Share
+        // parsed records on a cold scan, never a permission result. Equality is
+        // checked independently of the digest used to find a possible match.
+        if (metadata.PublicExpression is { } expression && CurrentSourceValidation is { } validation)
+        {
+            var values = expression.Sources.Sources;
+            if (validation.SourceLists.TryGetValue(expression.ImmutableSourceHash, out var earlier)
+                && earlier.SequenceEqual(values))
+                expression.Sources = expression.Sources with { Sources = earlier };
+            else validation.SourceLists[expression.ImmutableSourceHash] = values;
+        }
+        var snapshot = GeneratedReplySnapshot.FromStorage(metadata, body, related);
+        RememberGeneratedRead(key, metadataBytes, bytes, snapshot);
         return snapshot;
     }
 
@@ -284,18 +373,77 @@ internal sealed partial class MemoryStore
         }
     }
     internal IReadOnlyList<GeneratedReplySnapshot> ReadGeneratedReplies()
+        => ReadGeneratedReplyGroups(null, null);
+
+    private IReadOnlyList<GeneratedReplySnapshot> GetWindowedGeneratedReplies(string query, BridgeConfig config,
+        HashSet<string> historyIds, HashSet<string> requests)
     {
+        if (!GeneratedConfigAllows(config) || MemorySemantics.DeclinesArchiveRecall(query))
+            return Array.Empty<GeneratedReplySnapshot>();
+        using var scope=BeginMentionRequest(query);
+        return ReadGeneratedReplyGroups(historyIds, requests);
+    }
+
+    private IReadOnlyList<GeneratedReplySnapshot> ReadGeneratedReplyGroups(HashSet<string>? historyIds, HashSet<string>? requests,
+        CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
         if (!_longTermEnabled || !_historyArchiveRequired || !Directory.Exists(GeneratedRepliesDirectory)) return Array.Empty<GeneratedReplySnapshot>();
         lock (_experienceLock)
         lock (_generatedRepliesLock)
         {
             using var mention=BeginMentionRequest(null);
             using var validation=BeginSourceValidation();
-            try { return Directory.EnumerateFiles(GeneratedRepliesDirectory,"*.json").Select(p=>"generated/"+Path.GetFileNameWithoutExtension(p))
-                .Select(ReadGeneratedReply).Where(s=>s!=null).Select(s=>s!)
-                .GroupBy(s=>s.ReadMetadata.FinalPublicCanonical?.GenerationId??s.ReadMetadata.PublicExpression?.FinalProgress?.GenerationId??s.Key)
-                .Select(g=>g.OrderByDescending(s=>s.ReadMetadata.FinalPublicCanonical!=null).ThenByDescending(s=>s.ReadMetadata.PublicExpression?.FinalProgress?.Revision??0).ThenByDescending(s=>s.ReadMetadata.CapturedAtUtc).First())
-                .OrderBy(s=>s.ReadMetadata.CapturedAtUtc).ToArray(); }
+            // Only a negative filter. All accepted key shapes bind the request
+            // and source user. Canonicals also verify the same tuple against their
+            // checkpoint. Origin, body, receipt, and permissions may all change.
+            // Keep every matching generation member and re-read both files.
+            bool InWindow(GeneratedReplySnapshot s) => historyIds == null || requests == null
+                || requests.Contains(s.RequestId) || !string.IsNullOrEmpty(s.SourceUserId) && historyIds.Contains(s.SourceUserId);
+            bool MayMatch(string key)
+            {
+                token.ThrowIfCancellationRequested();
+                return historyIds == null || !_generatedReadCache.TryGetValue(key, out var entry) || InWindow(entry.Snapshot);
+            }
+            GeneratedReplySnapshot? Qualify(GeneratedReplySnapshot candidate)
+            {
+                token.ThrowIfCancellationRequested();
+                return ReadGeneratedReply(candidate.Key);
+            }
+            // Rank within the generation before qualification. Only the highest
+            // eligible candidate can be returned. If its source was withdrawn,
+            // try older checkpoints with their own complete permission checks.
+            try
+            {
+                GeneratedReplySnapshot[] loaded;
+                using (PreparationTiming.Measure("generated.read"))
+                {
+                    bool all = historyIds == null && requests == null;
+                    var state = CurrentSourceValidation!;
+                    if (all && state.CompleteScan is {} previous) loaded = previous;
+                    else
+                    {
+                        var keys = Directory.EnumerateFiles(GeneratedRepliesDirectory, "*.json")
+                            .Select(p => "generated/" + Path.GetFileNameWithoutExtension(p))
+                            .Where(MayMatch).ToArray();
+                        if (all) CompareGeneratedBatch(keys, token);
+                        loaded = keys.Select(TryLoadGenerated).Where(s => s != null && InWindow(s)).Select(s => s!).ToArray();
+                        if (all) state.CompleteScan = loaded;
+                    }
+                }
+                using var measure = PreparationTiming.Measure("generated.qualify");
+                var result = loaded.GroupBy(s => s.ReadMetadata.FinalPublicCanonical?.GenerationId
+                        ?? s.ReadMetadata.PublicExpression?.FinalProgress?.GenerationId ?? s.Key)
+                    .Select(g => g.OrderByDescending(s => s.ReadMetadata.FinalPublicCanonical != null)
+                        .ThenByDescending(s => s.ReadMetadata.PublicExpression?.FinalProgress?.Revision ?? 0)
+                        .ThenByDescending(s => s.ReadMetadata.CapturedAtUtc)
+                        .Select(Qualify).FirstOrDefault(s => s != null))
+                    .Where(s => s != null).Select(s => s!)
+                    .OrderBy(s => s.ReadMetadata.CapturedAtUtc).ToArray();
+                token.ThrowIfCancellationRequested();
+                return result;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch { return Array.Empty<GeneratedReplySnapshot>(); }
         }
     }
@@ -332,7 +480,8 @@ internal sealed partial class MemoryStore
                     && cachedMemo.Body == fresh.Body && Equals(cachedMemo.MentionPolicy, mentionPolicy)
                     && Equals(cachedMemo.NativePolicy, nativePolicy) && cachedMemo.DataRoot == dataRoot)
                     return cachedMemo.Result;
-                var m=fresh.ReadMetadata; var denied=SuppressedExperienceIds();
+                var m = fresh.ReadMetadata;
+                var denied = CurrentSourceValidation is { } read ? read.Denied ??= SuppressedExperienceIds() : SuppressedExperienceIds();
                 if (m.SchemaVersion == 2 && !PublicExpressionSourcesPermitted(fresh))
                     return new(false,"public_expression_source_unavailable_or_not_transferable");
                 var raw=GetExperienceValidationView();

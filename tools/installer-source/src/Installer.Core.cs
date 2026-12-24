@@ -6,6 +6,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
 
 namespace LilithSetup
 {
@@ -97,11 +99,19 @@ namespace LilithSetup
         static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
         static string Join(string root, string relative) { string path = SetupCore.SafePath(relative, root); SetupCore.Require(SetupCore.Inside(root, path, false), "LBINSTALL_PATH_ESCAPES_ROOT"); SetupCore.NoReparse(path); return path; }
         public static string FileState(string path) { SetupCore.NoReparse(path); SetupCore.Require(!Directory.Exists(path), "LBINSTALL_FILE_PATH_IS_DIRECTORY"); return File.Exists(path) ? SetupCore.FileHash(path) : "MISSING"; }
+        internal static bool GameOrStageRunning()
+        {
+            foreach (string name in new[] { "Lilith", "LilithStageHost" })
+            {
+                Process[] processes = Process.GetProcessesByName(name);
+                try { if (processes.Length != 0) return true; }
+                finally { foreach (var p in processes) p.Dispose(); }
+            }
+            return false;
+        }
         public static void RequireStopped()
         {
-            Process[] processes = Process.GetProcessesByName("Lilith");
-            try { SetupCore.Require(processes.Length == 0, "LBINSTALL_GAME_RUNNING_CLOSE_IT_FIRST"); }
-            finally { foreach (var p in processes) p.Dispose(); }
+            SetupCore.Require(!GameOrStageRunning(), "LBINSTALL_GAME_RUNNING_CLOSE_IT_FIRST");
         }
         // On Windows an exclusive read handle denies a new CreateProcess for
         // this image (and denies renaming/replacing it). An already mapped
@@ -303,11 +313,49 @@ namespace LilithSetup
             foreach (string path in Records(game)) { var j = ReadJournal(game, path); if ((string)j["phase"] != "Committed" && (string)j["phase"] != "RolledBack") result.Add(path); }
             return result;
         }
-        static void WriteNew(string path, byte[] bytes) { SetupCore.NoReparse(path); using (var f = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { f.Write(bytes, 0, bytes.Length); f.Flush(true); } }
+        static void WriteNew(string path, byte[] bytes, Action<string> created = null)
+        {
+            SetupCore.NoReparse(path);
+            using (var f = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                if (created != null) created(FileIdentity.Of(f.SafeFileHandle));
+                f.Write(bytes, 0, bytes.Length);
+                f.Flush(true);
+            }
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, ref int data, int size);
+        static void DiscardFailedWrite(string temp, string identity)
+        {
+            if (identity == null) return;
+            try
+            {
+                // Compare and remove through the same exclusive handle. A replacement,
+                // link or renamed file must never be removed by a stale path check.
+                const uint readAttributesAndDelete = 0x10080, openExisting = 3, openReparsePoint = 0x00200000;
+                const int fileDispositionInfo = 4;
+                SetupCore.NoReparse(temp);
+                using (var handle = CreateFile(temp, readAttributesAndDelete, 0, IntPtr.Zero, openExisting, openReparsePoint, IntPtr.Zero))
+                {
+                    if (handle.IsInvalid || FileIdentity.Of(handle) != identity) return;
+                    int remove = 1;
+                    SetFileInformationByHandle(handle, fileDispositionInfo, ref remove, sizeof(int));
+                }
+            }
+            catch { } // Preserve the original error if cleanup is not safe or possible.
+        }
         static void Atomic(string path, byte[] bytes)
         {
             SetupCore.NoReparse(path); string temp = Path.Combine(Path.GetDirectoryName(path), ".lb-" + Guid.NewGuid().ToString("N").Substring(0, 16) + ".tmp");
-            WriteNew(temp, bytes); if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
+            string identity = null;
+            try
+            {
+                WriteNew(temp, bytes, id => identity = id);
+                if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
+            }
+            catch { DiscardFailedWrite(temp, identity); throw; }
         }
         static void WriteJournal(string path, Dictionary<string, object> j) { Atomic(path, Utf8.GetBytes(DataJson.Write(j))); }
         static FileStream Lock(string game)
@@ -610,7 +658,7 @@ namespace LilithSetup
             if (code.Contains("HOST_STOP_GUARD_UNAVAILABLE")) return "无法在整个替换期间阻止所选游戏重新启动。请正常退出游戏并关闭占用程序后重试；本次未替换插件。";
             if (code.Contains("COMPATIBILITY_NOT_VERIFIED")) return "当前包尚无经核对的游戏/依赖指纹，安装已禁用。维护者需先完成隔离兼容验证。";
             if (code.Contains("DEPENDENCY_MISSING")) return "缺少依赖：" + code.Split(':').Last() + "。请按该游戏经验证的 BepInEx IL2CPP 安装说明补齐，并生成匹配的 interop 后重检；此原型不下载或分发依赖。";
-            if (code.Contains("GAME_RUNNING")) return "请先正常退出 Lilith 游戏，再重新检查。";
+            if (code.Contains("GAME_RUNNING")) return "请先正常退出 Lilith 游戏和桌角舞台，再重新检查。";
             if (code.Contains("ACCESS_DENIED")) return "当前目录没有写入权限。请选择有权限的游戏副本或检查目录权限；本工具不会自动提权。";
             if (code.Contains("RECOVERY_CONFLICT")) return "发现安装后被改动的文件，已保留现状。请对照事务备份人工核对，未强制覆盖。";
             if (code.Contains("DATA_MIGRATION")) return "旧插件没有独立数据标记。请先明确迁移方案；为避免切换/覆盖原数据，本次不安装。";
@@ -623,7 +671,7 @@ namespace LilithSetup
             if (code.Contains("MANIFEST_MISSING")) return "安装清单缺失或过大。请重新取得完整候选目录，不要单独移动 EXE。";
             if (code.Contains("PAYLOAD_HASH_MISMATCH")) return "插件文件缺失或校验失败。请重新取得经核对的完整插件包；当前原型未附带插件载荷。";
             if (code.Contains("FILE_OPERATION_FAILED_OR_LOCKED")) return "文件操作失败或文件被占用。请关闭占用程序并检查目录写入权限；若有中断事务，先恢复。";
-            if (code.Contains("IL2CPP_GAME_REQUIRES_V051") || code.Contains("Il2CppRequiresLegacyInstaller")) return "当前游戏仍是 IL2CPP 版本。v0.5.2-beta 只支持更新后的 Mono 版本；请继续使用 v0.5.1 安装器（或等待 Steam 把游戏更新为 Mono 后再运行本安装器）。本安装器不会把 Mono 插件/加载器装到 IL2CPP 游戏。";
+            if (code.Contains("IL2CPP_GAME_REQUIRES_V051") || code.Contains("Il2CppRequiresLegacyInstaller")) return "当前游戏仍是 IL2CPP 版本。v0.5.3-beta 只支持更新后的 Mono 版本；请继续使用 v0.5.1 安装器（或等待 Steam 把游戏更新为 Mono 后再运行本安装器）。本安装器不会把 Mono 插件/加载器装到 IL2CPP 游戏。";
             if (code.Contains("LOADER_CONFLICT")) return "加载器目录中存在未知或冲突文件，本次未写入、未删除任何文件。请先备份并人工移开冲突文件（未知 core/root 文件不会自动处理），再重新检查。";
             if (code.Contains("LOADER_MIGRATION_FAILED_ROLLED_BACK")) return "加载器迁移失败，已自动回滚到迁移前状态（旧加载器/旧插件/旧配置已逐文件校验恢复）；插件未替换。请保留日志后重试或反馈。";
             if (code.Contains("LOADER_RECOVERY_BLOCKED")) return "加载器迁移失败且自动回滚未完成（RecoveryBlocked）。请保留现场，使用“恢复中断安装/回退上次安装”或联系反馈；不要手动删改备份文件。";

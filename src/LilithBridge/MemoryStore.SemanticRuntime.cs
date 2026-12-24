@@ -15,10 +15,17 @@ internal sealed partial class MemoryStore
         }
         return result;
     }
-    internal bool SemanticCurrentInputAllowed(DialogueRequest owner,string text)=>VerifyUserEvidence(owner.UserEventId,text)
-        && !IsExperienceSuppressed(owner.UserEventId)
-        && ReadExperiences().FirstOrDefault(t=>t.EventId==owner.UserEventId) is { } input
-        && IsMentionAllowed(input)&&IsNativeSupplyAllowed(input);
+    internal bool SemanticCurrentInputAllowed(DialogueRequest owner,string text)
+    {
+        lock (_experienceLock)
+        {
+            if (!VerifyUserEvidence(owner.UserEventId, text)) return false;
+            var view = GetExperienceValidationView();
+            var input = view.TryGetUnique(owner.UserEventId, out var found) ? found
+                : view.Turns.FirstOrDefault(t => t.EventId == owner.UserEventId);
+            return input != null && IsMentionAllowed(input) && IsNativeSupplyAllowed(input);
+        }
+    }
     internal bool SemanticMaterialCurrent(DialogueRequest owner,string query,SemanticPreparedMaterial material)
     {
         using var timing=PreparationTiming.Measure("owner.material_check");

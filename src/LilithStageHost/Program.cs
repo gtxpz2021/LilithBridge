@@ -144,7 +144,7 @@ internal static class HostAssetAirlock
     }
 }
 
-internal sealed class StageForm : Form
+internal sealed partial class StageForm : Form
 {
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TRANSPARENT = 0x00000020;
@@ -303,12 +303,8 @@ internal sealed class StageForm : Form
         _hideBtn.ForeColor = Color.FromArgb(180, 200, 212);
         _hideBtn.BackColor = Color.Transparent;
         _hideBtn.TabStop = false;
-        _hideBtn.Click += (_, _) =>
-        {
-            _windowVisiblyShown = false;
-            Hide();
-            TouchActivity();
-        };
+        _hideBtn.Click += (_, _) => HideFromHost();
+        ConfigureHandoffButton();
 
         _toolTip.SetToolTip(_folderBtn, "打开莉莉丝的小房间文件夹");
         _toolTip.SetToolTip(_pinBtn, "已置顶（点击取消置顶）");
@@ -316,6 +312,8 @@ internal sealed class StageForm : Form
         _toolTip.SetToolTip(_titleLabel, "拖动移动，边缘拖拽缩放，双击还原默认大小");
 
         _header.Controls.Add(_titleLabel);
+        _header.Controls.Add(_handoffButton);
+        _header.Controls.Add(_relayButton);
         _header.Controls.Add(_folderBtn);
         _header.Controls.Add(_pinBtn);
         _header.Controls.Add(_hideBtn);
@@ -421,6 +419,7 @@ internal sealed class StageForm : Form
 
     public void HideFromHost()
     {
+        ResetPublicSession("window_hidden");
         _windowVisiblyShown = false;
         Hide();
         TouchActivity();
@@ -433,6 +432,8 @@ internal sealed class StageForm : Form
 
     private void CheckIdleSleep()
     {
+        RefreshHandoff();
+        ProbeRelay();
         // Reclaim idle private trial instance independently without disturbing the public stage window!
         if (_trialForm != null && !_trialForm.IsDisposed && !_trialInFlight
             && _trialForm.IdleMilliseconds >= _trialIdleTimeoutMs)
@@ -440,7 +441,7 @@ internal sealed class StageForm : Form
             DisposeTrialFormOnUiThread();
         }
 
-        if (_renderInFlight || _previewInFlight || _trialInFlight || (Visible && Opacity > 0.5))
+        if (_renderInFlight || _previewInFlight || _trialInFlight || _cellInFlight || (Visible && Opacity > 0.5))
         {
             TouchActivity();
             return;
@@ -469,6 +470,7 @@ internal sealed class StageForm : Form
     {
         if (disposing)
         {
+            ResetPublicSession("window_closed");
             try { _idleTimer.Stop(); _idleTimer.Dispose(); } catch { }
             try { DisposeTrialFormOnUiThread(); } catch { }
             try { _previewForm?.Dispose(); } catch { }
@@ -533,11 +535,19 @@ internal sealed class StageForm : Form
         core.DownloadStarting += (_, e) => e.Cancel = true;
         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
 
-        // Layer 1: Virtual host mapping locked strictly to canonical LilithRoom path.
-        core.SetVirtualHostNameToFolderMapping(
-            StageAirlockPolicy.VirtualHost,
-            _roomRoot,
-            CoreWebView2HostResourceAccessKind.Allow);
+        core.NavigationStarting += (_, e) =>
+        {
+            if (_initialNavigation) _initialNavigation = false;
+            else ResetPublicSession("navigation_changed");
+        };
+        core.ProcessFailed += (_, _) => ResetPublicSession("renderer_lost");
+        // Use the same exclusive asset handler as TrialForm. Virtual-host
+        // mapping bypasses WebResourceRequested and loses the served hash.
+        s.AreDefaultScriptDialogsEnabled = false;
+        core.NavigationStarting += (_, e) =>
+        {
+            if (!StageAirlockPolicy.IsAllowedResourceUri(e.Uri)) e.Cancel = true;
+        };
 
         // Layer 2: 100% network airlock + exact served-bytes SHA-256 capture.
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
@@ -548,12 +558,13 @@ internal sealed class StageForm : Form
                 out CoreWebView2WebResourceResponse? resp, out string sha, out int _, out bool _))
             {
                 if (resp != null) e.Response = resp;
-                if (sha.Length > 0) _lastPresentedBytesSha256 = sha;
+                if (sha.Length > 0 && e.ResourceContext == CoreWebView2WebResourceContext.Document
+                    && _lastPresentedBytesSha256.Length == 0) _lastPresentedBytesSha256 = sha;
             }
         };
 
         // Layer 3 & 5 & 6: Inject CSP + window.lilithStage.{emit,resize,getSize} + window.onerror hooks.
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(StageAirlockPolicy.BuildPublicBridgeScript());
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(StageAirlockPolicy.BuildInteractiveBridgeScript(_playKey));
 
         core.WebMessageReceived += (_, e) => HandleWebMessage(e);
         core.NavigationCompleted += (_, e) => _navTcs?.TrySetResult(e.IsSuccess);
@@ -566,6 +577,21 @@ internal sealed class StageForm : Form
         try
         {
             string raw = e.TryGetWebMessageAsString();
+            if (raw != null && raw.StartsWith("!sun:", StringComparison.Ordinal))
+            {
+                if(raw.Length<=9200)ReceiveShade(raw);
+                return;
+            }
+            if (raw != null && raw.StartsWith("!book:", StringComparison.Ordinal))
+            {
+                if (raw.Length <= 4150) ReceiveCards(raw);
+                return;
+            }
+            if (raw != null && raw.StartsWith("!play:", StringComparison.Ordinal))
+            {
+                if (raw.Length <= 2400) ReceiveGameRequest(raw);
+                return;
+            }
             if (string.IsNullOrEmpty(raw) || Encoding.UTF8.GetByteCount(raw) > StageAirlockPolicy.MaxWebMessageBytes)
                 return;
             var ser = new JavaScriptSerializer { MaxJsonLength = StageAirlockPolicy.MaxWebMessageBytes * 2 };
@@ -594,6 +620,14 @@ internal sealed class StageForm : Form
             {
                 if (StageAirlockPolicy.TrySanitizeWebMessage(raw, out string ev, out string detail))
                 {
+                    if (_book != null)
+                    {
+                        // Only the exact embedded document owns native paper events.
+                        if (ev.StartsWith("atelier_", StringComparison.Ordinal) &&
+                            string.Equals(e.Source, _webView.CoreWebView2.Source, StringComparison.Ordinal))
+                            PaperEvent(ev.Substring(8));
+                        return;
+                    }
                     while (_eventsQueue.Count >= 16) _eventsQueue.TryDequeue(out _);
                     _eventsQueue.Enqueue(new { @event = ev, detail, at_utc = DateTimeOffset.UtcNow.ToString("O"),
                         document_path = _renderInFlight ? "" : _presentedPath });
@@ -662,7 +696,7 @@ internal sealed class StageForm : Form
         }
     }
 
-    public async Task<object> ActTrialAsync(string trialId, string op, int expectedFrameSeq, string opId, int x, int y, int toX, int toY, int waitMs)
+    public async Task<object> ActTrialAsync(string trialId, string op, int expectedFrameSeq, string opId, int x, int y, int toX, int toY, int waitMs, TrialAnswer? reply)
     {
         await _trialGate.WaitAsync();
         _trialInFlight = true;
@@ -679,7 +713,7 @@ internal sealed class StageForm : Form
                     input_dispatched = false
                 };
             }
-            return await _trialForm.ActAsync(trialId, op, expectedFrameSeq, opId, x, y, toX, toY, waitMs);
+            return await _trialForm.ActAsync(trialId, op, expectedFrameSeq, opId, x, y, toX, toY, waitMs, reply);
         }
         finally
         {
@@ -733,7 +767,10 @@ internal sealed class StageForm : Form
         };
     }
 
-    public async Task<object> RenderAsync(string relPath, string title, int width, int height, bool showWindow)
+    public Task<object> RenderAsync(string relPath, string title, int width, int height, bool showWindow, bool allowHandoff = false, string autoSha256 = "")
+        => RenderPublicAsync(relPath,title,width,height,showWindow,allowHandoff,autoSha256,"");
+
+    public async Task<object> RenderPublicAsync(string relPath, string title, int width, int height, bool showWindow, bool allowHandoff, string autoSha256, string ferrySign)
     {
         if (!showWindow)
             return await RenderPreviewIsolatedAsync(relPath, width, height);
@@ -743,6 +780,10 @@ internal sealed class StageForm : Form
         TouchActivity();
         try
         {
+            if (_grant.Length != 0 || _sending)
+                return new { status = "handoff_busy", window_shown = false };
+            ResetPublicSession("replaced");
+            _windowVisiblyShown = false;
             await EnsureInitializedAsync();
 
             var (w, h) = ApplyContentSize(width, height, clampToWorkArea: true);
@@ -772,11 +813,16 @@ internal sealed class StageForm : Form
             string uri = $"https://{StageAirlockPolicy.VirtualHost}/{cleanRel}";
 
             _navTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int epoch = _publicEpoch;
+            _initialNavigation = true;
             _webView.CoreWebView2.Navigate(uri);
 
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             Task completed = await Task.WhenAny(_navTcs.Task, Task.Delay(Timeout.Infinite, cts.Token));
             bool navOk = completed == _navTcs.Task && _navTcs.Task.Result;
+
+            if (navOk && epoch == _publicEpoch && allowHandoff && ferrySign.Length > 0)
+                await PostFerrySign(autoSha256, ferrySign);
 
             // Wait for 2 requestAnimationFrame paints + 80ms composition settle.
             _rafTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -811,12 +857,30 @@ internal sealed class StageForm : Form
             {
                 _presentedPath = cleanRel;
                 _windowVisiblyShown = Visible && Opacity > 0.5;
+                if (epoch == _publicEpoch && _windowVisiblyShown && _lastPresentedBytesSha256.Length == 64 && allowHandoff)
+                {
+                    _session = Guid.NewGuid().ToString("N");
+                    // Only the authenticated presenter supplies this digest. Compare with
+                    // bytes served for this document, never a path or later disk read.
+                    if (autoSha256.StartsWith("play:", StringComparison.Ordinal)
+                        && string.Equals(autoSha256.Substring(5), _lastPresentedBytesSha256, StringComparison.OrdinalIgnoreCase))
+                        _relay = new Relay { Play = true };
+                    else if (autoSha256.Length == 64 && string.Equals(autoSha256, _lastPresentedBytesSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _relay = new Relay();
+                        if (string.Equals(_lastPresentedBytesSha256, AtelierHash.Value, StringComparison.OrdinalIgnoreCase)
+                            && !await ActivateAtelierAsync())
+                            ResetPublicSession("book_unavailable");
+                    }
+                    RefreshRelayButtons();
+                }
             }
 
             return new
             {
                 status = navOk ? "presented" : "navigation_failed",
                 window_shown = navOk && _windowVisiblyShown,
+                shared_session = _session, play_enabled = _relay?.Play == true,
                 uri,
                 width = w,
                 height = h,
@@ -1075,7 +1139,7 @@ internal sealed class PreviewForm : Form
 /// via in-process CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", ...) without any
 /// remote debugging port, arbitrary user script eval, or OS desktop mouse/keyboard interference.
 /// </summary>
-internal sealed class TrialForm : Form
+internal sealed partial class TrialForm : Form
 {
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
@@ -1237,6 +1301,7 @@ internal sealed class TrialForm : Form
             }
             if (!_allowInitialNav)
             {
+                _rehearsal=null;
                 _reloadedSinceStart = true;
                 _reloadedThisStep = true;
             }
@@ -1261,7 +1326,7 @@ internal sealed class TrialForm : Form
             }
         };
 
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(StageAirlockPolicy.BuildInitBridgeScript());
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(StageAirlockPolicy.BuildTrialBridgeScript(_rehearsalKey));
         core.WebMessageReceived += (_, e) => HandleTrialWebMessage(e);
         core.NavigationCompleted += (_, e) => _navTcs?.TrySetResult(e.IsSuccess);
         _initialized = true;
@@ -1282,6 +1347,7 @@ internal sealed class TrialForm : Form
         try
         {
             string raw = e.TryGetWebMessageAsString();
+            if (raw?.StartsWith("!play:",StringComparison.Ordinal)==true) { ReceivePrivateTurn(raw); return; }
             if (string.IsNullOrEmpty(raw) || Encoding.UTF8.GetByteCount(raw) > StageAirlockPolicy.MaxWebMessageBytes)
                 return;
             var ser = new JavaScriptSerializer { MaxJsonLength = StageAirlockPolicy.MaxWebMessageBytes * 2 };
@@ -1661,7 +1727,7 @@ internal sealed class TrialForm : Form
         };
     }
 
-    public async Task<object> ActAsync(string trialId, string op, int expectedFrameSeq, string opId, int x, int y, int toX, int toY, int waitMs)
+    public async Task<object> ActAsync(string trialId, string op, int expectedFrameSeq, string opId, int x, int y, int toX, int toY, int waitMs, TrialAnswer? reply)
     {
         var sw = Stopwatch.StartNew();
         _idleClock.Restart();
@@ -1679,13 +1745,13 @@ internal sealed class TrialForm : Form
         }
 
         string normOp = (op ?? "").Trim().ToLowerInvariant();
-        if (normOp is not ("click" or "double_click" or "drag" or "wait"))
+        if (normOp is not ("click" or "double_click" or "drag" or "wait" or "reply"))
         {
             return new
             {
                 status = "unsupported_action",
                 reason = "unsupported_trial_op:" + normOp,
-                supported_ops = new[] { "click", "double_click", "drag", "wait" },
+                supported_ops = new[] { "click", "double_click", "drag", "wait", "reply" },
                 trial_id = _trialId,
                 frame_seq = _frameSeq,
                 op_seq = _opSeq,
@@ -1727,6 +1793,8 @@ internal sealed class TrialForm : Form
             }
         }
 
+        if (normOp=="reply" && !CanReplyToTrial(reply))
+            return new { status="expired_question", input_dispatched=false, trial_id=_trialId, frame_seq=_frameSeq };
         if (normOp is "click" or "double_click" or "drag")
         {
             if (x < 0 || y < 0 || x >= _imageW || y >= _imageH)
@@ -1783,7 +1851,13 @@ internal sealed class TrialForm : Form
 
         try
         {
-            if (normOp == "click")
+            if(normOp=="reply")
+            {
+                PostPrivateAnswer(reply!.Question,new {move=reply.Move,line=reply.Line});
+                _rehearsal=null;
+                inputDispatched=true;
+            }
+            else if (normOp == "click")
             {
                 hitTarget = await ProbeHitTargetAsync(cssX, cssY);
                 await DispatchTrustedMouseAsync("mouseMoved", cssX, cssY);
@@ -1836,6 +1910,7 @@ internal sealed class TrialForm : Form
         await WaitPaintSettleAsync(clampedWait);
         var nextFrame = await CaptureFrameAsync();
         var (a11y, newCssW, newCssH, newDpr, newDomDigest) = await ReadA11ySnapshotAsync(nextFrame.ImgW, nextFrame.ImgH);
+        DescribePrivateTurn(a11y);
         bool viewportChanged = Math.Abs(newCssW - _cssViewportW) > 1.0 || Math.Abs(newCssH - _cssViewportH) > 1.0
             || nextFrame.ImgW != _imageW || nextFrame.ImgH != _imageH;
         _cssViewportW = newCssW;
@@ -1873,8 +1948,8 @@ internal sealed class TrialForm : Form
             frame_seq = _frameSeq,
             op_seq = _opSeq,
             input_dispatched = inputDispatched,
-            input_mechanism = inputDispatched ? "webview2_cdp_trusted_mouse" : "none",
-            input_point = normOp == "wait" ? null : new { x, y, css_x = Math.Round(cssX, 2), css_y = Math.Round(cssY, 2) },
+            input_mechanism = !inputDispatched ? "none" : normOp=="reply" ? "private_game_reply" : "webview2_cdp_trusted_mouse",
+            input_point = normOp is "wait" or "reply" ? null : new { x, y, css_x = Math.Round(cssX, 2), css_y = Math.Round(cssY, 2) },
             drag_to = normOp == "drag" ? new { x = toX, y = toY, css_x = Math.Round(cssToX, 2), css_y = Math.Round(cssToY, 2) } : null,
             hit_target = hitTarget,
             wait_ms = clampedWait,
@@ -2005,21 +2080,94 @@ internal static class Program
                             host = "lilith-stage-host",
                             runtime = "net48",
                             protocol_version = 2,
-                            capabilities = new[] { "present", "preview", "trial_v1" }
+                            capabilities = new[] { "present", "preview", "trial_v1", "shared_v1", "cell_v1", "atelier_v1", "play_v1" }
                         });
                         return;
                     }
 
                     if (ctx.Request.HttpMethod == "GET" && path == "/events")
                     {
-                        object[] events = form.DrainEvents();
-                        await WriteJsonAsync(ctx.Response, 200, new
+                        var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        form.BeginInvoke((Action)(() => tcs.TrySetResult(form.PublicStatus())));
+                        await WriteJsonAsync(ctx.Response, 200, await tcs.Task);
+                        return;
+                    }
+
+                    if (ctx.Request.HttpMethod == "POST" && path == "/hunt")
+                    {
+                        if (ctx.Request.ContentLength64 is <=0 or > 18000000)
                         {
-                            ok = true,
-                            events,
-                            window_visible = form.WindowVisiblyShown,
-                            presented_path = form.PresentedPath
-                        });
+                            await WriteJsonAsync(ctx.Response,413,new {status="picture_size"});
+                            return;
+                        }
+                        var root = await ReadHuntPacket(ctx.Request);
+                        if (GetStr(root,"op")=="reprint")
+                        {
+                            var result=StageForm.Reprint(GetStr(root,"png"),GetStr(root,"name"),GetStr(root,"digest"));
+                            await WriteJsonAsync(ctx.Response,200,result);
+                            return;
+                        }
+                        var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        form.BeginInvoke((Action)(async () =>
+                        {
+                            try { tcs.TrySetResult(await form.SetHuntAsync(GetStr(root,"session"),GetStr(root,"png"),
+                                GetStr(root,"name"),GetStr(root,"digest"))); }
+                            catch { tcs.TrySetResult(new {status="image_unavailable"}); }
+                        }));
+                        await WriteJsonAsync(ctx.Response,200,await tcs.Task);
+                        return;
+                    }
+
+                    if (ctx.Request.HttpMethod == "POST" && path == "/cell")
+                    {
+                        if (ctx.Request.ContentLength64 <= 0 || ctx.Request.ContentLength64 > 20 * 1024 * 1024)
+                        {
+                            await WriteJsonAsync(ctx.Response, 413, new { status = "packet_size" });
+                            return;
+                        }
+                        string body;
+                        using (var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                            body = await reader.ReadToEndAsync();
+                        var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        form.BeginInvoke((Action)(async () =>
+                        {
+                            try { tcs.TrySetResult(await form.RunCellAsync(body)); }
+                            catch { tcs.TrySetResult(new { status = "failed", reason = "execution" }); }
+                        }));
+                        await WriteJsonAsync(ctx.Response, 200, await tcs.Task, 18500000);
+                        return;
+                    }
+
+                    if (ctx.Request.HttpMethod == "POST" && path == "/shared")
+                    {
+                        var root = await ReadJsonObjectAsync(ctx.Request);
+                        var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        form.BeginInvoke((Action)(async () =>
+                        {
+                            try
+                            {
+                                if (GetStr(root, "op") == "paper")
+                                    tcs.TrySetResult(await form.AtTableAsync(GetStr(root, "session")));
+                                else if (GetStr(root,"op")=="sunlight")
+                                    tcs.TrySetResult(form.LightFrame(GetStr(root,"session"),GetStr(root,"sheet"),GetInt(root,"ack",0)));
+                                else if (GetStr(root,"op")=="sideline")
+                                    tcs.TrySetResult(await form.ReportHeat(GetStr(root,"session"),GetStr(root,"run"),
+                                        GetStr(root,"route"),GetStr(root,"idea"),GetStr(root,"move")));
+                                else if (GetStr(root, "op") == "play")
+                                    tcs.TrySetResult(form.PlayFromModel(GetStr(root, "grant"), GetInt(root,"frame_seq",0),
+                                        GetStr(root,"move"), GetStr(root,"line"),GetStr(root,"pull"),GetStr(root,"samples")));
+                                else if (GetStr(root, "op") is "draw" or "lend")
+                                    tcs.TrySetResult(await form.PaintSharedAsync(GetStr(root, "grant"), GetInt(root,"frame_seq",0),
+                                        GetStr(root,"strokes"), root.TryGetValue("replace_last", out var replaceInk) && replaceInk is true,
+                                        root.TryGetValue("sketch", out var sketch) && sketch is true, GetStr(root,"pen_name"), GetStr(root,"pen_source"),
+                                        GetInt(root,"sample",0), GetStr(root,"op")=="lend"));
+                                else tcs.TrySetResult(await form.SharedAsync(GetStr(root, "grant"), GetStr(root, "op"),
+                                    GetInt(root,"frame_seq",0), GetInt(root,"x",-1), GetInt(root,"y",-1),
+                                    GetInt(root,"to_x",-1), GetInt(root,"to_y",-1)));
+                            }
+                            catch { tcs.TrySetResult(new { status = "execution_uncertain" }); }
+                        }));
+                        await WriteJsonAsync(ctx.Response, 200, await tcs.Task);
                         return;
                     }
 
@@ -2076,11 +2224,12 @@ internal static class Program
                         int toX = GetInt(root, "to_x", -1);
                         int toY = GetInt(root, "to_y", -1);
                         int waitMs = GetInt(root, "wait_ms", 0);
+                        TrialAnswer? reply = op!="reply" ? null : new TrialAnswer(GetInt(root,"question",0),GetStr(root,"move"),GetStr(root,"line"));
 
                         var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
                         form.BeginInvoke((Action)(async () =>
                         {
-                            try { tcs.TrySetResult(await form.ActTrialAsync(trialId, op, frameSeq, opId, x, y, toX, toY, waitMs)); }
+                            try { tcs.TrySetResult(await form.ActTrialAsync(trialId, op, frameSeq, opId, x, y, toX, toY, waitMs, reply)); }
                             catch (Exception ex) { tcs.TrySetResult(new { status = "trial_error", reason = ex.GetType().Name, detail = ex.Message, input_dispatched = false }); }
                         }));
                         await WriteJsonAsync(ctx.Response, 200, await tcs.Task);
@@ -2116,7 +2265,10 @@ internal static class Program
                         var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
                         form.BeginInvoke((Action)(async () =>
                         {
-                            try { tcs.TrySetResult(await form.RenderAsync(rel, title, width, height, show)); }
+                            try { tcs.TrySetResult(await form.RenderPublicAsync(rel, title, width, height, show,
+                                GetInt(root,"handoff",0) == 1, show ? GetStr(root,"play_sha256").Length == 64
+                                    ? "play:" + GetStr(root,"play_sha256") : GetStr(root,"auto_sha256") : "",
+                                show ? GetStr(root,"ferry_sign") : "")); }
                             catch (Exception ex) { tcs.TrySetResult(new { status = "render_error", reason = ex.GetType().Name, detail = ex.Message }); }
                         }));
                         object result = await tcs.Task;
@@ -2144,6 +2296,13 @@ internal static class Program
         return ser.DeserializeObject(body) as Dictionary<string, object> ?? new Dictionary<string, object>();
     }
 
+    private static async Task<Dictionary<string,object>> ReadHuntPacket(HttpListenerRequest request)
+    {
+        using var reader=new StreamReader(request.InputStream,Encoding.UTF8);
+        var json=new JavaScriptSerializer { MaxJsonLength=18000000,RecursionLimit=4 };
+        return json.DeserializeObject(await reader.ReadToEndAsync()) as Dictionary<string,object> ?? new Dictionary<string,object>();
+    }
+
     private static string GetStr(Dictionary<string, object> root, string key) =>
         root.TryGetValue(key, out object? v) && v is string s ? s : "";
 
@@ -2154,11 +2313,11 @@ internal static class Program
         catch { return fallback; }
     }
 
-    private static async Task WriteJsonAsync(HttpListenerResponse resp, int status, object payload)
+    private static async Task WriteJsonAsync(HttpListenerResponse resp, int status, object payload, int maxLength = 8 * 1024 * 1024)
     {
         resp.StatusCode = status;
         resp.ContentType = "application/json; charset=utf-8";
-        var ser = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+        var ser = new JavaScriptSerializer { MaxJsonLength = maxLength };
         byte[] data = Encoding.UTF8.GetBytes(ser.Serialize(payload));
         resp.ContentLength64 = data.Length;
         await resp.OutputStream.WriteAsync(data, 0, data.Length);

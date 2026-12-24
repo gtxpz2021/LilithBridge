@@ -50,7 +50,7 @@ internal sealed partial class DeepSeekClient
                 original_message = i.MessageRef.Length > 0 ? new { mode = "message", message_ref = i.MessageRef } : null }),
             omissions = p.Omissions, next_locator = p.NextCursor.Length > 0 ? new { mode = "revisit", revisit_id = c?.OperationId,
                 history_scope = "sources", history_ref = p.Options.Reference, history_cursor = p.NextCursor } : null,
-            used_calls = request.ReviewCalls, remaining_calls = Math.Max(0, ReviewContext.MaxCallsPerTurn - request.ReviewCalls),
+            used_calls = request.ReviewCalls, remaining_calls = Math.Max(0, request.ReadLimit - request.ReviewCalls),
             write_references_added = false
         });
     }

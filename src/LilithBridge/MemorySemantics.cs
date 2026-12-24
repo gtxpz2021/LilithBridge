@@ -17,8 +17,25 @@ internal static partial class MemorySemantics
         @"我(?:之前|以前|上次|刚才|刚刚|当时|早就|曾经)?(?:跟你|和你|对你|给你)?(?:告诉过你|告诉过|说过|讲过|提过)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    public static bool IsThoughtQuery(string? query) => IsHistoricalThoughtQuery(query)
-        || Regex.IsMatch(query ?? "", @"(?:你.{0,8}(?:怎么想|怎么看|想过|想法|看法|思考|反思)|改变.{0,6}(?:看法|想法)|重新.{0,6}(?:理解|考虑))");
+    // Full version chains are useful when the player asks for a record or
+    // a change of mind. A present opinion still gets the ordinary, selective
+    // projection, and she can always decide to look further herself.
+    public static bool IsThoughtQuery(string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query) || DeclinesArchiveRecall(query)) return false;
+        string text = MaskRecallQuotes(query ?? "");
+        foreach (string part in Regex.Split(text, @"[，,。！？?；;\r\n]+"))
+        {
+            string clause = part.Trim();
+            if (clause.Length == 0 || Regex.IsMatch(clause,
+                @"^(?:如果|假如|假设|倘若|要是|比如|他说|她说|同事说)|(?:不必|不用|不要|别|无需|不想|不许).{0,8}(?:翻|查|回顾|找|看|提|读)")) continue;
+            if (Regex.IsMatch(clause, @"(?:请|能不能|能否|帮我|我想|让我|可以|^)(?:你)?(?:看看|翻|查|找|读|回顾|回看|调出|说说).{0,14}(?:旧想法|旧看法|想法记录|想法笔记|反思记录|记下的想法|留下的想法)")) return true;
+            bool asking = Regex.IsMatch(clause, @"为什么|怎么|何时|什么时候|有没有|是否|吗|呢|什么|哪些|怎样|说说|告诉我|我想知道|我想问");
+            if (asking && Regex.IsMatch(clause, @"^(?:(?:请)?(?:说说|告诉我)|我想知道|我想问|为什么|怎么|是什么让|什么让)?(?:你|莉莉丝)")
+                && Regex.IsMatch(clause, @"(?:改了主意|改[变过].{0,4}(?:想法|看法|主意)|(?:想法|看法).{0,8}(?:变化|变了|变过))")) return true;
+        }
+        return IsHistoricalThoughtQuery(text);
+    }
 
     /// <summary>
     /// Observation only. Recognises a player message that asks her to confirm
@@ -80,7 +97,7 @@ internal static partial class MemorySemantics
         // not become a question addressed to her merely by containing "you".
         string text = MaskRecallQuotes(query ?? "");
         const string past = @"(?:当时|那时|那会儿|那一刻|刚才|之前|以前|上次|昨天|过去|起初|最初|曾经|早就|当初)";
-        const string thought = @"(?:怎么想|在想|想了什么|想过什么|想的|觉得|心里|心情|感受|感觉|担心|害怕|难过|开心|高兴|失望|生气|在意|喜欢|讨厌|想法|看法)";
+        const string thought = @"(?:怎么想|怎么看|在想|想了什么|想过什么|想的|觉得|心里|心情|感受|感觉|担心|害怕|难过|开心|高兴|失望|生气|在意|喜欢|讨厌|想法|看法)";
         const string links = @"(?:到底|究竟|是不是|是否|有没有|心里|其实|真的|是|还|就|很|不|没|有|在)*";
         foreach (Match clause in Regex.Matches(text, @"[^，,。！？?；;\r\n]+[。！？?；;]?"))
         {
@@ -438,7 +455,8 @@ internal static partial class MemorySemantics
     {
         // A quote, echo or completion from a different speaker is a distinct
         // contribution. Keep native lines separate from ordinary chat too.
-        if (first.Role != second.Role || first.Origin != second.Origin)
+        if (first.Role != second.Role || first.Origin != second.Origin
+            || UtteranceAttribution.SingleInputEvidence(first.Members) != UtteranceAttribution.SingleInputEvidence(second.Members))
             return false;
         string a = first.ComparableText;
         string b = second.ComparableText;

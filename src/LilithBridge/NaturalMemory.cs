@@ -12,45 +12,21 @@ internal sealed record NaturalMemoryResult(bool Applied, string Reason);
 
 internal static class NaturalMemory
 {
-    private static readonly Regex NaturalMemorySignalPattern = new(
-        @"不是|不对|记错|弄错|搞错|改了|改成|换了|换成|不再|已经不|现在不|早就|其实|纠正|更正|更新|别提|不要提|别再提|忘了|忘掉|别记|不用记|不要记|删掉|删除|撤回|收回|记住|记下来|以后叫我|叫我|我叫|我其实|我的|我不喜欢|我喜欢|我讨厌|我过敏|我怕|我平时|我习惯|我打算|我计划|我最近|搬家|生日|工作|毕业|考试|结婚|家人|父母|爸爸|妈妈|养猫|养狗|宠物|约定|纪念|住院|手术|吃药|失眠|\bforget\b|\bsuppress\b|\bcorrect\b|\bactually\b|\bmy name\b|\bi am\b|\bi'm\b|\bi live\b|\bi work\b|\ballergic\b",
+    // Decide whether a helper may be worth asking, never what a person meant.
+    // Neither a long message, a familiar topic nor the assistant's reply is a
+    // reason to turn ordinary conversation into a separate memory operation.
+    private static readonly Regex MemoryRequest = new(
+        @"记住|记下来|记一下|记一记|记好|记在|别忘|不要忘|帮我记|请记|请你记|记错|记反|说错了|更正|纠正|以后叫我|以后喊我"
+        + @"|别提|别再提|不要提|不要再提|不用提|别记|不必记|不用记|不要记|别存|忘掉|忘了吧|忘了它|忘了这|忘了那|别再说起|别再记|不要再记|请忘|抹掉|撤回|收回|删掉|删除"
+        + @"|(?:改|更新|修正|清除|收起|去掉|不存|忘了).{0,10}(?:记忆|记录|那句|那件|这句|这件)"
+        + @"|(?:把|请|你).{0,18}(?:忘了|忘记|收起来)|不要保存|别保存|不用保存"
+        + @"|\b(?:remember|forget|suppress|correct|delete|update my|don['’]t (?:save|store|mention|keep))\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static readonly Regex FirstPersonSubjectPattern = new(
-        @"(?:我|咱|本人|\bI\b|\bmy\b)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    /// <summary>
-    /// Zero-latency local pre-gate to skip obvious chitchat/filler AuxModel calls
-    /// while strictly preserving 100% recall on natural-language corrections,
-    /// suppressions, target-overlapping updates, and substantive personal disclosures.
-    /// </summary>
-    internal static bool ShouldInvoke(string? quote, IReadOnlyList<MemoryTurn> targets, Func<MemoryTurn, IEnumerable<MemoryTurn>>? ancestorResolver = null)
+    internal static bool ShouldInvoke(string? quote)
     {
-        if (StructuredInputHygiene.IsSyntheticAttachmentPlaceholder(quote))
-            return false;
         string prose = StructuredInputHygiene.ExtractNaturalPlayerProse(quote);
-        string text = MemoryStore.Clean(prose);
-        if (text.Length < 4) return false;
-        if (NaturalMemorySignalPattern.IsMatch(text)) return true;
-        if (targets != null && targets.Count > 0)
-        {
-            foreach (MemoryTurn target in targets)
-            {
-                if (MemorySemantics.Similarity(target.Text, text) >= 0.25)
-                    return true;
-                if (ancestorResolver != null)
-                {
-                    foreach (MemoryTurn ancestor in ancestorResolver(target))
-                        if (MemorySemantics.Similarity(ancestor.Text, text) >= 0.25)
-                            return true;
-                }
-            }
-        }
-        bool isPureQuestion = text.EndsWith('?') || text.EndsWith('？');
-        if (text.Length >= 22 && FirstPersonSubjectPattern.IsMatch(text) && !isPureQuestion)
-            return true;
-        return false;
+        return prose.Length > 0 && (MemoryRequest.IsMatch(prose) || MemoryStore.HasNaturalCorrectionFrame(prose));
     }
 
     internal static RuntimeMemoryPipeline CreatePipeline(MemoryStore memory, BridgeConfig config) => new(
@@ -73,7 +49,7 @@ internal static class NaturalMemory
     internal static string InputJson(NaturalMemoryRequest request) => JsonSerializer.Serialize(new
     {
         current_player_utterance = request.Input.Text,
-        recent_actual_dialogue = request.Recent.Select(t => new { role = t.Role, origin = t.Origin, kind = t.Kind, text = t.Text, at = t.Timestamp }),
+        recent_actual_dialogue = request.Recent.Select(t => new { role = t.Role, origin = t.Origin, kind = t.Kind, input_source = UtteranceAttribution.InputSource(t), text = t.Text, at = t.Timestamp }),
         candidate_pool_complete = request.Targets.Count == request.EligibleTargetCount,
         eligible_target_count = request.EligibleTargetCount,
         targets = request.Targets.Select(t => new { target_id = t.RecallId, expected_revision = t.Revision,
@@ -126,6 +102,11 @@ internal sealed partial class DeepSeekClient
 
 internal sealed partial class MemoryStore
 {
+    // The command handler defers these corrections when extraction is enabled.
+    // Reuse that grammar instead of treating every change of mind as a request.
+    internal static bool HasNaturalCorrectionFrame(string prose) =>
+        ParseNaturalCorrection(NormalizeUserMemoryCommand(prose)) != null;
+
     private const string NaturalRevisionKind = "natural.memory.revision";
     private readonly bool _naturalMemoryEnabled;
     private readonly Dictionary<string, NaturalMemoryRequest> _naturalMemoryPending = new(StringComparer.Ordinal);
@@ -142,25 +123,19 @@ internal sealed partial class MemoryStore
         && VerifyUserEvidence(t.SourceEventId, t.Evidence)
         && !HasUnincorporatedCorrection(t);
 
-    internal NaturalMemoryRequest? CaptureNaturalMemoryRequest(string sourceId, string quote, bool applyPreGate = false)
+    internal NaturalMemoryRequest? CaptureNaturalMemoryRequest(string sourceId, string quote, bool applyPreGate = true)
     {
         lock (_experienceLock)
         {
-            if (!_naturalMemoryEnabled || !_longTermEnabled || !NaturalSourceCurrent(sourceId, quote)
+            // Reject routine turns before reading history or ranking every saved item.
+            if (!_naturalMemoryEnabled || !_longTermEnabled || (applyPreGate && !NaturalMemory.ShouldInvoke(quote))
+                || !NaturalSourceCurrent(sourceId, quote)
                 || _naturalMemoryAttempted.Contains(sourceId)
                 || _autonomous.Any(t => t.OperationId == sourceId)) return null;
             var all = _autonomous.Where(NaturalTargetEligible).ToList();
             var targets = all.OrderByDescending(t => NaturalAncestors(t).Select(a => MemorySemantics.Similarity(a.Text, quote))
                     .Append(MemorySemantics.Similarity(t.Text, quote)).Max())
                 .ThenByDescending(t => t.UpdatedAt).Take(3).Select(WithNaturalMemoryContext).ToArray();
-            if (applyPreGate && !NaturalMemory.ShouldInvoke(quote, targets, NaturalAncestors))
-            {
-                _naturalMemoryAttempted.Add(sourceId);
-                NativeEventLog.Trace("memory.natural.pre_gate_skipped", "mod", "system",
-                    "natural memory auxiliary call skipped by local pre-gate",
-                    "targets=" + targets.Length + ";quote_chars=" + MemoryStore.Clean(quote).Length);
-                return null;
-            }
             var input = ReadExperiences().Single(t => t.EventId == sourceId);
             var recent = ReadExperiences().Where(t => t.Timestamp <= input.Timestamp && t.EventId != sourceId
                 && IsMentionAllowed(t) && IsNativeSupplyAllowed(t)).TakeLast(6).Select(t => t.Copy()).ToArray();

@@ -19,13 +19,13 @@ import stt_worker  # noqa: E402
 
 
 DEFAULT_MODEL = Path(
-    r"C:\Users\gtxpz\Desktop\PrjL\The NOexistenceN of Lilith\LilithBridgeData\stt-runtime\models\sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
+    r".\example-game\LilithBridgeData\stt-runtime\models\sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
 )
 DEFAULT_VAD = Path(
-    r"C:\Users\gtxpz\Desktop\PrjL\The NOexistenceN of Lilith\LilithBridgeData\stt-runtime\models\silero_vad.onnx"
+    r".\example-game\LilithBridgeData\stt-runtime\models\silero_vad.onnx"
 )
 DEFAULT_SAMPLE_WAV = Path(
-    r"C:\Users\gtxpz\Documents\Codex\2026-10-30\new-chat\outputs\LilithBridge-75秒角色演示-v02\莉莉丝-75秒旁白.wav"
+    r".\fixtures\example.wav"
 )
 
 

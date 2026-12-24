@@ -65,7 +65,14 @@ internal sealed partial class DeepSeekClient
         catch (Exception) { return RejectCompletion(envelope, "selection_changed", "Creator selection snapshot unavailable or changed; request was not sent"); }
         string url = config.ChatCompletionsUrl, apiKey = config.ApiKey;
         OpenAIRequestProfile? openAIProfile=null;
-        if (config.IsOpenAI)
+        if(config.IsLocal)
+        {
+            model=LocalInference.Model;
+            try { json=LocalProtocol.Build(config,json,kind,envelope.Response,envelope.DialogueRequest); }
+            catch(Exception) { return RejectCompletion(envelope,"local_request","本机模型没有收到可用的请求。"); }
+            url=apiKey="";
+        }
+        else if (config.IsOpenAI)
         {
             openAIProfile=OpenAITaskPolicy.Capture(config,kind);
             model=openAIProfile.Model;
@@ -109,8 +116,8 @@ internal sealed partial class DeepSeekClient
         }
         if(kind is "main" or "review" && envelope.DialogueRequest is { } historyBudget)
         {
-            long bytes=System.Text.Encoding.UTF8.GetByteCount(json);
-            if(!historyBudget.ObserveChatHistoryRequestBytes(bytes))
+            long bytes=HistoryBudget.Charge(json, finalWireBytes);
+            if(!historyBudget.ObserveOutboundMaterial(bytes, kind == "main"))
             {
                 FinalOutboundObservation.Plan(config,json,kind,purpose,envelope,history,historyProjection,
                     budgetAccepted:false,rejection:"history_request_budget",sourceVerified:true);
@@ -127,7 +134,7 @@ internal sealed partial class DeepSeekClient
         }
         int seconds = openAIProfile?.TimeoutSeconds ?? Math.Max(kind == "main" ? 1 : 10, config.RequestTimeoutSeconds);
         DialogueRequest? owner = envelope.DialogueRequest;
-        bool eligible = !config.IsOpenAI && kind == "main" && purpose == "dialogue" && owner != null
+        bool eligible = !config.IsOpenAI && !config.IsLocal && kind == "main" && purpose == "dialogue" && owner != null
             && owner.HttpAttempts == 0 && !owner.NativeTools && !owner.ScreenRequested
             && !envelope.NativeToolsSent;
         var elapsed = Stopwatch.StartNew();
@@ -161,7 +168,8 @@ internal sealed partial class DeepSeekClient
             { envelope.RecoverySkipReason = "remaining_budget"; return text; }
             ApiResponseDiagnostic first = envelope.Response;
             envelope.PreviousTransportAttempts.Add(first);
-            envelope.Response = new ApiResponseDiagnostic { RecoveryOfAttemptId = first.AttemptId, RecoveryAttempt = 1 };
+            envelope.Response = new ApiResponseDiagnostic { RecoveryOfAttemptId = first.AttemptId, RecoveryAttempt = 1,
+                MaxOutputTokens = first.MaxOutputTokens };
             string retrySourceRejection=!envelope.SelectionCurrent()?"selection_changed":!envelope.RequestSourcesPermitted()?"recall_source_changed":"";
             if(retrySourceRejection.Length>0)
             {

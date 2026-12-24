@@ -22,10 +22,12 @@ internal sealed record B1Material(B1Ref Ref, string Text, string Scope, DateTime
     string DependencyRole = "context", string Relation = "", string Target = "", string LogicalId = "", int Revision = 1,
     string Nature = "legacy_unspecified", string Conditions = "", string AnchorStatus = "", B1Ref? DiscoverySource = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<B1SourceRange>? SuppliedRanges = null,
-    B1Ref? ReplyRunFirst = null, B1Ref? ReplyRoot = null)
+    B1Ref? ReplyRunFirst = null, B1Ref? ReplyRoot = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InputSource = null)
 {
     // Request-local provenance for a synthesized read-only correction label.
     // Neither rendered data nor a stored source/body dependency.
+    [JsonIgnore] internal string OriginKeys { get; init; } = "";
     [JsonIgnore] internal string ReadOnlyCorrectionRoot { get; init; } = "";
     [JsonIgnore] internal (int Start, int End)? EpisodeFocusHint { get; init; }
 }
@@ -267,6 +269,7 @@ internal static class B1Continuity
             body_reference_contract = packet.Materials.Any(m => RequestSourceBody.Match(hostBodies, m) != null)
                 ? "text_ref points only to the exact source version and UTF-16 range already carried in this request; it preserves the source_ref, citation eligibility and permission footprint; no host locator means inline text; runtime_context.experience_blocks[ID] locates the JSON block with program_block_id=ID inside the runtime_context string, and messages[i].text denotes its decoded JSON text (not a separate wire property); runtime_context.generated_replies[KEY].received_public_text means reconstruction of that generated record body_parts in offset order; a raw utterance text_ref qualifies only its confirmed, archived shown range" : null,
             focus = packet.FocusStatus,
+            shared_sources = B1SourceRelations.Describe(packet, byKey),
             budget = new {
                 unit = "independent_material_or_qualified_delivered_reply_run",
                 policy = "complete_units_within_body_and_rendered_utf8_budgets",

@@ -31,7 +31,7 @@ internal sealed partial class NativeInputField
     private NativeOptionsMenu? _menu;
     private GameObject? _canvasRoot;
     private string? _modeError;
-    private Action? _onOpenHistory;
+    private Action? _onOpenHistory, _onOpenFiles;
     private Action? _onOpenSharedActivity;
     private Action? _onOpenB1Selection;
     private bool _suspendedForHistory;
@@ -51,6 +51,13 @@ internal sealed partial class NativeInputField
         _pendingFailureDraft=draft;_pendingFailureNotice=notice;
     }
     public TMP_Text? StyleText => _input?.textComponent;
+    internal void RefreshPageHint(BridgeConfig config)
+    {
+        if (_input?.placeholder is TMP_Text hint)
+            hint.text = config.SealedEncounterEnabled && SealedEncounterWorkspace.HasNewPages(DataPaths.Root())
+                ? "说点什么…    ⋯ 里有新稿页" : "说点什么…";
+    }
+
     public void SuspendForHistory(bool suspended)
     {
         _suspendedForHistory=suspended; _menu?.Close(false); _wantsFocus=!suspended;
@@ -111,17 +118,20 @@ internal sealed partial class NativeInputField
         Action? onOpenHistory = null,
         Action? onAuthorizeReview = null,
         Action? onOpenSharedActivity = null,
-        Action? onOpenB1Selection = null)
+        Action? onOpenB1Selection = null,
+        Action? onOpenFiles = null)
     {
         _characterLimit = config.InputCharacterLimit;
         _multiLine = config.InputMultiLine;
         EnsureCreated(owner);
         if (_root == null || _input == null)
             return false;
+        RefreshPageHint(config);
         _input!.text = _pendingFailureDraft ?? ""; _pendingFailureDraft=null;
         if(_failureNotice!=null)_failureNotice.text=_pendingFailureNotice ?? "";_pendingFailureNotice=null;
         _onModeSelected = onModeSelected;
         _onOpenHistory = onOpenHistory;
+        _onOpenFiles = onOpenFiles;
         _onOpenSharedActivity = onOpenSharedActivity;
         _onOpenB1Selection = onOpenB1Selection;
         _suspendedForHistory = false;
@@ -358,7 +368,8 @@ internal sealed partial class NativeInputField
             _menu = new NativeOptionsMenu(fieldGo.transform,viewportRoot,text,
                 mode=>_onModeSelected?.Invoke(mode),()=>_onOpenHistory?.Invoke(),
                 owns=>{_wantsFocus=!owns;if(owns)_input?.DeactivateInputField();else Activate();},
-                ()=>AuthorizeReviewFromMenu(), () => _onOpenSharedActivity?.Invoke(), () => _onOpenB1Selection?.Invoke());
+                ()=>AuthorizeReviewFromMenu(), () => _onOpenSharedActivity?.Invoke(), () => _onOpenB1Selection?.Invoke(),
+                results: () => _onOpenFiles?.Invoke());
             CreateSttControls(fieldGo, text);
             CreateAttachmentControls(fieldGo, text);
         }

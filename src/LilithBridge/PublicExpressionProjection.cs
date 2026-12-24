@@ -6,7 +6,7 @@ internal static class PublicExpressionProjection
 {
     internal static object Enrich(object ordinary,GeneratedReplySnapshot source)
     {
-        var metadata=source.Metadata;var state=metadata.PublicExpression!;
+        var metadata=source.ReadMetadata;var state=metadata.PublicExpression!;
         var record=JsonSerializer.SerializeToElement(ordinary,DialogueMaterialEnvelope.DataJson).EnumerateObject()
             .ToDictionary(p=>p.Name,p=>p.Value.Clone(),StringComparer.Ordinal);
         if(state.StreamItem is {} stream)record["stream_component"]=JsonSerializer.SerializeToElement(new {
@@ -18,6 +18,7 @@ internal static class PublicExpressionProjection
         if(state.FinalProgress is {} progress)record["public_final_progress"]=JsonSerializer.SerializeToElement(new {
             generation_id=progress.GenerationId,checkpoint_revision=progress.Revision,state=progress.State,ready_bubbles=progress.ReadyChunks,
             reason=progress.Reason,observed_appearance=state.StreamAppearances,
+            receipt_summary=AppearanceSummary(state, progress),
             meaning="One provider answer generation with versioned received extents. Checkpoints and bubbles are not independent memories. Latest qualified/canonical version is the default; older versions are audit material, never automatically replayed."
         },DialogueMaterialEnvelope.DataJson);
         if(metadata.PublicResponseItems!=null)record["response_public_item_receipts"]=JsonSerializer.SerializeToElement(metadata.PublicResponseItems,DialogueMaterialEnvelope.DataJson);
@@ -45,5 +46,17 @@ internal static class PublicExpressionProjection
             player_read="unknown",meaning="Only shown proves program appearance. Omitted whitespace is not displayed; other ranges never become player knowledge or facts. No automatic replay of a received tail."
         },DialogueMaterialEnvelope.DataJson);
         return record;
+    }
+
+    // Checkpoints can end before a control tag even on HTTP 200. "Ready" and
+    // "submitted" do not establish appearance, let alone a person's reading.
+    private static string AppearanceSummary(PublicExpressionArchiveState state, PublicFinalCheckpoint progress)
+    {
+        int shown = state.Ranges.Count(r => r.State == "shown");
+        int absent = state.Ranges.Count(r => r.State == "not_presented");
+        int uncertain = state.Ranges.Length - shown - absent;
+        string extent = progress.State is "response_not_completed" or "interrupted_before_unit" or "receiving"
+            ? "只存有这次公开回复的片段，不能据此确定完整终稿。" : "";
+        return extent + $"确认显示 {shown} 段，显示不确定 {uncertain} 段，未提交显示 {absent} 段。玩家是否读到未知。";
     }
 }

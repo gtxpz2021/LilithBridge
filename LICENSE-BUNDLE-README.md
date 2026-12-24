@@ -1,6 +1,6 @@
-# LilithBridge v0.5.2-beta — 第三方许可与源码补充包
+# LilithBridge v0.5.3-beta 第三方许可与源码补充包
 
-本包是 2026-12-16 为 `v0.5.2-beta` 发布的**许可与来源补充**，用于更正发布时文档中的许可信息，并补齐 Mono 加载链的许可文本与对应源码。**已发布的 Setup / thin / source 资产没有重新打包**；它们内嵌的 LICENSE 文档是构建时快照，本包与仓库 `main`、Release 正文是当前口径。
+本包沿用 v0.5.2-beta 的许可更正与对应源码。许可范围、来源记录及待核实事项见 LICENSE-STATUS.md 与 THIRD-PARTY-NOTICES.md。本包未扩大第三方组件、原作语料或可选模型的授权范围。
 
 ## 更正
 
@@ -21,7 +21,7 @@
 
 1. `BepInEx\unstripped_corlib` 的 4 个 Unity BCL 覆盖 DLL：`System.dll` / `System.Core.dll` 取自 Unity 2022.3.14f1 另一款游戏，`System.Net.Http.dll` / `Mono.Security.dll` 取自 Unity 2021.3.45 官方 corlibs；provenance 与再分发许可未完成法务审阅。
 2. 第一作脚本文本整理语料（`setup/story/first-game.collection.jsonl`）与 `PersonaDefaults.cs` 中的原作示例/角色引用：再分发授权证据为 `not_established`。
-3. 旧 BepInEx 6（IL2CPP）归档仍随 Setup 作旧参考/离线缓存；其 LGPL-2.1 许可与上游源码已附，但归档内 Doorstop 4.5.0、CoreCLR、Il2CppInterop/Cpp2IL 等随组件的通知/源码未逐项闭合。
+3. 本版安装包不含旧 BepInEx 6（IL2CPP）二进制缓存，保留历史迁移摘要；其 LGPL-2.1 许可与上游源码已附，但归档内 Doorstop 4.5.0、CoreCLR、Il2CppInterop/Cpp2IL 等随组件的通知/源码未逐项闭合。
 4. 可选语音包/模型（SenseVoice、Qwen3-TTS、FlashSR、audiocpp_server、BGE 及各 wheel）各有独立许可或模型条款，未在本轮逐项法务核对。
 
 以上为许可与来源说明，不构成法律意见。

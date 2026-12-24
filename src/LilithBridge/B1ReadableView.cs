@@ -12,15 +12,48 @@ namespace LilithBridge;
 // Request-only projection. It neither selects material nor creates source authority.
 internal sealed class B1ReadableView
 {
-    private sealed record Host(string Label, B1Material Material, int HistoryIndex, string Speaker, string SourcesProof, GeneratedReadableBody? Generated = null, bool EnvelopeSection = false, string DisplayLabel = "", bool LiveTail = false);
+    private sealed record Host(string Label, B1Material Material, int HistoryIndex, string Speaker, string SourcesProof, GeneratedReadableBody? Generated = null,
+        string ExpectedLine = "", string HistoryText = "", string DisplayLabel = "", LiveTailMessage? Tail = null, int TailIndex = -1);
     private readonly B1Packet _packet;
     private readonly byte[] _seal;
     private readonly Dictionary<string,string> _refs;
     private readonly List<Host> _hosts;
     private readonly B1Packet _suppliedSources;
     internal string Text { get; }
+    internal static string NoteOrigin(B1Material m) => m.Origin switch
+    {
+        "main_model_retained_result_not_utterance" => "我答话时留的笔记",
+        "reconsideration_retained_result_not_utterance" => "我的笔记（后台重读）",
+        _ => "我的笔记（写下的过程不详）"
+    };
     internal int ReusedBodies => _hosts.Count;
     internal int InlineBodies => _packet.Materials.Count - _hosts.Count;
+    internal static string OmissionCategory(B1Omission omission) => omission.Reason switch
+    {
+        "candidate_not_expanded" => "候选想法",
+        "history_not_expanded" => "旧版本",
+        "body_budget" or "body_char_budget" or "historical_public_reply_group_body_char_budget"
+            or "rendered_utf8_byte_budget" => "篇幅所限的片段",
+        _ => "范围外的记录"
+    };
+
+    internal static object Presentation(B1Packet? packet, B1ReadableView? view)
+    {
+        if (packet == null) return new { presentation = "not_supplied" };
+        return new
+        {
+            presentation = view == null ? "json" : "readable",
+            records = packet.Materials.Count,
+            inline = view?.InlineBodies,
+            referenced = view?.ReusedBodies,
+            references_to_recall = view?._hosts.Count(h => h.HistoryIndex == -3),
+            references_to_recent = view?._hosts.Count(h => h.HistoryIndex >= 0 || h.Tail != null),
+            references_to_input = view?._hosts.Count(h => h.HistoryIndex == -1),
+            references_to_generated = view?._hosts.Count(h => h.Generated != null),
+            not_selected = packet.Omissions.GroupBy(OmissionCategory).Select(g => new { kind = g.Key, count = g.Count() }).ToArray()
+        };
+    }
+
     // Body-free local diagnostics; preparation is not proof of sending or reading.
     internal object Audit()
     {
@@ -34,7 +67,7 @@ internal sealed class B1ReadableView
         }).ToArray() };
     }
 
-    internal const string Contract = "[本轮可读材料引用] 近期原话N 指向前文对应对话；纯文本 <b1> 无需填编号（若使用完整 JSON 格式，材料N 为可选引用编号）。";
+    internal const string Contract = "[本轮可读材料引用] 近期原话N 见背景内的对话，后接第N条见背景后的对话正文。同一处的多个引用不增加发生次数。纯文本 <b1> 无需填编号（若使用完整 JSON 格式，材料N 为可选引用编号）。";
 
     private B1ReadableView(B1Packet packet, string text, Dictionary<string,string> refs, List<Host> hosts)
     {
@@ -49,7 +82,7 @@ internal sealed class B1ReadableView
 
     private static byte[] Seal(B1Packet packet) => PortCompat.Sha256(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new {
         packet.ProtocolVersion,packet.Id,packet.UserEventId,packet.Materials,packet.Footprint,
-        packet.SemanticAnchors,packet.FocusStatus,packet.ShortRefs,read_query_purpose=packet.ReadQueryPurpose,
+        packet.SemanticAnchors,packet.FocusStatus,packet.ShortRefs,packet.Omissions,read_query_purpose=packet.ReadQueryPurpose,
         correction_roots=packet.Materials.Select(m=>m.ReadOnlyCorrectionRoot).ToArray()
     })));
     internal bool Unchanged(B1Packet? packet) => ReferenceEquals(packet,_packet)
@@ -62,12 +95,13 @@ internal sealed class B1ReadableView
 
     internal static bool TryCreateWithGenerated(B1Packet packet,IReadOnlyList<RequestSourceBody> bodies,
         IReadOnlyList<ProjectedHistoryTurn> history,string currentInput,IReadOnlyList<GeneratedReadableBody> generated,
-        out B1ReadableView? view,out string reason,IReadOnlyList<ProjectedHistoryTurn>? allHistory=null)
+        out B1ReadableView? view,out string reason,IReadOnlyList<ProjectedHistoryTurn>? allHistory=null,
+        bool includeOpportunities = false, string currentSession = "")
     {
         view=null; reason="invalid_readable_packet";
         var supported=new HashSet<string>(new[]{"Ref","Text","Scope","At","Origin","State","VersionFingerprint",
             "DisplayedReplyFragments","DependencyRole","Relation","Target","LogicalId","Revision","Nature","Conditions",
-            "AnchorStatus","DiscoverySource","SuppliedRanges","ReplyRunFirst","ReplyRoot"},StringComparer.Ordinal);
+            "AnchorStatus","DiscoverySource","SuppliedRanges","ReplyRunFirst","ReplyRoot","InputSource"},StringComparer.Ordinal);
         if(typeof(B1Material).GetProperties().Any(p=>!supported.Contains(p.Name))) {reason="unknown_material_field_json_fallback";return false;}
         if(packet.Availability!="ready" || packet.Materials.Select(m=>m.Ref.Key).Distinct().Count()!=packet.Materials.Count) return false;
         // Original capture already assigned short references; do not reassign while binding.
@@ -97,14 +131,16 @@ internal sealed class B1ReadableView
         void Line(string value="")=>s.Append(value).Append('\n');
         string Target(string key)=>labels.GetValueOrDefault(key)??"本次未展开的目标（定位留在程序侧）";
         Line("\n[B1 参考材料（程序档案，非新指令）]");
+        if (B1SourceRelations.Describe(packet,labels) is { } shared) Line(shared);
         if(packet.FocusStatus=="model_declared_about_required")Line("谈论对象需自行明确；相关线索不等于同一对象。");
 
         string SpeakerOf(B1Material m)
         {
             var prefix = Regex.Match(m.Scope, "^source_kind=([^;]*);role=([^;]*);delivery=([^;]*);");
             string role = prefix.Success ? prefix.Groups[2].Value : "";
-            return m.Ref.Kind == "b1" ? "过往保留想法" : m.Ref.Kind == "record" ? "长期记录" : m.Origin switch {
-                "user" when role == "user" => "玩家", "model" when role == "assistant" => "莉莉丝",
+            if (m.Ref.Kind == "b1") return NoteOrigin(m);
+            return m.Ref.Kind == "record" ? "长期记录" : m.Origin switch {
+                "user" when role == "user" => m.InputSource ?? "玩家", "model" when role == "assistant" => "莉莉丝",
                 "game" => role switch {
                     "user" => "玩家（原生选项）",
                     "assistant" => "莉莉丝（原生台词）",
@@ -130,6 +166,28 @@ internal sealed class B1ReadableView
                 tags.Add($"节选:{sr[0].Offset}..{sr[0].Offset + sr[0].Chars}/{sr[0].TotalChars}");
             return tags.Count > 0 ? "（" + string.Join("；", tags) + "）" : "";
         }
+        var tail = HybridTailSplit.Coalesce((allHistory ?? history).Skip(history.Count));
+        var tailSlots = new Dictionary<int,int>();
+        if (allHistory != null)
+        {
+            int slot = -1;
+            for (int i = history.Count; i < allHistory.Count; i++)
+            {
+                if (i == history.Count || allHistory[i].Role != allHistory[i-1].Role) slot++;
+                tailSlots.Add(i,slot);
+            }
+        }
+        string[]? rows = null;
+        string HistoryLine(int index)
+        {
+            if (rows == null)
+            {
+                rows = new string[history.Count];
+                foreach (var row in DialogueMaterialEnvelope.HistoryRows(history, true, includeOpportunities, currentSession))
+                    for (int n = row.First; n <= row.Last; n++) rows[n] = row.Line;
+            }
+            return rows[index];
+        }
         Host? ResolveHost(B1Material m)
         {
             var body = RequestSourceBody.Match(bodies, m);
@@ -140,11 +198,12 @@ internal sealed class B1ReadableView
             {
                 if (body.Location == "history[" + i + "].text")
                 {
-                    if (body.TextStart == 0 && history[i].Text == m.Text
-                        && history[i].Records.Count == 1 && history[i].Records[0].EventId == m.Ref.Version)
-                        return new("近期原话" + (i + 1), m, i, body.Role, DialogueMaterialEnvelope.ReadableSourceProof(history[i]), DisplayLabel: "「近期原话" + (i + 1) + "」");
-                    if (history[i].Records.Any(r => r.EventId == m.Ref.Version))
-                        return new("近期原话" + (i + 1), m, -3, body.Role, DialogueMaterialEnvelope.ReadableSourceProof(history[i]), EnvelopeSection: true, DisplayLabel: "「" + "近期原话" + (i + 1) + "」");
+                    var entry = history[i];
+                    if (body.TextStart >= 0 && body.TextStart <= entry.Text.Length - m.Text.Length
+                        && entry.Records.Any(r => r.EventId == m.Ref.Version)
+                        && entry.Text.IndexOf(m.Text, body.TextStart, StringComparison.Ordinal) == body.TextStart)
+                        return new(DialogueMaterialEnvelope.HistoryLabel(entry, i), m, i, body.Role,
+                            DialogueMaterialEnvelope.ReadableSourceProof(entry), ExpectedLine: HistoryLine(i), HistoryText: entry.Text);
                 }
             }
             if (allHistory != null)
@@ -152,20 +211,40 @@ internal sealed class B1ReadableView
                 for (int i = history.Count; i < allHistory.Count; i++)
                 {
                     if (body.Location == "history[" + i + "].text"
-                        && allHistory[i].Records.Any(r => r.EventId == m.Ref.Version))
-                        return new("近期对话续接", m, -4, body.Role, "", LiveTail: true, DisplayLabel: "「当前会话近期消息」");
+                        && body.TextStart >= 0 && body.TextStart <= allHistory[i].Text.Length - m.Text.Length
+                        && allHistory[i].Records.Any(r => r.EventId == m.Ref.Version)
+                        && allHistory[i].Text.IndexOf(m.Text, body.TextStart, StringComparison.Ordinal) == body.TextStart)
+                    {
+                        int slot = tailSlots[i];
+                        string label = "后接第" + (slot + 1).ToString(CultureInfo.InvariantCulture) + "条";
+                        return new(label, m, -4, body.Role, "", Tail: tail[slot], TailIndex: slot);
+                    }
                 }
             }
-            if (body.Location.StartsWith("runtime_context.experience_blocks[lexical]", StringComparison.Ordinal))
-                return new("[关联召回的过往原话", m, -3, body.Role, "", EnvelopeSection: true, DisplayLabel: "前文「关联召回的过往原话」");
-            if (body.Location.StartsWith("runtime_context.experience_blocks[semantic]", StringComparison.Ordinal))
-                return new("[语义与联想参考", m, -3, body.Role, "", EnvelopeSection: true, DisplayLabel: "前文「语义与联想参考」");
+            if (body.ExperienceLabel.Length > 0 && body.ExperienceLine.Contains(m.Text, StringComparison.Ordinal))
+                return new(body.ExperienceLabel, m, -3, body.Role, "", ExpectedLine: body.ExperienceLine);
             var matches = generated.Where(g => g.Source == body && g.Source.Text == m.Text).ToArray();
             if (matches.Length == 1)
                 return new(matches[0].Label, m, -2, body.Role, "", matches[0], DisplayLabel: "「" + matches[0].Label + "」");
             return null;
         }
         string HostName(Host host) => host.DisplayLabel.Length > 0 ? host.DisplayLabel : "「" + host.Label + "」";
+
+        // An archived bubble is often only part of a much longer tail message.
+        // Keep the locator outside the actual user/assistant text. Avoid asking
+        // the reader to count bubbles or treating a fragment as the whole reply.
+        string ReferenceText(Host host, string body)
+        {
+            string name = HostName(host);
+            string containing = host.Tail?.Content ?? host.HistoryText;
+            if (containing.Length == 0 || containing == body) return "内容同" + name;
+            int length = 0;
+            while (length < Math.Min(8, body.Length) && char.IsLetterOrDigit(body[length])) length++;
+            string hint = length >= 3 && length < body.Length
+                && containing.IndexOf(body[..length], StringComparison.Ordinal) >= 0
+                ? "，起于「" + body[..length] + "」" : "";
+            return "见" + name + "中的片段" + hint;
+        }
 
         void Item(B1Material m)
         {
@@ -174,7 +253,7 @@ internal sealed class B1ReadableView
             string meta = MetaOf(m);
             Host? host = ResolveHost(m);
             string head = $"〔{labels[m.Ref.Key]} | {speaker}{(time.Length > 0 ? " | " + time : "")}〕{meta}";
-            if (host != null) { hosts.Add(host); Line($"{head} （内容同{HostName(host)}）"); }
+            if (host != null) { hosts.Add(host); Line($"{head} （{ReferenceText(host, m.Text)}）"); }
             else Line($"{head} {m.Text}");
             if (m.DisplayedReplyFragments != null) foreach (var d in m.DisplayedReplyFragments)
                 if (d.Text.Length > 0) Line($"  [已显示片段] {d.Text}");
@@ -199,10 +278,11 @@ internal sealed class B1ReadableView
             if (memberHosts.All(h => h != null) && uniformOrigin)
             {
                 foreach (var h in memberHosts) hosts.Add(h!);
-                string hostSummary = string.Join("、", memberHosts.Select(h => HostName(h!)).Distinct(StringComparer.Ordinal));
+                string hostSummary = string.Join("；", memberHosts.GroupBy(h => HostName(h!), StringComparer.Ordinal)
+                    .Select(group => ReferenceText(group.First()!, string.Concat(group.Select(h => h!.Material.Text)))));
                 string extra = MetaOf(members[0], includeDiscovery: false);
                 Line(); Line($"[同次已显示回复组（原话根:{rootLabel}）]");
-                Line($"〔{firstLabel} | {speaker}{(time.Length > 0 ? " | " + time : "")}〕{extra} （内容同{hostSummary}）");
+                Line($"〔{firstLabel} | {speaker}{(time.Length > 0 ? " | " + time : "")}〕{extra} （{hostSummary}）");
             }
             else if (!memberHosts.Any(h => h != null) && uniformOrigin)
             {
@@ -235,8 +315,10 @@ internal sealed class B1ReadableView
                 }
             }
         }
-        if(packet.Omissions.Count>0)
-            Line($"（注：另有 {packet.Omissions.Count} 项受当前范围限制未展开）");
+        // A discarded search hit is not a missing reference or a queued task.
+        // Never disclose the identity or contents of a withheld source.
+        var gaps = packet.Omissions.GroupBy(OmissionCategory).Select(g => g.Count() + " 条" + g.Key).ToArray();
+        if (gaps.Length > 0) Line("（另有" + string.Join("、", gaps) + "未选入本页。）");
         string text=s.ToString();
         if(Encoding.UTF8.GetByteCount(text)>B1Continuity.MaxPacketUtf8Bytes){reason="readable_utf8_budget_json_fallback";return false;}
         view=new(packet,text,refs,hosts);reason="ready";return true;
@@ -273,28 +355,30 @@ internal sealed class B1ReadableView
                 catch(JsonException) { }
             }
             if(count!=1)return false;
+            int envelopeIndex = cleanEnvelope == null ? -1 : Array.FindIndex(messages, msg =>
+                msg.GetProperty("role").GetString()=="user" && ContentTexts(msg.GetProperty("content")).Contains(cleanEnvelope));
             foreach(var host in _hosts)
             {
                 if(host.Generated is {} generated)
                 {
                     if(!generated.Owner.ContainsExactlyOnce(cleanEnvelope ?? (carrier.GetProperty("runtime_context").GetString()??"")))return false;
                 }
-                else if(host.LiveTail)
+                else if(host.Tail is { } tail)
                 {
-                    string expectedRole = host.Speaker == "assistant" ? "assistant" : "user";
-                    bool foundTail = messages.Skip(1).Take(Math.Max(0, messages.Length - 2)).Any(msg =>
-                        string.Equals(msg.GetProperty("role").GetString(), expectedRole, StringComparison.Ordinal)
-                        && ContentTexts(msg.GetProperty("content")).Any(t =>
-                            !t.StartsWith("[程序提供的近期对话与背景", StringComparison.Ordinal)
-                            && !t.Contains("\"lilith_program_material\"", StringComparison.Ordinal)
-                            && t.Contains(host.Material.Text, StringComparison.Ordinal)));
-                    if (!foundTail) return false;
+                    // Bind the exact coalesced turn to its position. Matching a
+                    // substring somewhere else would allow a different speaker,
+                    // a repeated question or a tool continuation to stand in.
+                    int at = envelopeIndex + 1 + host.TailIndex;
+                    if (envelopeIndex < 0 || at >= messages.Length - 1 || tail.Role != host.Speaker
+                        || messages[at].GetProperty("role").GetString() != tail.Role
+                        || messages[at].GetProperty("content").GetString() != tail.Content) return false;
                 }
-                else if(host.EnvelopeSection)
+                else if (host.ExpectedLine.Length > 0 && (cleanEnvelope != null || host.HistoryIndex < 0))
                 {
-                    string? envelopeText = cleanEnvelope ?? (carrier.ValueKind == JsonValueKind.Object ? carrier.GetProperty("runtime_context").GetString() : null);
-                    if(string.IsNullOrEmpty(envelopeText) || !envelopeText.Contains(host.Label,StringComparison.Ordinal) || !envelopeText.Contains(host.Material.Text,StringComparison.Ordinal))
-                        return false;
+                    // A label in the reference itself and an unrelated copy of
+                    // the text elsewhere cannot stand in for the addressed row.
+                    string source = cleanEnvelope ?? carrier.GetProperty("runtime_context").GetString() ?? "";
+                    if (!source.Contains(host.ExpectedLine, StringComparison.Ordinal)) return false;
                 }
                 else if(host.HistoryIndex<0)
                 {
@@ -303,17 +387,12 @@ internal sealed class B1ReadableView
                     // Reject if any non-tail material carrier repeats the current input text verbatim as an envelope part.
                     if(userMsgs.Take(userMsgs.Length-1).Any(m=>{var parts=ContentTexts(m.GetProperty("content"));return parts.Any(t=>t.StartsWith("[程序提供的近期对话与背景",StringComparison.Ordinal)||t.Contains("\"lilith_program_material\"",StringComparison.Ordinal))&&parts.Any(t=>t==host.Material.Text);}))return false;
                 }
-                else if (cleanEnvelope != null)
-                {
-                    if (!cleanEnvelope.Contains(host.Label, StringComparison.Ordinal) || !cleanEnvelope.Contains(host.Material.Text, StringComparison.Ordinal))
-                        return false;
-                }
                 else
                 {
                     var history=carrier.GetProperty("history");
                     if(host.HistoryIndex>=history.GetArrayLength())return false;
                     var row=history[host.HistoryIndex];
-                    if(row.GetProperty("reading_label").GetString()!=host.Label || row.GetProperty("text").GetString()!=host.Material.Text
+                    if(row.GetProperty("reading_label").GetString()!=host.Label || row.GetProperty("text").GetString()!=host.HistoryText
                         || row.GetProperty("speaker").GetString()!=host.Speaker
                         || row.GetProperty("sources").GetRawText()!=host.SourcesProof)return false;
                 }

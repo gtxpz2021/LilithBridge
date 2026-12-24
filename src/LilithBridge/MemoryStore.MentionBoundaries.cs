@@ -17,9 +17,17 @@ internal sealed partial class MemoryStore
     private sealed record MentionReadPolicy(IReadOnlyList<MentionRule> Rules, bool PlayerDirected = true, string Query = "");
 
     public IDisposable BeginMentionRequest(string? userText, bool playerDirected = true)
+        => MentionScopeFor(userText, playerDirected, refresh: false);
+
+    // Invoked at the tool boundary, not with a model-supplied search string.
+    // Transport and the worker may outlive the original dispatch scope.
+    internal IDisposable ForWorkIn(DialogueRequest owner) =>
+        MentionScopeFor(owner.ReviewCurrentText, !owner.IsAutonomousImpulse, refresh: true);
+
+    private IDisposable MentionScopeFor(string? userText, bool playerDirected, bool refresh)
     {
         MentionReadPolicy? previous = _mentionReadPolicy.Value;
-        if (previous != null) return new MentionScope(() => { });
+        if (!refresh && previous != null) return new MentionScope(() => { });
         lock (_experienceLock)
         {
             // Most playback guards have no mention boundary. Do not enumerate
@@ -73,11 +81,19 @@ internal sealed partial class MemoryStore
         return Regex.IsMatch(query, @"[？?]|(?:吗|么)[。！!]*$|怎么|怎样|如何|哪里|哪儿|什么|还记得|回顾|讲讲|说说|告诉我|聊聊");
     }
 
-    private static bool ReferencesMentionSources(MemoryTurn t, HashSet<string> ids, bool includeContextDependencies = true) =>
-        ids.Contains(t.EventId) || ids.Contains(t.SourceEventId) || t.SourceEventIds.Any(ids.Contains)
-        || t.SourceNoteIds.Any(ids.Contains) || t.SourceDayIds.Any(ids.Contains)
-        || (includeContextDependencies ? t.SourceDependencies.Concat(t.ContextDependencies) : t.SourceDependencies)
-            .Any(d => ids.Contains(d.EventId));
+    // Repeated for every artifact on each pass of the native/mention closure.
+    // Keep the same edges and short-circuit order without per-row iterators.
+    private static bool ReferencesMentionSources(MemoryTurn t, HashSet<string> ids, bool includeContextDependencies = true)
+    {
+        if (ids.Contains(t.EventId) || ids.Contains(t.SourceEventId)) return true;
+        foreach (string id in t.SourceEventIds) if (ids.Contains(id)) return true;
+        foreach (string id in t.SourceNoteIds) if (ids.Contains(id)) return true;
+        foreach (string id in t.SourceDayIds) if (ids.Contains(id)) return true;
+        foreach (var source in t.SourceDependencies) if (ids.Contains(source.EventId)) return true;
+        if (includeContextDependencies)
+            foreach (var source in t.ContextDependencies) if (ids.Contains(source.EventId)) return true;
+        return false;
+    }
 
     internal bool IsMentionAllowed(MemoryTurn turn)
     {

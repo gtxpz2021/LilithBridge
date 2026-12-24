@@ -29,14 +29,9 @@ internal sealed partial class DialogueRequest
         var result=new List<InitialExperienceReuse>();
         lock(_b1Ownership)
         {
-            foreach(var view in _contextBodyViews.Where(v=>actualContext.Contains(v.Block,StringComparison.Ordinal)))
+            foreach(var view in PresentViews(actualContext))
             {
                 string id = view.ProgramBlockId;
-                if (id.Length == 0 || view.Units.Count == 0
-                    || actualContext.IndexOf(view.Block, StringComparison.Ordinal) != actualContext.LastIndexOf(view.Block, StringComparison.Ordinal)
-                    || _contextBodyViews.Any(other => !ReferenceEquals(other, view) && other.Block != view.Block
-                        && actualContext.Contains(other.Block, StringComparison.Ordinal) && other.ProgramBlockId == id))
-                    continue;
                 for (int index = 0; index < view.Units.Count; index++)
                 {
                     var unit = view.Units[index];

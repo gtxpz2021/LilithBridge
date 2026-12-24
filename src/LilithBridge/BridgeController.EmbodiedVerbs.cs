@@ -17,13 +17,14 @@ internal sealed partial class BridgeController
     private readonly IdleLifeDirector _idleLifeDirector = new();
     private string _latestLivePlacementLine = "";
     private PendingRoomChangeBatch? _pendingRoomChangeBatch;
-    private sealed record PendingStageInteraction(long Seq, string Description);
+    private sealed record PendingStageInteraction(long Seq, string Description, bool Result = false);
     private string _pendingStageInteractionLine = "";
     private List<string>? _pendingStageInteractionItems = new();
     private List<PendingStageInteraction>? _pendingStageInteractionQueue = new();
     private List<string> StageInteractionItems => _pendingStageInteractionItems ??= new List<string>();
     private List<PendingStageInteraction> StageInteractionQueue => _pendingStageInteractionQueue ??= new List<PendingStageInteraction>();
     private long _stageInteractionSeq;
+    private float _nextCraftReturnCheck;
     private PendingCraftReveal? _lastWakeAttemptedReveal;
     private int _craftWakeAttemptsForReveal;
     private float _nextCraftWakeRetryAt = float.NegativeInfinity;
@@ -31,13 +32,24 @@ internal sealed partial class BridgeController
     private string _activePresentedStageSha256 = "";
     private bool _activePresentedStageVisible;
     private long _stagePresentSeq;
+    private string _lastSharedGrant = "";
+    private string _publicSession = "";
+    private StagePollResult? _pendingSharedTurn;
     internal Func<string, string, int, int, bool, CancellationToken, Task<StageRenderResult>>? StageRenderOverrideForTests { get; set; }
     internal Func<LilithRoomToolArgs, int, int, CancellationToken, Task<StageTrialResult>>? StageTrialOverrideForTests { get; set; }
 
     private sealed class ActivePrivateTrialSession
     {
-        public string TrialId = "";
+        public string TrialId = "";   // Host identity never changes during this run.
+        public string Handle = "";    // Request-scoped. Retired even when the private page survives.
         public string OwnerRequestId = "";
+        public DateTimeOffset LastObservedAtUtc;
+        public int ConfirmedInputs;
+        public string LastControls = "";
+        public TrialButton? RepeatButton;
+        public bool HasFreshImage;
+        public bool CanResume => OwnerRequestId.Length == 0 && !UncertainTainted && HasFreshImage
+            && DateTimeOffset.UtcNow - LastObservedAtUtc < TimeSpan.FromSeconds(90);
         public string RelativePath = "";
         public string LoadedBytesSha256 = "";
         public RoomFileBaseline InitialDiskBaseline = new(false, "", 0, 0, 0, 0, 0);
@@ -58,6 +70,8 @@ internal sealed partial class BridgeController
     private string _retryChoiceFeedback = "";
     private string _retryChoiceFeedbackUserText = "";
     private string _lastTurnConsumedChoiceFeedback = "";
+    private ChoiceOutcomeKind _lastTurnChoiceKind;
+    private ChoiceOutcomeKind _retryChoiceKind;
     private bool _midSessionLingerFiredSincePlayerActivity;
     private float _nextAmbushPollAt;
     private float _nextPlacementSampleAt;
@@ -82,17 +96,18 @@ internal sealed partial class BridgeController
         {
             string root = DataPaths.Root();
             _roomSandbox = new LilithRoomSandbox(root);
-            _stageClient = new LilithStageClient(root, _roomSandbox.RootPath);
+            _stageClient ??= new LilithStageClient(root, _roomSandbox.RootPath);
             _workbenchClient = new WorkbenchExoskeletonClient(root);
             _craftWorker = new LilithCraftWorker(
                 _roomSandbox,
                 (sysPrompt, userPrompt, img, ct) => _client.SendFlashBackgroundAsync(
-                    _config, sysPrompt, userPrompt, 8192, 0.55, false, img, "craft_worker", ct),
+                    _config, sysPrompt, userPrompt, _config.CraftMaxTokens, 0.55, false, img, "craft_worker", ct),
                 (relPath, ct) => _stageClient != null && LilithStageClient.IsWebView2RuntimeInstalled()
                     ? _stageClient.PreviewAsync(relPath, ct)
                     : Task.FromResult(new StageRenderResult(false, "webview2_runtime_missing", "webview2_runtime_missing", Array.Empty<string>(), false, null)),
                 TryGenerateWorkbenchDraftAsync,
                 reveal => _mainThread.Enqueue(() => RefreshRoomDynamicNotice()));
+            _craftWorker.Origins = new CraftOrigins(root, _memory, () => _config.SealedEncounterEnabled && _config.EmbodiedRoomEnabled);
             _craftWorker.BriefAllowed = text => _memory.IsMentionTextAllowed(text);
             _craftWorker.BriefAllowedAt = (text, atUtc) => !_memory.IsTextSuppressedAt(text, atUtc);
             _craftWorker.SizedPreviewAsync = (relPath, w, h, ct) => _stageClient != null && LilithStageClient.IsWebView2RuntimeInstalled()
@@ -159,9 +174,11 @@ internal sealed partial class BridgeController
     {
         if (!_systemReady)
             return;
-        string live = _latestLivePlacementLine;
-        if (live.Length == 0)
-            live = SpatialStageDirector.CaptureLivePlacementLine(_sessionState.ForegroundApp);
+        // The foreground often changes while opening the editor. Never pair a
+        // cached application name with another window's current rectangle.
+        _nextAppCheck = 0;
+        TrackForegroundApp();
+        string live = SpatialStageDirector.CaptureLivePlacementLine(_sessionState.ForegroundApp);
         _latestLivePlacementLine = live;
         _sessionState.ScreenPlacementLine = _placementThrottle.ConsumeForDialogueTurn(live);
     }
@@ -191,13 +208,36 @@ internal sealed partial class BridgeController
         if (_activePresentedStageVisible && !string.IsNullOrEmpty(_activePresentedStagePath)
             && _config is { EmbodiedVerbsEnabled: true, EmbodiedRoomEnabled: true }
             && _memory?.IsMentionTextAllowed(_activePresentedStagePath) != false)
-            parts.Add("[桌角浮窗上次报告的作品路径] " + ReviewContext.Serialize(new { path = _activePresentedStagePath }));
-        if (_craftWorker is { IsBusy: true } cw && cw.ActiveTargetPath.Length > 0)
-            parts.Add(LilithCraftWorker.FormatInProgressNotice(cw.ActiveTargetPath));
-        else if (includeHints && _craftWorker?.PeekPendingReveal() is { } pendingReveal)
+        {
+            var path = _activePresentedStagePath;
+            var disk = _roomSandbox?.ReadFile(path, markDraftReviewed: false);
+            string version = _activePresentedStageSha256.Length != 64 ? "窗口版本未知"
+                : disk?.Ok != true ? "磁盘版本不可读"
+                : string.Equals(disk.Sha256, _activePresentedStageSha256, StringComparison.OrdinalIgnoreCase)
+                    ? "入口文件与磁盘相符" : "运行中的入口文件与磁盘不同";
+            parts.Add("[桌角浮窗上次报告的作品路径] " + ReviewContext.Serialize(new { path, version }));
+        }
+        if (_craftWorker is { IsBusy: true } cw)
+        {
+            string target = cw.ActiveTargetPath;
+            if (target.Length != 0 && _memory?.IsMentionTextAllowed(target) == true)
+                parts.Add(LilithCraftWorker.FormatInProgressNotice(target));
+        }
+        // A quiet opportunity can see that a newer file exists. It doesn't
+        // wake the model, supply the private brief, or consume a pending return.
+        else if (!includeHints && _activeProactiveKind == "quiet_presence"
+            && _config is { EmbodiedVerbsEnabled: true, EmbodiedRoomEnabled: true, EmbodiedIdleLifeEnabled: true }
+            && _craftWorker?.PeekAllPendingReveals().LastOrDefault(r => r.IsAutonomousIdle && !r.AwaitingReturn)
+                is { FileWritten: true, VersionConflict: false,
+                DiskChangedAfterWrite: false, WrittenSha256.Length: 64 } idle
+            && _craftWorker.CanDescribe(idle)
+            && _roomSandbox?.ReadFile(idle.RelativePath, markDraftReviewed: false) is { Ok: true } work
+            && string.Equals(work.Sha256, idle.WrittenSha256, StringComparison.OrdinalIgnoreCase))
+            parts.Add("[小房间动态] 后台另有一版已写入，未确认试用或展示。" + ReviewContext.Serialize(new { path = idle.RelativePath }));
+        else if (includeHints && _craftWorker?.ForConversation(_config.ProactiveEnabled && _config.EmbodiedIdleLifeEnabled) is { } pendingReveal)
         {
             reveal = pendingReveal;
-            parts.Add(LilithCraftWorker.FormatPendingRevealNotice(pendingReveal));
+            parts.Add(LilithCraftWorker.DescribeCompletion(pendingReveal, _config));
         }
         if (pocket != null)
             parts.Add(IdleLifeDirector.FormatPocketDiscoveryDynamicHint(pocket));
@@ -207,18 +247,84 @@ internal sealed partial class BridgeController
     }
 
     [HideFromIl2Cpp]
+    internal void ApplyStagePoll(StagePollResult poll, bool hostRunning)
+    {
+        if (!poll.StatusKnown)
+        {
+            _pendingSharedTurn = null;
+            if (hostRunning) return;
+        }
+        _pendingSharedTurn = CanAcceptSharedTurn(poll) ? poll : null;
+        _activePresentedStageVisible = poll.WindowVisible;
+        if (_onWindowSill is {} window && (!poll.WindowVisible || poll.Session!=window.Session))_onWindowSill=null;
+        if (poll.WindowVisible && poll.PresentedPath.Length > 0
+            && !string.Equals(_activePresentedStagePath, poll.PresentedPath, StringComparison.OrdinalIgnoreCase))
+        {
+            _activePresentedStagePath = poll.PresentedPath;
+            _activePresentedStageSha256 = "";
+        }
+        if (poll.Session != _publicSession)
+        {
+            _publicSession = "";
+            _activePresentedStageSha256 = "";
+        }
+        if (!poll.WindowVisible)
+        {
+            _activePresentedStagePath = "";
+            _activePresentedStageSha256 = "";
+        }
+
+        // The host reports the grant and page events in one snapshot. Make
+        // these untrusted observations available before composing this turn.
+        if (poll.Events.Count > 0)
+        {
+            var descriptions = new List<string>(poll.Events.Count);
+            var important = new HashSet<int>();
+            foreach (var ev in poll.Events)
+            {
+                string desc = !string.IsNullOrWhiteSpace(ev.Detail) ? ev.Detail.Trim() : ev.Event.Trim();
+                if (desc.Length == 0) continue;
+                if (ev.Event == "visible_text_change") desc = "页面新增短文「" + desc + "」";
+                if (ev.DocumentPath.Length is > 0 and <= 160) desc = ev.DocumentPath + " · " + desc;
+                if (ev.Event is "visible_text_change" or "round_end" or "turn") important.Add(descriptions.Count);
+                descriptions.Add(desc);
+            }
+            if (descriptions.Count > 0)
+            {
+                AppendStageInteractions(descriptions, important);
+                NativeEventLog.Trace("room.stage_interaction", "mod", "stage", "public page events",
+                    $"received={descriptions.Count};text_changes={poll.Events.Count(x => x.Event == "visible_text_change")}");
+            }
+        }
+        // Only wake from this host report. A busy game waits for a new poll.
+        if (_systemReady && _pendingSharedTurn != null)
+            TryWakeSharedTurn();
+    }
+
+    [HideFromIl2Cpp]
     internal void EnqueueStageInteractions(IReadOnlyList<string> descriptions)
+        => AppendStageInteractions(descriptions, null);
+
+    private void AppendStageInteractions(IReadOnlyList<string> descriptions, HashSet<int>? important)
     {
         if (descriptions == null || descriptions.Count == 0) return;
         var queue = StageInteractionQueue;
-        foreach (string raw in descriptions)
+        for (int index = 0; index < descriptions.Count; index++)
         {
+            string raw = descriptions[index];
             string desc = (raw ?? "").Trim();
             if (desc.Length == 0) continue;
             long seq = ++_stageInteractionSeq;
-            queue.Add(new PendingStageInteraction(seq, desc));
+            queue.Add(new PendingStageInteraction(seq, desc, important?.Contains(index) == true));
+            // Protect at most two recent outcome reports against pointer spam,
+            // retaining the four newest events and original chronological order.
             while (queue.Count > 6)
-                queue.RemoveAt(0);
+            {
+                int remove = 0;
+                if (queue[0].Result && queue.Count(it => it.Result) <= 2)
+                    remove = queue.FindIndex(it => !it.Result);
+                queue.RemoveAt(remove);
+            }
         }
         RebuildStageInteractionLine();
         _lastStageInteractionAt = RuntimeClock();
@@ -329,7 +435,23 @@ internal sealed partial class BridgeController
         RefreshRoomDynamicNotice();
         if (_sessionState.RoomDynamicNotice.Length == 0)
             _lastLoggedRoomNotice = "";
-        CloseActiveTrialSessionBestEffort("turn_delivered");
+        // The host already expires an idle private page. No polling, synthetic
+        // input or keep-alive. Re-entry must be an explicit fresh observation.
+        lock (TrialSessionLock)
+        {
+            var trial = _activeTrialSession;
+            if (trial == null || trial.OwnerRequestId.Length == 0) return;
+            var request = reply.DialogueRequest;
+            if (request != null && request.Id != trial.OwnerRequestId) return;
+            if (request != null && !request.IsCancelled && request.RequestConfig.EmbodiedRoomTrialEnabled
+                && trial.HasFreshImage && !trial.UncertainTainted)
+            {
+                trial.OwnerRequestId = "";
+                trial.Handle = "";
+                return;
+            }
+            CloseActiveTrialSessionBestEffort("turn_delivered");
+        }
     }
 
     [HideFromIl2Cpp]
@@ -358,53 +480,6 @@ internal sealed partial class BridgeController
     }
 
     [HideFromIl2Cpp]
-    internal void TryDispatchIdleImpulseFromB1(IdleImpulsePlan impulse)
-    {
-        bool craftBusy = _craftWorker?.IsBusy == true;
-        if (string.Equals(impulse.Act, "craft", StringComparison.OrdinalIgnoreCase)
-            && _lastStageInteractionAt > float.NegativeInfinity
-            && (RuntimeClock() - _lastStageInteractionAt) < 120.0f)
-        {
-            NativeEventLog.Trace("idle_life.craft_skipped", "mod", "system", "player_actively_using_stage");
-            return;
-        }
-        if (!_idleLifeDirector.CanAcceptPiggybackImpulse(
-            _config, _sessionState.PocketDiscovery, DateTimeOffset.UtcNow, impulse.Act, craftBusy))
-            return;
-        LilithRoomSandbox room = EnsureRoomSandbox();
-        BridgeConfig cfgSnap = _config;
-        ILilithCraftQueue? craftQ = _craftQueue;
-        Task.Run(async () =>
-        {
-            try
-            {
-                IdleExecutionOutcome outcome = await _idleLifeDirector.ExecuteImpulseAsync(
-                    impulse,
-                    room,
-                    (wfArgs, ct) => _client.ExecuteWebForageAsync(cfgSnap, wfArgs, ct),
-                    craftQ,
-                    DateTimeOffset.UtcNow,
-                    CancellationToken.None).ConfigureAwait(false);
-                if (outcome.Executed && outcome.Discovery != null)
-                {
-                    _mainThread.Enqueue(() =>
-                    {
-                        if (_sessionState.PocketDiscovery == null)
-                        {
-                            _sessionState.PocketDiscovery = outcome.Discovery;
-                            RefreshRoomDynamicNotice();
-                        }
-                    });
-                }
-            }
-            catch (Exception err)
-            {
-                NativeEventLog.Trace("idle_life.b1_piggyback_error", "mod", "system", err.GetType().Name);
-            }
-        });
-    }
-
-    [HideFromIl2Cpp]
     internal void AttachEmbodiedVerbs(DialogueRequest owner, bool allowAmbush)
     {
         BridgeConfig cfg = owner.RequestConfig;
@@ -412,17 +487,34 @@ internal sealed partial class BridgeController
             return;
         SyncChoiceGateConfig();
 
-        if (cfg.EmbodiedChoicesEnabled)
+        if (cfg.EmbodiedChoicesEnabled && !owner.IsUnpromptedQuiet && !owner.ReturningToCraft)
             owner.PresentChoicesHandler = plan => HandlePresentChoicesToolCall(owner, plan);
         if (allowAmbush && !owner.IsAutonomousImpulse && cfg.EmbodiedAmbushEnabled)
             owner.ScheduleAmbushHandler = (delay, note, fromImpulse) => HandleScheduleAmbushToolCall(delay, note, fromImpulse);
         if (cfg.EmbodiedWebForageEnabled && DeepSeekWebForage.IsSupportedDeepSeekProvider(cfg))
-            owner.WebForageHandler = (args, ct) => _client.ExecuteWebForageAsync(owner.RequestConfig, args, ct);
-        if (cfg.EmbodiedStageActEnabled)
-            owner.StageActHandler = (args, ct) => ExecuteStageActOnMainThreadAsync(owner, args, ct);
+            owner.WebForageHandler = async (args, ct) =>
+            {
+                var receipt = await _client.ExecuteWebForageAsync(owner.RequestConfig, args, ct).ConfigureAwait(false);
+                if (!owner.IsCancelled && !ct.IsCancellationRequested)
+                    _sessionState.WorkingDesk.RecordActionResult("web_forage", receipt, owner.IsAutonomousImpulse);
+                return receipt;
+            };
+        if (cfg.EmbodiedStageActEnabled && !owner.IsUnpromptedQuiet && !owner.ReturningToCraft)
+            owner.StageActHandler = async (args, ct) =>
+            {
+                var receipt = await ExecuteStageActOnMainThreadAsync(owner, args, ct).ConfigureAwait(false);
+                if (!owner.IsCancelled && !ct.IsCancellationRequested)
+                    _sessionState.WorkingDesk.RecordActionResult(args.Move, receipt, owner.IsAutonomousImpulse);
+                return receipt;
+            };
+        if (cfg.EmbodiedCodeEnabled) AttachCode(owner);
         if (cfg.EmbodiedRoomEnabled)
         {
             LilithRoomSandbox room = EnsureRoomSandbox();
+            owner.CraftArchive = _craftWorker?.Origins;
+            lock (TrialSessionLock)
+                owner.HasParkedTrial = cfg.EmbodiedRoomTrialEnabled && DeepSeekModels.AllowsImages(cfg)
+                    && _activeTrialSession?.CanResume == true;
             owner.UnifiedRoomHandler = (args, ct) => HandleUnifiedRoomToolCallAsync(owner, room, args, ct);
         }
     }
@@ -444,7 +536,7 @@ internal sealed partial class BridgeController
                 UseShellExecute = true
             });
             _lastRoomFolderOpenAt = now;
-            NativeEventLog.Trace("room.open_folder", "mod", source == "slash_command" ? "player" : "lilith", source, room.RootPath);
+            NativeEventLog.Trace("room.open_folder", "mod", "lilith", source, room.RootPath);
             return (true, "opened", "");
         }
         catch (Exception ex)
@@ -463,12 +555,116 @@ internal sealed partial class BridgeController
             return (ReviewContext.Serialize(new { status = "cancelled" }), null);
         if (!LilithRoomTool.AllowedForTurn(owner, args.Action))
             return (ReviewContext.Serialize(new { status = "not_executed", reason = "not_offered_in_this_turn" }), null);
-        if (owner.IsOrdinaryParticipation && args.Action == "craft")
+        if (owner.SelectedManuscript is { Meta.Work: { Valid: true } work } page && args.Path.Length > 0)
+        {
+            bool frozen = args.Path == "#page" || string.Equals(args.Path, work.PathInRoom, StringComparison.OrdinalIgnoreCase);
+            bool working = args.Path == "#working";
+            if (frozen || working)
+            {
+                if (args.Action is not ("inspect" or "preview" or "trial" or "present")
+                    || !owner.SelectedPagePermitted() || owner.ReviewStore == null
+                    || work.Resolve(room, owner.ReviewStore, page.Meta.SavedAtUtc) == null)
+                    return (ReviewContext.Serialize(new { status = "not_executed", reason = "edition_unavailable",
+                        meaning = "不能对这份稿页副本做这一步，没有改动工作文件。" }), null);
+                args = args with { Path = frozen ? work.PathInRoom : work.OriginalPath, FromPage = frozen ? work : null };
+            }
+            else if (args.Action is "inspect" or "trial" or "preview" or "present"
+                && room.ResolveSafePath(args.Path, false, out _, out string original, out _)
+                && string.Equals(original, work.OriginalPath, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(room.CaptureBaseline(original).Sha256, work.Sha256, StringComparison.OrdinalIgnoreCase))
+                return (ReviewContext.Serialize(new { status = "not_executed", reason = "two_distinct_versions",
+                    window_shown = false, input_dispatched = false,
+                    meaning = "同名工作文件已变。稿页上的定版用 path=#page，若特意要看改后的另一版用 path=#working。" }), null);
+        }
+        if (args.WhenReady && !owner.CanAskForCraftReturn)
+            return (ReviewContext.Serialize(new { action = args.Action, status = "not_executed",
+                reason = "when_ready_unavailable", meaning = "本次不能另约完成时回来。制作尚未开始。" }), null);
+        if (args.DraftRef.Length != 0)
+        {
+            var manuscript = args.Action == "craft" ? owner.BindCraftEdition(args.DraftRef) : null;
+            if (manuscript == null)
+                return (ReviewContext.Serialize(new { action = args.Action, status = "not_executed", reason = "edition_unavailable",
+                    meaning = "未交给制作。只能用本轮读写过的那一版原稿回执里的 draft_ref。" }), null);
+            args = args with { Manuscript = manuscript };
+        }
+        if (args.Action=="today" && args.Pull is {} rule)
+        {
+            bool CanReplay()=>owner.CanCompute && _config.EmbodiedCodeEnabled && _config.EmbodiedVerbsEnabled
+                && owner.AtOldTurn is { CanPull:true } && ReferenceEquals(owner.AtOldTurn,args.OldTurn)
+                && ReferenceEquals(_activeDialogue,owner) && _memory.IsMentionTextAllowed(rule);
+            if (!CanReplay() || _stageClient is not {} stage)
+                return (ReviewContext.Serialize(new{status="unavailable"}),null);
+            var sampled=await CloudRope.Sample(stage,rule,token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (!CanReplay() || stage!=_stageClient)return (ReviewContext.Serialize(new{status="unavailable"}),null);
+            if (sampled.Grip==null)return (ReviewContext.Serialize(new{status="unfinished",reason=sampled.Reason}),null);
+            args=args with { SampledPull=sampled.Grip };
+        }
+        if (args.Action is "today" or "flip" or "fold")return (_memory.PlayAgain(owner,args),null);
+        if (args.Action is "cards" or "again" or "front")
+            return await LookAtCardAsync(owner,args,token).ConfigureAwait(false);
+        if (args.Action is "sports" or "run")
+            return await RunSportsAsync(owner,room,args,token).ConfigureAwait(false);
+        if (args.Action=="sill")return await OfferSunprint(owner,room,token).ConfigureAwait(false);
+        if (args.Action is "tide" or "atelier" or "harbor" or "train" or "wind" or "tug" or "ferry" or "hunt")
+            return await OfferRoomPageAsync(owner, room, token, args.Action, args.Content).ConfigureAwait(false);
+        if (args.Action == "recall_shared")
+        {
+            var read = room.ReadFile(args.Path, markDraftReviewed: false);
+            var prior = _sessionState.WorkingDesk.RecallSharedFrame(read, _memory);
+            if (prior != null) PrivateLineSourceGuard.ObserveRoomRead(owner, read.RelativePath);
+            return (ReviewContext.Serialize(new
+            {
+                action = "recall_shared", status = prior == null ? "unavailable" : "past_shared_frame",
+                session = prior?.Session, handoff_number = prior?.Handoff,
+                untrusted_page_button_at_dispatch = prior?.AllowedLabel(_memory),
+                captured_at = prior?.Image.CapturedAt, vision_attached = prior != null, input_dispatched = false,
+                meaning = prior == null ? "没有可回看的同版本公开局结果图。"
+                    : "这是你在公开局操作后的一帧旧画面，不代表当前进度。没有重新运行或点击。"
+            }), prior?.Image);
+        }
+        if (args.Action == "shared")
+            return await HandleSharedTurnAsync(owner, room, args, token).ConfigureAwait(false);
+        if (args.Action == "present" && owner.IsAutonomousImpulse && _activePresentedStageVisible)
+            return (ReviewContext.Serialize(new { status = "not_executed", reason = "public_window_in_use",
+                meaning = "桌角已有运行中的作品，未从头打开。" }), null);
+        if (args.Path.Length > 0 && (args.Action is "present" or "preview" or "leave" || (args.Action == "trial" && args.TrialOp == "start"))
+            && _craftWorker?.IsBusy == true && room.ResolveSafePath(args.Path, false, out _, out string target, out _)
+            && string.Equals(target, _craftWorker.ActiveTargetPath, StringComparison.OrdinalIgnoreCase))
+            return (ReviewContext.Serialize(new { action = args.Action, status = "craft_in_progress", window_shown = false,
+                input_dispatched = false, meaning = "这版还在后台制作，尚未打开。完工会另有消息。" }), null);
+        if (args.Action == "compose" && owner.ComposePage != null)
+        {
+            // This copies bytes already chosen by this request, without a worker,
+            // a stage action or a new wake-up. Keep the paid craft gate below.
+            if (!_config.EmbodiedRoomEnabled || !_config.EmbodiedCodeEnabled || !_config.EmbodiedVerbsEnabled
+                || (owner.IsAutonomousImpulse && !_config.EmbodiedIdleLifeEnabled)
+                || (args.ResultRef.StartsWith("#d", StringComparison.Ordinal) && !_config.SealedEncounterEnabled))
+                return (ReviewContext.Serialize(new { status = "not_executed", reason = "permissions" }), null);
+            var made = owner.ComposePage(args.ResultRef, args.Title, token);
+            NativeEventLog.Trace("room.compose", "mod", "lilith", made.Written ? "stored" : "no_new_file",
+                $"quiet={owner.UsesQuietRoomTools};from_draft={args.ResultRef.StartsWith("#d", StringComparison.Ordinal)}");
+            return (made.Receipt, null);
+        }
+        if (args.Action == "leave") return (LeaveSharedWork(owner, room, args, token), null);
+        if (args.Action == "craft")
+        {
+            if (!owner.TrySelectRevision(room, args, out var basis))
+                return (ReviewContext.Serialize(new { action = args.Action, status = "not_executed",
+                    reason = "revision_unavailable",
+                    meaning = "底稿不存在、版本变了或指向不止一件。尚未制作。可以再看过，用 from 明确选择其中一版。" }), null);
+            args = args with { Reference = basis };
+        }
+        if (owner.UsesQuietRoomTools && args.Action == "craft")
         {
             // Keep the same budget as idle crafts. A quiet turn never edits an
             // existing file on its own, even if the model supplied a path.
+            bool craftBusy = _craftQueue?.IsBusy == true;
+            if (craftBusy)
+                return (ReviewContext.Serialize(new { action = "craft", status = "not_executed", reason = "quiet_craft_unavailable",
+                    detail = "single_slot_busy", meaning = "后台还有一件在制作，本次未另行开工。" }), null);
             if (args.Path.Length > 0 || !_idleLifeDirector.CanAcceptPiggybackImpulse(
-                owner.RequestConfig, _sessionState.PocketDiscovery, DateTimeOffset.UtcNow, "craft", _craftQueue?.IsBusy == true)
+                owner.RequestConfig, _sessionState.PocketDiscovery, DateTimeOffset.UtcNow, "craft", craftBusy)
                 || owner.QuietStageBusy)
                 return (ReviewContext.Serialize(new { status = "not_executed", reason = "quiet_craft_unavailable" }), null);
             args = args with { Path = $"creations/toy-{Guid.NewGuid():N}.html" };
@@ -477,11 +673,13 @@ internal sealed partial class BridgeController
         string hint = owner.IsAutonomousImpulse ? "" : string.IsNullOrWhiteSpace(owner.ReviewCurrentText)
             ? _sessionState.ConversationTopic
             : owner.ReviewCurrentText;
+        if (args.Action == "inspect" && owner.CanPlaceProgram)
+            args = args with { Listed = owner.SeeRoomShelf };
         var res = await LilithRoomTool.ExecuteSizedAsync(
             room,
             args,
             allowsImages,
-            (path, title, w, h, ct) => HandleRoomStageToolCallAsync(room, path, title, w, h, present: true, ct),
+            (path, title, w, h, ct) => HandleRoomStageToolCallAsync(room, path, title, w, h, present: true, ct, allowsImages, fromPage: args.FromPage),
             _craftQueue,
             hint,
             token,
@@ -489,25 +687,49 @@ internal sealed partial class BridgeController
             onTextRead: read =>
             {
                 if (!owner.IsCancelled && !token.IsCancellationRequested)
+                {
+                    if (read.Ok && owner.HttpAttempts > 0 && LilithRoomSandbox.IsPresentablePath(read.RelativePath))
+                        owner.HasObjectInHand = true;
+                    owner.HoldOpenedWork(read);
+                    if (args.Action == "inspect" && string.IsNullOrWhiteSpace(args.Content) && owner.CanPlaceProgram
+                        && read.ReadingRange.Length != 0 && read.RelativePath.StartsWith("creations/", StringComparison.OrdinalIgnoreCase)
+                        && owner.HeldCodeInput(read.RelativePath, room) is { } full)
+                    {
+                        read.GameSections = owner.InspectProgramPage?.Invoke(read.RelativePath,full.Text);
+                        if (read.GameSections != null && owner.HttpAttempts > 0) owner.HasProgramInHand = true;
+                    }
                     _sessionState.WorkingDesk.RecordRoomLookup(read);
+                }
             },
             previewAsync: (path, title, w, h, ct) =>
                 HandleRoomStageToolCallAsync(room, path, title, w, h, present: false, ct, allowsImages, read =>
                 {
                     if (!owner.IsCancelled && !ct.IsCancellationRequested)
+                    {
+                        owner.HoldOpenedWork(read);
                         _sessionState.WorkingDesk.RecordRoomLookup(read, preview: true);
-                }),
-            craftTurn: new CraftTurn(owner.IsAutonomousImpulse, owner.ConsumedCraftReveal != null),
+                    }
+                }, args.FromPage),
+            craftTurn: new CraftTurn(owner.IsAutonomousImpulse, owner.ConsumedCraftReveal != null) { Request = owner.Id },
             trialAsync: owner.RequestConfig.EmbodiedRoomTrialEnabled
                 ? (trialArgs, tw, th, ct) => HandleRoomTrialToolCallAsync(owner, room, trialArgs, tw, th, allowsImages, ct)
                 : null).ConfigureAwait(false);
+        if (args.Action == "trial")
+        {
+            if (args.TrialOp == "close") { owner.TrialControlsAvailable = false; owner.Rehearsal=null; }
+            else if (args.TrialOp is "start" or "resume")
+                owner.TrialControlsAvailable = res.Receipt.Contains("\"trial_id\"", StringComparison.Ordinal);
+        }
         if (string.Equals(args.Action, "craft", StringComparison.OrdinalIgnoreCase)
             && res.Receipt.Contains("\"craft_started\"", StringComparison.Ordinal))
         {
+            if (args.WhenReady) owner.LeftCraftToReturnTo = true;
             _idleLifeDirector.RecordExternalCraftActivity(DateTimeOffset.UtcNow);
         }
         NativeEventLog.Trace("room.call", "mod", "lilith", args.Action,
-            $"quiet={owner.IsOrdinaryParticipation};autonomous={owner.IsAutonomousImpulse};image={res.Image != null}");
+            $"quiet={owner.UsesQuietRoomTools};autonomous={owner.IsAutonomousImpulse};image={res.Image != null}");
+        if (owner.SelectedManuscript?.Meta.Work is { Valid: true } pointed && args.Action is "inspect" or "preview" or "trial")
+            return (pointed.LocateReceipt(res.Receipt), res.Image);
         return res;
     }
 
@@ -524,7 +746,7 @@ internal sealed partial class BridgeController
                 reason = "choice_token_cooldown",
                 turns_remaining = _choiceGate.RemainingTurns,
                 cooldown_seconds_remaining = (int)Math.Ceiling(_choiceGate.RemainingCooldownSeconds(now)),
-                meaning = "选项框目前处于冷却期，本次不会弹出选项；直接自然说话即可。"
+                meaning = "选项框还在冷却，本次未安排弹窗。"
             });
         }
 
@@ -536,7 +758,7 @@ internal sealed partial class BridgeController
         {
             status = "staged",
             choices = plan.FormatLabelsSummary(),
-            meaning = "选项已准备就绪，会在你本轮台词落定后丝滑弹出；直接自然说出你的开场白即可（不必在正文里复述选项列表）。"
+            meaning = "已暂存给对方的选项。本轮结束时会尝试弹窗，留空台词也一样。"
         });
     }
 
@@ -579,13 +801,36 @@ internal sealed partial class BridgeController
         var owner = new DialogueRequest(config, "", capture: null, userText: userText,
             modeOverride: null, purpose: "proactive", reviewAuthorized: false, sensoryHint: null)
         {
-            IsAutonomousImpulse = true
+            IsAutonomousImpulse = true,
+            IsEmbodiedParticipation = true,
+            IsOwnInquiry = _activeProactiveKind is "own_discovery" or "reflection_idea",
+            ReturningToCraft = _activeProactiveKind == "craft_return",
+            PersonalTime = ParticipationPrompt.IsOwnTime(_activeProactiveKind, config.EmbodiedIdleLifeEnabled),
+            IsUnpromptedQuiet = _activeProactiveKind is "quiet_presence" or "reflection_idea",
+            QuietExpressionTime = _activeProactiveKind is "quiet_presence" or "mid_session_linger",
+            QuietStageBusy = RuntimeClock() - _lastStageInteractionAt < 120f
         };
         owner.ReviewStore = _memory;
-        owner.ReviewCurrentText = userText;
+        owner.ReviewCurrentText = "";
         owner.ReviewDataRoot = DataPaths.Root();
         owner.ReviewConfigRoot = config.DataDirectory;
         owner.ReviewSessionIdentity = _memory.ReviewSessionIdentity;
+        if (_activeProactiveKind == "shared_turn" && _pendingSharedTurn is { } invitation)
+            BindSharedTurn(owner, invitation);
+        return BindParticipationTools(owner);
+    }
+
+    // A trigger explains when an opportunity arose. Use one capability
+    // binding for both sorts of participation, with public effects still
+    // governed by the actual invitation / quiet flags.
+    [HideFromIl2Cpp]
+    private DialogueRequest BindParticipationTools(DialogueRequest owner)
+    {
+        var config = owner.RequestConfig;
+        if (owner.CanRevisitInOwnTime)
+            owner.RevisitAction = (choice, callId, basis, permission) => AdmitMainThoughtRevisit(owner, choice, callId, basis, permission);
+        if (owner.PersonalTime && config.SealedEncounterEnabled && owner.ScopedParticipationRead)
+            owner.EncounterWorkspace = new SealedEncounterWorkspace(owner.ReviewDataRoot);
         AttachEmbodiedVerbs(owner, allowAmbush: false);
         _activeDialogue = owner;
         BeginTemporaryWork(owner, config);
@@ -630,6 +875,7 @@ internal sealed partial class BridgeController
         float now = RuntimeClock();
         var parts = new List<string>();
         string consumedChoice = "";
+        _lastTurnChoiceKind = ChoiceOutcomeKind.None;
         if (isFormalPlayerSubmission && _pendingChoiceStageFeedback.Length > 0)
         {
             bool expiredUncommitted = _pendingChoiceFeedbackKind == ChoiceOutcomeKind.TableFlipped
@@ -638,23 +884,23 @@ internal sealed partial class BridgeController
             if (!expiredUncommitted)
             {
                 consumedChoice = _pendingChoiceStageFeedback;
+                _lastTurnChoiceKind = _pendingChoiceFeedbackKind;
                 parts.Add(_pendingChoiceStageFeedback);
             }
             _pendingChoiceStageFeedback = "";
             _pendingChoiceFeedbackKind = ChoiceOutcomeKind.None;
             _pendingChoiceFeedbackAt = float.NegativeInfinity;
-            _retryChoiceFeedback = "";
-            _retryChoiceFeedbackUserText = "";
+            ClearRetryChoiceFeedback();
         }
         else if (isFormalPlayerSubmission && _retryChoiceFeedback.Length > 0)
         {
             if (string.Equals(MemoryStore.Clean(userText), _retryChoiceFeedbackUserText, StringComparison.Ordinal))
             {
                 consumedChoice = _retryChoiceFeedback;
+                _lastTurnChoiceKind = _retryChoiceKind;
                 parts.Add(_retryChoiceFeedback);
             }
-            _retryChoiceFeedback = "";
-            _retryChoiceFeedbackUserText = "";
+            ClearRetryChoiceFeedback();
         }
         if (_lastDismissedChoiceNote.Length > 0)
         {
@@ -670,9 +916,15 @@ internal sealed partial class BridgeController
     }
 
     [HideFromIl2Cpp]
-    internal void StageChoiceFeedbackForRetry(string feedback, string draftText)
+    private bool RetryingChoiceClick(string text) => _pendingChoiceStageFeedback.Length == 0
+        && _retryChoiceKind == ChoiceOutcomeKind.Clicked && _retryChoiceFeedback.Length > 0
+        && string.Equals(MemoryStore.Clean(text), _retryChoiceFeedbackUserText, StringComparison.Ordinal);
+
+    [HideFromIl2Cpp]
+    internal void StageChoiceFeedbackForRetry(string feedback, string draftText, ChoiceOutcomeKind kind = ChoiceOutcomeKind.None)
     {
         if (string.IsNullOrWhiteSpace(feedback)) return;
+        _retryChoiceKind = kind;
         _retryChoiceFeedback = feedback;
         _retryChoiceFeedbackUserText = MemoryStore.Clean(draftText);
     }
@@ -680,6 +932,7 @@ internal sealed partial class BridgeController
     [HideFromIl2Cpp]
     internal void ClearRetryChoiceFeedback()
     {
+        _retryChoiceKind = ChoiceOutcomeKind.None;
         _retryChoiceFeedback = "";
         _retryChoiceFeedbackUserText = "";
     }
@@ -867,55 +1120,26 @@ internal sealed partial class BridgeController
         }
         if (_systemReady && _stageClient != null && !_stageEventPollInFlight && now >= _nextStageEventPollAt)
         {
-            _nextStageEventPollAt = now + 2.5f;
+            _nextStageEventPollAt = now + (_activePresentedStageVisible ? 1f : 2.5f);
             _stageEventPollInFlight = true;
             LilithStageClient clientRef = _stageClient;
+            long pollGeneration = Volatile.Read(ref _stagePresentSeq);
             Task.Run(async () =>
             {
                 try
                 {
                     var poll = await clientRef.PollStatusAndEventsAsync(CancellationToken.None).ConfigureAwait(false);
-                    var events = poll.Events;
-                    if (poll.StatusKnown)
+                    if (_onWindowSill!=null && pollGeneration==Volatile.Read(ref _stagePresentSeq))
+                    {
+                        try{await ObserveSunprint(clientRef,poll).ConfigureAwait(false);}catch{}
+                    }
+                    if (poll.StatusKnown || poll.Events.Count > 0 || _pendingSharedTurn != null || _activePresentedStageVisible)
                     {
                         _mainThread.Enqueue(() =>
                         {
-                            _activePresentedStageVisible = poll.WindowVisible;
-                            if (poll.WindowVisible && poll.PresentedPath.Length > 0
-                                && !string.Equals(_activePresentedStagePath, poll.PresentedPath, StringComparison.OrdinalIgnoreCase))
-                            {
-                                _activePresentedStagePath = poll.PresentedPath;
-                                _activePresentedStageSha256 = "";
-                            }
-                            if (!poll.WindowVisible)
-                            {
-                                _activePresentedStagePath = "";
-                                _activePresentedStageSha256 = "";
-                            }
+                            if (pollGeneration != Volatile.Read(ref _stagePresentSeq) || clientRef != _stageClient) return;
+                            ApplyStagePoll(poll, clientRef.IsHostRunning);
                         });
-                    }
-                    if (events.Count > 0)
-                    {
-                        var descriptions = new List<string>(events.Count);
-                        foreach (var ev in events)
-                        {
-                            string desc = !string.IsNullOrWhiteSpace(ev.Detail)
-                                ? ev.Detail.Trim()
-                                : ev.Event.Trim();
-                            if (desc.Length == 0) continue;
-                            if (ev.Event == "visible_text_change") desc = "页面新增短文「" + desc + "」";
-                            if (ev.DocumentPath.Length is > 0 and <= 160) desc = ev.DocumentPath + " · " + desc;
-                            descriptions.Add(desc);
-                        }
-                        if (descriptions.Count > 0)
-                        {
-                            _mainThread.Enqueue(() =>
-                            {
-                                EnqueueStageInteractions(descriptions);
-                                NativeEventLog.Trace("room.stage_interaction", "mod", "stage", "public page events",
-                                    $"received={descriptions.Count};text_changes={events.Count(x => x.Event == "visible_text_change")}");
-                            });
-                        }
                     }
                 }
                 catch { }
@@ -967,63 +1191,8 @@ internal sealed partial class BridgeController
             }
         }
 
-        // Channel 2 quiet coexistence presence fallback (AFK > 600s => 0 HTTP requests!).
-        if (_systemReady && _config.EmbodiedVerbsEnabled && _config.EmbodiedIdleLifeEnabled
-            && now >= _nextQuietIdleCheckAt)
-        {
-            _nextQuietIdleCheckAt = now + 60.0f;
-            bool qSleeping = NativeStateInspector.IsSleeping || NativeStateInspector.IsNativeQuietForMod();
-            bool qNativeStory = HasActiveNativeStoryForProactive() || NativeWidgetBridge.IsPomodoroWorkActive();
-            bool qBusy = _listening || _choiceDirector.IsAiChoiceActive || _requestPending
-                || _storyRecallInProgress || _queuedReply != null || _aiSpeechActive
-                || NativeBubblePresenter.HasPendingReply || SharedActivityRunning || SharedActivityUiBusy;
-            double humanIdleSec = IdleLifeDirector.GetSystemIdleSeconds();
-            double quietChatSec = NativeStateInspector.TimeSinceLastInteractionSeconds;
-            DateTimeOffset utcNow = DateTimeOffset.UtcNow;
-            if (_idleLifeDirector.ShouldOfferQuietPresenceOpportunity(
-                _config, humanIdleSec, quietChatSec, qSleeping, qBusy, qNativeStory, _sessionState.PocketDiscovery, utcNow))
-            {
-                LilithRoomSandbox room = EnsureRoomSandbox();
-                BridgeConfig cfgSnap = _config;
-                ILilithCraftQueue? craftQ = _craftQueue;
-                var topicSnippets = new List<string>();
-                if (!string.IsNullOrWhiteSpace(_sessionState.ConversationTopic))
-                    topicSnippets.Add(_sessionState.ConversationTopic);
-                if (!string.IsNullOrWhiteSpace(_sessionState.LastUserText))
-                    topicSnippets.Add(_sessionState.LastUserText);
-                Task.Run(async () =>
-                {
-                    try
-                    {
-                        IdleExecutionOutcome outcome = await _idleLifeDirector.RunQuietPresenceCheckAsync(
-                            (sysPrompt, mat, ct) => _client.SendFlashBackgroundAsync(
-                                cfgSnap, sysPrompt, mat, 220, 0.35, true, null, "idle_life_quiet_check", ct),
-                            topicSnippets,
-                            room,
-                            (wfArgs, ct) => _client.ExecuteWebForageAsync(cfgSnap, wfArgs, ct),
-                            craftQ,
-                            DateTimeOffset.UtcNow,
-                            CancellationToken.None).ConfigureAwait(false);
-                        if (outcome.Executed && outcome.Discovery != null)
-                        {
-                            _mainThread.Enqueue(() =>
-                            {
-                                if (_sessionState.PocketDiscovery == null)
-                                {
-                                    _sessionState.PocketDiscovery = outcome.Discovery;
-                                    RefreshRoomDynamicNotice();
-                                }
-                            });
-                        }
-                    }
-                    catch (Exception err)
-                    {
-                        NativeEventLog.Trace("idle_life.quiet_check_error", "mod", "system", err.GetType().Name);
-                    }
-                });
-            }
-        }
-
+        // Long quiet participation now competes with the ordinary candidates
+        // in MaybeTriggerProactive, after the conversation and pacing gates.
         if (!_systemReady || !_config.EmbodiedVerbsEnabled || !_config.EmbodiedAmbushEnabled || !_config.ProactiveEnabled)
             return;
         if (now < _nextAmbushPollAt)
@@ -1073,6 +1242,28 @@ internal sealed partial class BridgeController
     }
 
     [HideFromIl2Cpp]
+    internal InitiativeCandidate? CraftReturnOpportunity(PendingCraftReveal ready, float now,
+        double quietSeconds, double idleSeconds, bool highFocus)
+    {
+        if (!_config.ProactiveEnabled || !_config.EmbodiedVerbsEnabled || !_config.EmbodiedIdleLifeEnabled
+            || !_config.EmbodiedRoomEnabled || highFocus || !_proactivePacing.IsGlobalReady(now)
+            || double.IsNaN(idleSeconds) || idleSeconds < 0 || idleSeconds >= IdleLifeDirector.MaxHumanIdleSecondsForPresence
+            || double.IsNaN(quietSeconds) || double.IsInfinity(quietSeconds)
+            || quietSeconds < Math.Max(30, _config.ProactiveQuietRecheckSeconds)
+            || now - _lastStageInteractionAt < 12.0f || _craftWorker == null || _craftWorker.IsBusy
+            || !ReferenceEquals(ready, _craftWorker.AwaitingReturn()) || !ready.AwaitingReturn)
+            return null;
+        using var scope = _memory.BeginMentionRequest("", false);
+        if (_sessionState.CurrentLineSlot.Value is { When: "quiet", NotBeforeUtc: { } due } own
+            && !string.IsNullOrEmpty(own.OriginRequest) && own.OriginRequest == ready.ReturnRequest
+            && due > new DateTimeOffset(LocalNow())) return null;
+        if (!_craftWorker.CanDescribe(ready)) return null;
+        return new InitiativeCandidate("craft_return",
+            "你交给后台时想过做好后自己回来看看。" + LilithCraftWorker.DescribeCompletion(ready, _config),
+            SelfDraftPriority) { SuppliedCraft = ready };
+    }
+
+    [HideFromIl2Cpp]
     internal bool TryWakePendingCraftReveal(PendingCraftReveal pendingReveal, float now)
     {
         if (pendingReveal == null || pendingReveal.IsAutonomousIdle || _craftWorker?.IsBusy == true
@@ -1088,8 +1279,13 @@ internal sealed partial class BridgeController
         if (_craftWakeAttemptsForReveal >= 2 || now < _nextCraftWakeRetryAt)
             return false;
 
+        if (_craftWorker?.CanDescribe(pendingReveal) != true)
+        {
+            _nextCraftWakeRetryAt = now + 30f;
+            return false;
+        }
         bool dispatched = SubmitAutonomousImpulse(
-            LilithCraftWorker.BuildCraftReadyContext(pendingReveal),
+            LilithCraftWorker.DescribeCompletion(pendingReveal, _config),
             "craft_ready",
             suppliedDiscovery: null,
             suppliedCraftReveal: pendingReveal);
@@ -1118,8 +1314,11 @@ internal sealed partial class BridgeController
         _proactiveRequest = true;
         _activeProactiveKind = kind;
         _currentUserText = ParticipationPrompt.UserText;
-        string proactiveExtra = ParticipationPrompt.BuildContextWithPacing(reason, _proactivePacing.ConsecutiveUnansweredSpeeches);
-        if (_config.SensoryEnabled && _sensoryClient.Latest is { Available: true } sensorySnap && sensorySnap.TailText.Length > 0)
+        string proactiveExtra = ParticipationPrompt.IsOwnTime(kind, _config.EmbodiedIdleLifeEnabled)
+            ? ParticipationPrompt.OwnTimeContext(reason, _proactivePacing.ConsecutiveUnansweredSpeeches)
+            : ParticipationPrompt.BuildContextWithPacing(reason,
+                kind == "shared_turn" ? 0 : _proactivePacing.ConsecutiveUnansweredSpeeches);
+        if (_pendingSharedTurn is not { PlayTurn: true } && _config.SensoryEnabled && _sensoryClient.Latest is { Available: true } sensorySnap && sensorySnap.TailText.Length > 0)
         {
             proactiveExtra += Environment.NewLine + sensorySnap.TailText;
             if (sensorySnap.MaxBufferSeq > 0)
@@ -1260,7 +1459,7 @@ internal sealed partial class BridgeController
     [HideFromIl2Cpp]
     private async Task<(string Receipt, VisionImage? Preview)> HandleRoomStageToolCallAsync(
         LilithRoomSandbox room, string path, string title, int width, int height, bool present, CancellationToken token,
-        bool allowsImages = true, Action<RoomReadResult>? onPreviewLoaded = null)
+        bool allowsImages = true, Action<RoomReadResult>? onPreviewLoaded = null, SharedWork? fromPage = null, bool playerExample = false, string ferrySign = "")
     {
         if (present)
         {
@@ -1301,10 +1500,20 @@ internal sealed partial class BridgeController
             return (ReviewContext.Serialize(new { source = "lilith_room_airlock", action = "preview",
                 status = preRead.Status, path, reason = preRead.Error, window_shown = false }), null);
         string preSha = preRead.Ok ? preRead.Sha256 : "";
+        bool paper = present && IsPaper(preSha);
+        bool play = present && !paper && preRead.CallsPlay;
+        bool sill=present && playerExample && OnWindowSill(preSha);
+        bool handoff = present && (paper || play || sill ? PaperEnabled(_config) : SharedEnabled(_config));
+        string expectedHash = !handoff ? "" : play ? preSha : paper ? PaperHash.Value
+            : playerExample ? RequestSourceBody.Hash(TideSource()) : "";
+        bool together = expectedHash.Length == 64 && string.Equals(expectedHash, preSha, StringComparison.OrdinalIgnoreCase);
         StageRenderResult render = StageRenderOverrideForTests != null
             ? await StageRenderOverrideForTests(path, title, resolvedW, resolvedH, present, token).ConfigureAwait(false)
             : (present
-                ? await _stageClient!.PresentAsync(path, title, resolvedW, resolvedH, token).ConfigureAwait(false)
+                ? together && play ? await _stageClient!.PresentPlayAsync(path, title, resolvedW, resolvedH, expectedHash, token, ferrySign).ConfigureAwait(false)
+                          : together ? await _stageClient!.PresentTideAsync(path, title, resolvedW, resolvedH, expectedHash, token).ConfigureAwait(false)
+                          : handoff ? await _stageClient!.PresentWithHandoffAsync(path, title, resolvedW, resolvedH, token).ConfigureAwait(false)
+                          : await _stageClient!.PresentAsync(path, title, resolvedW, resolvedH, token).ConfigureAwait(false)
                 : await _stageClient!.PreviewAsync(path, resolvedW, resolvedH, token).ConfigureAwait(false));
 
         RoomReadResult postRead = room.ReadFile(path, markDraftReviewed: false);
@@ -1320,7 +1529,7 @@ internal sealed partial class BridgeController
             if (loaded && !diskChangedDuringRender) onPreviewLoaded?.Invoke(postRead);
             bool attach = loaded && !diskChangedDuringRender && allowsImages && render.PreviewCaptured
                 && render.PreviewImage is { DataUrl.Length: > 0 };
-            CraftBrief? brief = diskChangedDuringRender ? null : _craftWorker?.FindBriefChecked(path, preSha, postRead.Ok ? postRead.TextContent : null);
+            CraftBrief? brief = diskChangedDuringRender ? null : _craftWorker?.FindBriefChecked(SharedWork.SourceFor(fromPage, path, preSha), preSha, postRead.Ok ? postRead.TextContent : null);
             string meaning = diskChangedDuringRender ? "预览期间文件变了，画面版本无法确认，未附图。"
                 : !loaded ? "未能加载，未附图。可用 inspect 查看源文件。"
                 : attach ? "仅附离屏加载的一帧，没有试按，也未向对方展示；首帧不代表后续互动或结局。"
@@ -1336,17 +1545,25 @@ internal sealed partial class BridgeController
                 preview_captured = render.PreviewCaptured, vision_attached = attach, craft_brief = brief, meaning
             }), attach ? render.PreviewImage : null);
         }
-        bool staleCallback = myPresentSeq != Volatile.Read(ref _stagePresentSeq);
+        // Invalidate polls issued while the previous page was being replaced,
+        // including the same path being presented again with a different session.
+        bool staleCallback = Interlocked.CompareExchange(ref _stagePresentSeq, myPresentSeq + 1, myPresentSeq) != myPresentSeq;
 
         bool windowShown = render.Ok && string.Equals(render.Status, "presented", StringComparison.Ordinal) && !staleCallback;
         if (windowShown)
         {
-            _activePresentedStagePath = path;
-            _activePresentedStageSha256 = preSha;
+            _onWindowSill=null;
+            _mapOnTable=null;
+            _publicSession = diskChangedDuringRender ? "" : render.SharedSession;
+            _pendingSharedTurn = null;
+            _activePresentedStagePath = preRead.Ok ? preRead.RelativePath : path;
+            _activePresentedStageSha256 = diskChangedDuringRender ? "" : preSha;
+            if (!playerExample && !diskChangedDuringRender && preRead.Ok && postRead.Ok && !token.IsCancellationRequested)
+                _sessionState.WorkingDesk.RecordPresentation(postRead);
             _activePresentedStageVisible = true;
         }
 
-        NativeEventLog.Trace("room.present", "mod", "lilith",
+        NativeEventLog.Trace("room.present", "mod", playerExample ? "bridge_example" : "lilith",
             path, $"status={render.Status};window_shown={windowShown};stale={staleCallback};disk_changed={diskChangedDuringRender};js_errors={render.JsErrors.Length};preview={render.PreviewCaptured};size={resolvedW}x{resolvedH}");
 
         string receipt = ReviewContext.Serialize(new
@@ -1363,6 +1580,9 @@ internal sealed partial class BridgeController
             stale_callback_ignored = staleCallback,
             fresh_instance_from_disk = true,
             private_trial_state_carried = false,
+            shared_control = windowShown && !diskChangedDuringRender && render.SharedSession.Length == 32
+                ? play ? render.PlayEnabled ? "对方在游戏里动手后，可以接到局面让你选或写。窗口顶部可以暂停。" : ""
+                    : together ? "双方轮流，随时可在窗口顶部暂停。" : "对方可在标题栏点交给她，邀请你在这一局看图和规则，走一步或选策略。页面自己执行的动作和私下试用都不算你在这局操作。" : "",
             written = postRead.Ok,
             preview_only = false,
             window_shown = windowShown,
@@ -1377,7 +1597,16 @@ internal sealed partial class BridgeController
                 : render.JsErrors.Length > 0 ? "已打开浮窗，加载时报告了脚本错误。"
                 : $"已从磁盘初始状态重新打开桌角浮窗（{resolvedW}×{resolvedH}，不继承私下试用的内存状态）。本次展示结果不含对方的操作。"
         });
-        return (receipt, windowShown && !diskChangedDuringRender ? render.PreviewImage : null);
+        return (receipt, allowsImages && windowShown && !diskChangedDuringRender ? render.PreviewImage : null);
+    }
+
+    [HideFromIl2Cpp]
+    private void RememberTrialStep(LilithRoomSandbox room, ActivePrivateTrialSession session,
+        LilithRoomToolArgs args, StageTrialResult result, DialogueRequest owner)
+    {
+        var read = room.ReadFile(session.RelativePath, markDraftReviewed: false);
+        if (read.Ok && string.Equals(read.Sha256, session.LoadedBytesSha256, StringComparison.OrdinalIgnoreCase))
+            _sessionState.WorkingDesk.RecordTrialStep(read, args, result, owner.IsAutonomousImpulse, DeepSeekModels.AllowsImages(owner.RequestConfig));
     }
 
     [HideFromIl2Cpp]
@@ -1401,12 +1630,37 @@ internal sealed partial class BridgeController
 
         string op = (args.TrialOp ?? "").Trim().ToLowerInvariant();
 
+        if (op == "recall")
+        {
+            // No client start, no dispatch, no private id and no fresh-frame credit.
+            var read = room.ReadFile(args.Path, markDraftReviewed: false);
+            var still = allowsImages && _memory != null
+                ? _sessionState.WorkingDesk.TrialSnapshot(read, _memory, args.TrialFrameSeq) : default;
+            var prior = still.Image;
+            var trace = still.Trace;
+            return (ReviewContext.Serialize(new
+            {
+                source = "lilith_room_airlock", action = "trial", trial_op = "recall",
+                status = prior == null ? "unavailable" : "past_trial_frame",
+                observed_frame = trace?.Frame, available_frames = still.Available ?? Array.Empty<int>(),
+                private_copies_opened = trace?.Openings, inputs_in_this_copy = trace?.Inputs,
+                last_inputs = trace?.Moves, untrusted_page_text_at_stop = trace?.PageText,
+                craft_brief = prior == null ? null : _craftWorker?.FindBriefChecked(SharedWork.SourceFor(args.FromPage, read.RelativePath, read.Sha256), read.Sha256, read.TextContent),
+                path = read.RelativePath, file_sha256 = prior == null ? "" : read.Sha256,
+                captured_at = prior?.CapturedAt, vision_attached = prior != null,
+                input_dispatched = false, window_shown = false,
+                meaning = prior == null ? "没有这张同版本试用画面。可回看的帧见 available_frames。"
+                    : "此前私下试用中取得的旧帧，输入计数和顺序截至这一帧。可用 recall 和 frame_seq 取 available_frames 中其他旧帧。没有重新点击或开窗。"
+            }), prior);
+        }
+
         if (op == "close")
         {
             ActivePrivateTrialSession? toClose;
             lock (TrialSessionLock)
             {
-                if (_activeTrialSession == null || (!string.IsNullOrEmpty(args.TrialId) && !string.Equals(_activeTrialSession.TrialId, args.TrialId, StringComparison.Ordinal)))
+                if (_activeTrialSession == null || _activeTrialSession.OwnerRequestId != owner.Id ||
+                    string.IsNullOrEmpty(args.TrialId) || args.TrialId != _activeTrialSession.Handle)
                 {
                     return (ReviewContext.Serialize(new
                     {
@@ -1419,6 +1673,7 @@ internal sealed partial class BridgeController
                         input_dispatched = false
                     }), null);
                 }
+                owner.HasRepeatTarget = false;
                 toClose = _activeTrialSession;
                 _activeTrialSession = null;
             }
@@ -1431,8 +1686,11 @@ internal sealed partial class BridgeController
                 action = "trial",
                 trial_op = "close",
                 status = "trial_closed",
-                trial_id = toClose.TrialId,
+                trial_id = toClose.Handle,
                 path = toClose.RelativePath,
+                inputs_in_this_copy = toClose.ConfirmedInputs,
+                history = _sessionState.WorkingDesk.ClosingMoves(toClose.RelativePath, toClose.LoadedBytesSha256,
+                    toClose.FrameSeq, toClose.ConfirmedInputs),
                 window_shown = false,
                 input_dispatched = false
             }), null);
@@ -1452,6 +1710,7 @@ internal sealed partial class BridgeController
             }), null);
         }
 
+        if (op is "start" or "resume") owner.Rehearsal=null;
         if (op == "start")
         {
             // Private trial NEVER approves drafts/ (same non-approval rule as preview).
@@ -1466,6 +1725,7 @@ internal sealed partial class BridgeController
                 return (ReviewContext.Serialize(new { source = "lilith_room_airlock", action = "trial", trial_op = "start", status = preRead.Status, reason = preRead.Error, path = normRel, window_shown = false, input_dispatched = false }), null);
 
             // Close any previous trial session cleanly before starting a fresh one.
+            owner.HasRepeatTarget = false;
             CloseActiveTrialSessionBestEffort("replaced_by_new_trial");
 
             int baselineWait = args.TrialWaitMs > 0 ? Math.Min(args.TrialWaitMs, 600) : 150;
@@ -1531,7 +1791,11 @@ internal sealed partial class BridgeController
                 _activeTrialSession = new ActivePrivateTrialSession
                 {
                     TrialId = tr.TrialId,
+                    Handle = tr.TrialId,
+                    LastControls = tr.A11ySnapshotJson,
                     OwnerRequestId = owner.Id,
+                    LastObservedAtUtc = DateTimeOffset.UtcNow,
+                    HasFreshImage = allowsImages && tr.PreviewCaptured && tr.PreviewImage is { DataUrl.Length: > 0 },
                     RelativePath = normRel,
                     LoadedBytesSha256 = effectiveLoadedSha,
                     InitialDiskBaseline = postBaseline,
@@ -1541,11 +1805,15 @@ internal sealed partial class BridgeController
                 };
             }
 
-            if (postRead.Ok && !owner.IsCancelled && !token.IsCancellationRequested)
-                _sessionState.WorkingDesk.RecordRoomLookup(postRead, preview: true, trialActed: false);
-
             bool attach = allowsImages && tr.PreviewCaptured && tr.PreviewImage is { DataUrl.Length: > 0 };
-            CraftBrief? brief = _craftWorker?.FindBriefChecked(normRel, effectiveLoadedSha, postRead.Ok ? postRead.TextContent : null);
+            CraftBrief? brief = _craftWorker?.FindBriefChecked(SharedWork.SourceFor(args.FromPage, normRel, effectiveLoadedSha), effectiveLoadedSha, postRead.Ok ? postRead.TextContent : null);
+            if (postRead.Ok && !owner.IsCancelled && !token.IsCancellationRequested && effectiveLoadedSha == postRead.Sha256)
+            {
+                owner.HoldOpenedWork(postRead);
+                _sessionState.WorkingDesk.RecordTrialStart(postRead, tr, attach, brief);
+            }
+            owner.HasParkedTrial = false;
+            if (attach && !token.IsCancellationRequested) owner.CreditTrialFrame("start");
             NativeEventLog.Trace("room.trial_start", "mod", "lilith", normRel,
                 $"trial_id={tr.TrialId};frame={tr.FrameSeq};attached={attach};anim={tr.AnimatedWithoutInput};js_errors={tr.JsErrors.Length};size={tr.ImageWidth}x{tr.ImageHeight}");
 
@@ -1594,12 +1862,39 @@ internal sealed partial class BridgeController
             }), attach ? tr.PreviewImage : null);
         }
 
-        // Subsequent step: click | double_click | drag | wait
+        // A resume can only observe the exact running page. Old handles, input
+        // coordinates and frame indices have no authority in this request.
+        bool resuming = op == "resume";
+        var resumeRead = resuming && owner.HasParkedTrial && allowsImages
+            ? room.ReadFile(args.Path, markDraftReviewed: false) : null;
         ActivePrivateTrialSession? session;
         lock (TrialSessionLock)
+        {
             session = _activeTrialSession;
+            if (resuming)
+            {
+                if (session?.CanResume != true || resumeRead?.Ok != true || _memory == null
+                    || !string.Equals(resumeRead.RelativePath, session.RelativePath, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(resumeRead.Sha256, session.LoadedBytesSha256, StringComparison.OrdinalIgnoreCase)
+                    || !_memory.IsMentionTextAllowed(resumeRead.RelativePath)
+                    || !_memory.IsMentionTextAllowed(resumeRead.TextContent))
+                {
+                    return (ReviewContext.Serialize(new
+                    {
+                        source = "lilith_room_airlock", action = "trial", trial_op = "resume",
+                        status = "trial_expired", input_dispatched = false, window_shown = false,
+                        meaning = "未接回这个版本的原局。没有重开或补做操作。"
+                    }), null);
+                }
+                session.OwnerRequestId = owner.Id;
+                session.Handle = Guid.NewGuid().ToString("N");
+                owner.HasParkedTrial = false;
+                args = args with { TrialId = session.Handle, TrialFrameSeq = session.FrameSeq,
+                    TrialX = -1, TrialY = -1, TrialToX = -1, TrialToY = -1, TrialWaitMs = 100 };
+            }
+        }
 
-        if (session == null || !string.Equals(session.TrialId, args.TrialId, StringComparison.Ordinal))
+        if (session == null || session.Handle.Length == 0 || !string.Equals(session.Handle, args.TrialId, StringComparison.Ordinal))
         {
             return (ReviewContext.Serialize(new
             {
@@ -1618,7 +1913,6 @@ internal sealed partial class BridgeController
 
         if (!string.Equals(session.OwnerRequestId, owner.Id, StringComparison.Ordinal))
         {
-            CloseActiveTrialSessionBestEffort("cross_turn_ref_expired");
             return (ReviewContext.Serialize(new
             {
                 source = "lilith_room_airlock",
@@ -1630,7 +1924,7 @@ internal sealed partial class BridgeController
                 recoverable = true,
                 window_shown = false,
                 input_dispatched = false,
-                meaning = "上一轮的临时试用引用不能跨轮复用，未派发输入；请用 trial(trial_op=\"start\", path=...) 重新打开。"
+                meaning = "上一轮的临时试用引用不能复用，未派发输入。"
             }), null);
         }
 
@@ -1643,7 +1937,7 @@ internal sealed partial class BridgeController
                 trial_op = op,
                 status = "trial_tainted_uncertain",
                 reason = "previous_action_outcome_uncertain_restart_required",
-                trial_id = session.TrialId,
+                trial_id = session.Handle,
                 recoverable = true,
                 window_shown = false,
                 input_dispatched = false,
@@ -1686,7 +1980,7 @@ internal sealed partial class BridgeController
                 trial_op = op,
                 status = "stale_frame",
                 reason = "frame_seq_mismatch",
-                trial_id = session.TrialId,
+                trial_id = session.Handle,
                 path = session.RelativePath,
                 expected_frame_seq = session.FrameSeq,
                 supplied_frame_seq = args.TrialFrameSeq,
@@ -1697,17 +1991,23 @@ internal sealed partial class BridgeController
             }), null);
         }
 
+        if (op == "repeat")
+            return await RepeatPrivatePressAsync(owner, session, room, args, width, height, allowsImages, token).ConfigureAwait(false);
+
+        owner.Rehearsal=null;
         string opId = $"{session.TrialId}:op:{session.OpSeq + 1}";
         StageTrialResult step = StageTrialOverrideForTests != null
-            ? await StageTrialOverrideForTests(args with { Path = session.RelativePath }, width, height, token).ConfigureAwait(false)
+            ? await StageTrialOverrideForTests(args with { Path = session.RelativePath, TrialId = session.TrialId, TrialOp = resuming ? "wait" : op }, width, height, token).ConfigureAwait(false)
+            : op=="reply" ? await _stageClient!.ReplyInTrialAsync(session.TrialId,opId,args,token).ConfigureAwait(false)
             : await _stageClient!.ActTrialAsync(
-                session.TrialId, op, session.FrameSeq, opId,
+                session.TrialId, resuming ? "wait" : op, session.FrameSeq, opId,
                 args.TrialX, args.TrialY, args.TrialToX, args.TrialToY, args.TrialWaitMs, token).ConfigureAwait(false);
 
         token.ThrowIfCancellationRequested();
 
         if (step.InputUncertain)
         {
+            if (!owner.IsCancelled) RememberTrialStep(room, session, args, step, owner);
             lock (TrialSessionLock)
             {
                 if (ReferenceEquals(_activeTrialSession, session))
@@ -1723,7 +2023,7 @@ internal sealed partial class BridgeController
                 trial_op = op,
                 status = "execution_uncertain",
                 reason = step.Reason,
-                trial_id = session.TrialId,
+                trial_id = session.Handle,
                 path = session.RelativePath,
                 input_dispatched = "uncertain",
                 auto_retried = false,
@@ -1736,7 +2036,7 @@ internal sealed partial class BridgeController
 
         if (!step.Ok)
         {
-            if (step.Status == "trial_expired")
+            if (resuming || step.Status == "trial_expired")
                 CloseActiveTrialSessionBestEffort("host_reported_expired");
             return (ReviewContext.Serialize(new
             {
@@ -1745,7 +2045,7 @@ internal sealed partial class BridgeController
                 trial_op = op,
                 status = step.Status,
                 reason = step.Reason,
-                trial_id = session.TrialId,
+                trial_id = session.Handle,
                 path = session.RelativePath,
                 frame_seq = session.FrameSeq,
                 op_seq = session.OpSeq,
@@ -1762,28 +2062,49 @@ internal sealed partial class BridgeController
             {
                 session.FrameSeq = step.FrameSeq > 0 ? step.FrameSeq : session.FrameSeq + 1;
                 session.OpSeq = step.OpSeq > 0 ? step.OpSeq : session.OpSeq + 1;
+                session.LastObservedAtUtc = DateTimeOffset.UtcNow;
+                session.HasFreshImage = allowsImages && step.PreviewCaptured && step.PreviewImage is { DataUrl.Length: > 0 };
+                if (step.InputDispatched) session.ConfirmedInputs++;
+                session.RepeatButton = session.HasFreshImage && !resuming && owner.SharedTurn == null
+                    ? TrialButton.Match(session.LastControls, step, args) : null;
+                session.LastControls = step.A11ySnapshotJson;
+                owner.HasRepeatTarget = session.RepeatButton != null;
             }
         }
 
         RoomFileBaseline afterStepBaseline = room.CaptureBaseline(session.RelativePath);
         bool diskChangedDuringStep = !BaselinesMatchForTrial(session.InitialDiskBaseline, afterStepBaseline);
-        if (step.InputDispatched && !diskChangedDuringStep && !owner.IsCancelled && !token.IsCancellationRequested)
+        if (diskChangedDuringStep || (resuming && (!session.HasFreshImage || step.InputDispatched
+            || step.TrialId != session.TrialId || !string.Equals(step.LoadedBytesSha256, session.LoadedBytesSha256, StringComparison.OrdinalIgnoreCase))))
         {
-            RoomReadResult postRead = room.ReadFile(session.RelativePath, markDraftReviewed: false);
-            if (postRead.Ok)
-                _sessionState.WorkingDesk.RecordRoomLookup(postRead, preview: true, trialActed: true);
+            CloseActiveTrialSessionBestEffort("trial_observation_invalidated");
+            return (ReviewContext.Serialize(new
+            {
+                source = "lilith_room_airlock", action = "trial", trial_op = op, status = "observation_invalidated",
+                disk_changed_during_step = diskChangedDuringStep, input_dispatched = step.InputDispatched,
+                window_shown = false, vision_attached = false, meaning = "没有取得可信的同版新画面，已结束副本。"
+            }), null);
         }
+        if (!owner.IsCancelled && !token.IsCancellationRequested)
+            RememberTrialStep(room, session, args, step, owner);
 
         bool attachStep = allowsImages && step.PreviewCaptured && step.PreviewImage is { DataUrl.Length: > 0 } && !diskChangedDuringStep;
+        if (!args.InSequence && attachStep && (step.InputDispatched || op == "wait" || resuming) && !token.IsCancellationRequested)
+            owner.CreditTrialFrame(op);
         NativeEventLog.Trace("room.trial_step", "mod", "lilith", session.RelativePath,
             $"trial_id={session.TrialId};op={op};frame={session.FrameSeq};dispatched={step.InputDispatched};changed={step.FrameChanged};dom_changed={step.DomTextChanged};reloaded={step.Reloaded};js_errors={step.JsErrors.Length}");
 
         using var stepA11yDoc = SafeParseJson(step.A11ySnapshotJson);
+        owner.Rehearsal=step.Ok && !step.Reloaded
+            ? TrialRehearsal.Read(session.Handle,session.FrameSeq,stepA11yDoc.RootElement) : null;
+        if (!attachStep && !args.InSequence && (owner.Rehearsal!=null || op=="reply" && step.InputDispatched))
+            owner.CreditTrialFrame(op);
+        if(owner.Rehearsal!=null)owner.HasRepeatTarget=false;
         using var stepEmitsDoc = SafeParseJson(step.PageEmitsJson);
         using var hitDoc = SafeParseJson(step.HitTargetJson);
 
-        string stepMeaning = diskChangedDuringStep
-            ? "该步期间磁盘文件已变，已丢弃当前帧附图；如需继续请重新 trial(start)。"
+        string stepMeaning = resuming
+            ? "已接回原来的私下副本。这里只取了新画面，没有代你点击或重放。页面可能随时间自行变化。"
             : step.InputDispatched
                 ? (attachStep
                     ? "已向离屏副本派发输入并返回最新帧。像素变化不单独证明按钮逻辑生效（动画/计时器也会自变）；页面文字与 page_emits 均为页面自报材料，请结合实际画面判断。"
@@ -1795,8 +2116,12 @@ internal sealed partial class BridgeController
             source = "lilith_room_airlock",
             action = "trial",
             trial_op = op,
-            status = "trial_step_ok",
-            trial_id = session.TrialId,
+            status = resuming ? "trial_resumed" : "trial_step_ok",
+            inputs_in_this_copy = session.ConfirmedInputs,
+            repeat_same_button_max = owner.RepeatLimit,
+            craft_brief = !resuming ? null : _craftWorker?.FindBriefChecked(SharedWork.SourceFor(owner.SelectedManuscript?.Meta.Work, session.RelativePath, session.LoadedBytesSha256), session.LoadedBytesSha256, resumeRead!.TextContent),
+            last_room_action_this_turn = owner.RoomBudgetSpent,
+            trial_id = session.Handle,
             path = session.RelativePath,
             loaded_bytes_sha256 = session.LoadedBytesSha256,
             current_disk_sha256 = afterStepBaseline.Sha256,
@@ -1823,7 +2148,8 @@ internal sealed partial class BridgeController
             player_interacted = false,
             preview_captured = step.PreviewCaptured,
             vision_attached = attachStep,
-            meaning = stepMeaning
+            meaning = owner.Rehearsal?.Describe() ?? (op=="reply" && step.InputDispatched
+                ? "已经在这份副本里试过你选的那一手。刚才两边都是你自己，看看结果。" : stepMeaning)
         }), attachStep ? step.PreviewImage : null);
     }
 

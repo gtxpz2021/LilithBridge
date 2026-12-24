@@ -11,21 +11,46 @@ internal sealed partial class DialogueRequest
     internal ChatHistoryContinuation? ChatHistoryLastPacket {get;set;}
     internal bool ReviewAuxiliaryBudgetAllowed {get;set;}=true;
     internal bool CanStartReviewReconsider=>CanStartReviewRead&&(ReviewBudget?.Reconsiders??ReconsiderCalls)<ReviewContext.MaxReconsiderPerTurn
-        &&RemainingHttpAttempts>2&&ReviewAuxiliaryBudgetAllowed;
-    // Candidate resource limits, measured in complete adapted UTF-8 JSON bytes.
+        &&ReviewHttpLeft>2&&RemainingHttpAttempts>2&&ReviewAuxiliaryBudgetAllowed;
+    // Candidate resource limits, measured in adapted UTF-8 JSON bytes except inline image payloads.
     // These are neither a tokenizer estimate nor a measured cost/quality gain.
     internal const long ChatHistoryMaxRequestBytes=262144;
     internal const long ChatHistoryMaxTotalBytes=786432;
     internal long ChatHistoryReservedBytes {get;private set;}
     internal long ChatHistoryLastRequestBytes {get;private set;}
-    internal bool CanStartReviewRead=>(ReviewBudget?.Calls??ReviewCalls)<ReviewContext.MaxCallsPerTurn
-        &&ReviewBudget?.AllowsNewSteps!=false&&RemainingHttpAttempts>1&&!IsCancelled;
+    // A directory, one opened page and one other reading can coexist in
+    // an ordinary quiet interval. HTTP and material limits are unchanged.
+    internal int ReadLimit => ReviewContext.MaxCallsPerTurn + (PersonalTime && ScopedParticipationRead
+        && SharedTurn == null && ReviewHandoff == null && ReviewBudget == null ? 1 : 0);
+    internal bool CanStartReviewRead=>(ReviewBudget?.Calls??ReviewCalls)<ReadLimit
+        &&ReviewBudget?.AllowsNewSteps!=false&&ReviewHttpLeft>1&&RemainingHttpAttempts>1&&!IsCancelled;
     internal bool ChatHistoryRequestFits(long bytes)=>bytes>=0
         && bytes<=ChatHistoryMaxRequestBytes && ChatHistoryReservedBytes+bytes<=ChatHistoryMaxTotalBytes;
     internal bool ObserveChatHistoryRequestBytes(long bytes)
     {
         if(ChatHistoryBudgetActive&&!ChatHistoryRequestFits(bytes))return false;
         ChatHistoryLastRequestBytes=bytes;ChatHistoryReservedBytes+=bytes;return true;
+    }
+    // Replaying an accepted transcript during actual object work is not
+    // another retrieval. New reads, new snapshots and child requests still
+    // pay the full existing budget. Transport limits and revocation apply
+    // to every outbound packet even if this is a continuation.
+    private (int Calls, int Supplies, int Control, int Snapshots)? _mainReadFootprint;
+    private ReviewSourceSnapshot? _lastReadSnapshot;
+    internal long WorkContinuationTextBytes { get; private set; }
+    internal bool ObserveOutboundMaterial(long bytes, bool main)
+    {
+        var footprint = (ReviewCalls, ReviewSuppliedText.Count, ReviewControlReceipts.Count, ChatHistorySnapshots.Count);
+        var snapshot = ChatHistorySnapshots.LastOrDefault();
+        if (main && bytes >= 0 && (HasObjectInHand || TrialCredits > 0 || ExecutionCredits > 0)
+            && _mainReadFootprint == footprint && ReferenceEquals(_lastReadSnapshot, snapshot))
+        {
+            WorkContinuationTextBytes += bytes;
+            return true;
+        }
+        if (!ObserveChatHistoryRequestBytes(bytes)) return false;
+        if (main) { _mainReadFootprint = footprint; _lastReadSnapshot = snapshot; }
+        return true;
     }
     internal bool ChatHistorySupplyPermitted()=>TryUseChatHistory(()=>true);
     internal bool TryUseChatHistory(Func<bool> use,ReviewSourceSnapshot? additional=null)

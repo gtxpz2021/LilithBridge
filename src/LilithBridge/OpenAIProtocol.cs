@@ -87,7 +87,9 @@ internal static class OpenAIProtocol
                     ["parameters"] = Clone(function["parameters"]), ["strict"] = false });
             }
             request["tools"] = mapped;
-            request["parallel_tool_calls"] = false;
+            request["parallel_tool_calls"] = config.ReadOnlyToolBatchEnabled && kind == "main"
+                && chat["tool_choice"]?.ToString() == "auto" && mapped.Any(t => t?["name"]?.ToString()
+                    is SystemInterventionInspector.ToolName or LilithCode.Name or EncounterTextTool.ToolName or LilithRoomTool.ToolName);
             if (chat["tool_choice"] is JsonValue choice) request["tool_choice"] = Clone(choice);
         }
         return request.ToJsonString();

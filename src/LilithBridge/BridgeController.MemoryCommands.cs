@@ -13,7 +13,8 @@ internal sealed partial class BridgeController
             return false;
         NativeEventLog.Flush();
         string? priorWork = _reflectionWindow.Snapshot.Work?.Request.RequestId;
-        UserMemoryOperationResult? outcome = _memory.TryApplyUserMemoryCommand(input);
+        UserMemoryOperationResult? outcome = _memory.ApplyUserCommand(input,
+            _config.AutonomousMemoryEnabled && _config.MemoryUserWriteEnabled && _config.AutonomousMemoryExtractEveryTurn);
         if (outcome == null)
             return false;
         if (_reflectionPreparation is { } owner
