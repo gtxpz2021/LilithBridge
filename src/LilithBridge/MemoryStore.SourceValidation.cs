@@ -7,28 +7,70 @@ internal sealed partial class MemoryStore
     // exact unchanged file bytes may reuse their immutable parsed projection.
     [ThreadStatic] private static SourceValidationState? _sourceValidation;
 
+    private sealed record RawDigest(string Value);
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, RawDigest> _sourceTextDigests = new();
+
     private sealed class SourceValidationState
     {
         internal readonly MemoryStore Owner;
         internal readonly Dictionary<string, GeneratedReplySnapshot?> Loaded = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, MethodSource[]> SourceLists = new(StringComparer.Ordinal);
         internal readonly Dictionary<GeneratedQualificationKey, GeneratedQualificationMemo> Qualified = new();
-        internal readonly Dictionary<MethodPermissionKey, bool> Methods = new();
+        internal readonly Dictionary<MethodReadKey, MethodReadBatch> MethodReads = new();
         internal readonly List<GeneratedQualificationFrame> Frames = new();
         // Only set when a single archive lookup has two different readers of
         // the same disk snapshot. Each still resolves its own source policy.
         internal GeneratedReplySnapshot[]? CompleteScan;
         internal HashSet<string>? Denied;
+        // Only the pure string comparison of the configured path to this
+        // store's root. Never memoize the result of storage policy checks.
+        internal string? MatchingDataDirectory, MatchingRoot;
         internal long Revision;
         internal SourceValidationState(MemoryStore owner) => Owner = owner;
-        internal void Clear() { Loaded.Clear(); SourceLists.Clear(); Qualified.Clear(); Methods.Clear(); CompleteScan = null; Denied = null; Revision++; }
+
+        // Never cache availability or permissions here. This map is local to
+        // one synchronous read and the exact entry list of its B1 snapshot.
+        internal int VersionMapBuilds; // Cumulative for the lifetime of this synchronous validation.
+        private List<B1Entry>? _entries;
+        private Dictionary<string, B1Entry>? _versions;
+        internal B1Entry? FindB1Version(B1Document doc, string id)
+        {
+            if (_versions == null || !ReferenceEquals(_entries, doc.Entries))
+            {
+                using var building = PreparationTiming.Measure("b1.validation_versions");
+                _versions = doc.Entries.ToDictionary(e => e.Version, StringComparer.Ordinal);
+                _entries = doc.Entries;
+                VersionMapBuilds++;
+            }
+            return _versions.GetValueOrDefault(id);
+        }
+        internal void Clear()
+        {
+            Loaded.Clear(); SourceLists.Clear(); Qualified.Clear(); MethodReads.Clear();
+            CompleteScan = null; Denied = null; MatchingDataDirectory = MatchingRoot = null; _entries = null; _versions = null; Revision++;
+        }
     }
     private sealed record GeneratedQualificationKey(string Key, string Version, string Body,
         object? MentionPolicy, object? NativePolicy, BridgeConfig? Config, string DataRoot);
     private sealed record GeneratedQualificationMemo(GeneratedReplyQualification Result,
         DateTimeOffset? Deadline, int PublicDepth);
-    private readonly record struct MethodPermissionKey(MethodSource Source, string Query, BridgeConfig? Config,
-        object? MentionPolicy, object? NativePolicy);
+    // All callers here use the empty lookup query. A real player query or
+    // a dynamic native grant always goes through its own unshared read.
+    private readonly record struct MethodReadKey(BridgeConfig? Config, int Budget, bool Group, bool Window,
+        MentionReadPolicy? Mention, NativeDialoguePolicy? Native, long Stamp);
+    private sealed class MethodReadBatch
+    {
+        // A cheap bucket for very long permission lists. The entire immutable
+        // record (including hash, revision, purpose and state) still has to match.
+        private sealed class ById : IEqualityComparer<MethodSource>
+        {
+            public bool Equals(MethodSource? left, MethodSource? right) => left == right;
+            public int GetHashCode(MethodSource item) => item.Id?.GetHashCode() ?? 0;
+        }
+        internal readonly Dictionary<MethodSource,bool> Leaves = new(new ById());
+        internal NativeDialoguePolicy? EmptyNative;
+        internal BorrowedB1ReadBasis? Basis;
+    }
     private sealed class GeneratedQualificationFrame
     {
         internal readonly int BasePublicDepth;

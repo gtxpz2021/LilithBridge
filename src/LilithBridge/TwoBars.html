@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="lilith-stage-size" content="820x680">
+<title>窗边的两小节</title>
+<style>
+*{box-sizing:border-box}body{background:#162f35;color:#f2edda;font:15px/1.6 system-ui,sans-serif;margin:0}
+main{width:min(100%,840px);margin:auto;padding:clamp(12px,3vw,28px)}header,nav,.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+h1{font:normal 30px/1.15 serif;letter-spacing:.08em;margin:0 auto 0 0}p{margin:9px 0;color:#b3ced0;font-size:14px}
+button,input,textarea{background:#223e44;border:1px solid #6e9292;color:inherit;border-radius:6px;padding:6px 12px;font:inherit}
+button{cursor:pointer}button:disabled{opacity:.44}button:hover:enabled{border-color:#efc887}
+button[aria-pressed=true],#pass{background:#efc887;color:#172e2c}#listen{background:#b0e2cc;color:#10312d}
+#score{display:grid;grid-template-columns:min-content repeat(16,minmax(0,1fr));gap:clamp(2px,.6vw,6px);align-items:center;margin:16px 0;user-select:none}
+#score button{height:clamp(27px,4.5vw,40px);padding:0;line-height:1;border:0;border-radius:4px;font-family:monospace;background:#325259;color:#c7d3c7}
+#score button:nth-child(17n+10){border-left:2px solid #c6935d}
+#score button[data-v="1"]{background:#9ad9c8;color:#163536}#score button[data-v="2"]{background:#efbe70;color:#432507}
+#score .now{outline:2px solid #fff0d1;outline-offset:1px}#score span{text-align:center;color:#bcd9d4;font:13px monospace}
+#trace{margin-top:8px;overflow-wrap:anywhere;color:#ffe1b5}#joint{margin-top:15px;border-top:1px solid #547074;padding-top:12px}#how,summary{display:block;color:#bad4d0;font-size:14px;margin-top:8px}
+#line,textarea{width:100%;margin:6px 0}#book,#pen,summary{cursor:pointer}#pass[hidden],[hidden]{display:none}
+</style></head><body><main>
+<header><h1>窗边的两小节</h1><button id="listen">听一遍</button><button id="pass" hidden>递给莉莉丝</button></header>
+<p>从左往右，每列半拍。点格子写音，再点一次擦去。上下叠起来就是和弦。</p>
+<nav><button id="soft" aria-pressed="true">轻音</button><button id="loud" aria-pressed="false">重音</button><button id="undo">撤一步</button><button id="clear">清空</button></nav>
+<div id="score" aria-label="两小节音符"></div>
+<div id="joint"></div>
+</main>
+<script>
+/*JOINT_SHEET*/
+(()=>{
+const $=id=>document.getElementById(id),notes=new Uint8Array(128),stack=[],buttons=[];
+const scale=[72,71,69,67,65,64,62,60],names=['C5','B4','A4','G4','F4','E4','D4','C4'];
+let locked=false,touch=1,sound=null,timer=null,refresh=()=>{};
+const label=text=>{const s=document.createElement('span');s.textContent=text;$('score').append(s)};
+label('');for(let x=0;x<16;x++)label(x);
+function commit(a){
+ if(locked)return;
+ if(stack.length===48)stack.shift();stack.push(notes.slice());notes.set(a);paint();
+}
+for(let y=0;y<8;y++){
+ label(names[y]);
+ for(let x=0;x<16;x++){
+  const b=document.createElement('button'),i=y*16+x;
+  b.setAttribute('aria-label',names[y]+' 第 '+x+' 列');
+  b.onclick=()=>{const a=notes.slice();a[i]=a[i]===touch?0:touch;commit(a)};
+  buttons.push(b);$('score').append(b);
+ }
+}
+function paint(){
+ buttons.forEach((b,i)=>{b.disabled=locked;b.dataset.v=notes[i];b.textContent=['·','○','●'][notes[i]]});
+ $('clear').disabled=locked||!notes.some(Boolean);$('undo').disabled=locked||!stack.length;refresh();
+}
+$('soft').onclick=$('loud').onclick=e=>{touch=e.target.id==='soft'?1:2;$('soft').setAttribute('aria-pressed',touch===1);$('loud').setAttribute('aria-pressed',touch===2)};
+$('undo').onclick=()=>{if(stack.length&&!locked){notes.set(stack.pop());paint()}};
+$('clear').onclick=()=>commit(new Uint8Array(128));
+function stop(){clearInterval(timer);timer=null;$('listen').textContent='听一遍';for(const b of buttons)b.classList.remove('now')}
+$('listen').onclick=async()=>{
+ if(timer){stop();return}
+ sound??=new AudioContext();await sound.resume();if(timer)return;
+ let x=0;$('listen').textContent='停下';
+ function step(){
+  if(x===16){stop();return}
+  buttons.forEach((b,i)=>b.classList.toggle('now',i%16===x));
+  for(let y=0;y<8;y++){
+   const n=notes[16*y+x];if(!n)continue;
+   const t=sound.currentTime,g=sound.createGain(),osc=sound.createOscillator();
+   osc.frequency.value=440*2**((scale[y]-69)/12);
+   g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(n*.037,t+.012);g.gain.exponentialRampToValueAtTime(.0001,t+.43);
+   osc.connect(g);g.connect(sound.destination);osc.start(t);osc.stop(t+.45);
+  }x++;
+ }
+ step();timer=setInterval(step,260);
+};
+refresh=jointSheet({name:'窗边的两小节',cells:notes,cols:16,rows:8,colors:['X','P','F'],wire:false,example:'P 0,7 2,5 4,3;F 8,0',
+ rules:'两人同写两小节，左到右每列半拍。同列为和弦，从上到下是 C5 B4 A4 G4 F4 E4 D4 C4。点是空，较上次接笔后改过的格用 -pf 表示空、轻、重。可从空谱起笔、改旧音或接着写。',
+ view:prior=>Array.from({length:8},(_,i)=>names[i]+' '+Array.from(notes.slice(i*16,i*16+16),(v,x)=>(prior&&prior[i*16+x]!==v?'-pf':'.PF')[v]).join('')).join('\n'),
+ sense:'音符状态变化',busy:()=>false,lock:v=>{locked=v;paint()},commit,mode:()=>'0',accept:v=>v==='0'});
+paint();
+})();
+</script></body></html>

@@ -36,7 +36,7 @@ namespace LilithSetup
     public static class WizardCore
     {
         public const bool PreviewChannel = true;
-        public const int InstallerSchema = 21, SupportedConfigSchema = 1;
+        public const int InstallerSchema = 22, SupportedConfigSchema = 1;
         public static ReleaseUpdate CheckUpdate(CancellationToken cancel)
         {
             TrustedDownloads.UsePlatformTls();
@@ -434,7 +434,7 @@ namespace LilithSetup
             if (code.StartsWith("LBWIZ_OFFLINE_FILE_MISSING:")) return "离线包缺少文件：" + code.Substring(code.IndexOf(':') + 1) + "。可补齐离线包，或勾选联网下载后重试。";
             if (code == "LBINSTALL_NEW_DATA_TARGET_UNVERIFIED" || code == "LBINSTALL_DATA_STATE_UNKNOWN")
                 return "无法确认目标插件能完整保留当前资料。已停止切换，请保留资料目录并继续使用能读取它的版本。";
-            if (code == "LBWIZ_IL2CPP_GAME_REQUIRES_V051") return "当前游戏仍是 IL2CPP 版本。v0.5.3-beta 只支持更新后的 Mono 版本：请继续使用 v0.5.1 安装器，或等 Steam 把游戏更新为 Mono 后再运行本安装器。本次没有安装/替换任何文件。";
+            if (code == "LBWIZ_IL2CPP_GAME_REQUIRES_V051") return "当前游戏仍是 IL2CPP 版本。v0.5.4-beta 只支持更新后的 Mono 版本：请继续使用 v0.5.1 安装器，或等 Steam 把游戏更新为 Mono 后再运行本安装器。本次没有安装/替换任何文件。";
             if (code == "LBWIZ_MONO_LOADER_REQUIRES_PLUGIN") return "在 Mono 游戏上加载器迁移与插件安装是一起的：旧插件会被归档到加载器迁移备份，必须同时安装新版插件。请勾选插件（或不要单独切换加载器）。";
             if (code.StartsWith("LBWIZ_MONO_") || code.StartsWith("LBWIZ_LOADER_")) return InstallerCore.Explain(error);
             return InstallerCore.Explain(error) + "\r\n已完成的组件会保留。重新开始会先检查；配置只在最后核验后提交。";

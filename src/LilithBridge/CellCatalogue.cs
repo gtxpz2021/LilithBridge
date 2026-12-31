@@ -13,18 +13,27 @@ internal sealed record CellMethodLead(string command, string note, int examples)
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string[]? accepts { get; init; }
 }
+// Optional word hits for saved programs. Keep them separate from both
+// complete literal matches and suggestions by meaning. The directory
+// conveys neither code, past arguments nor an execution capability.
+internal sealed record CellNameLead(string command, string[] matched, string note, bool had_args, string result);
 internal sealed record CellCatalogue(object[] inputs, object[] results, object[] references,
     object[] set_aside, string[] commands, object[] methods, string query, int offset, int? next_offset, int inputs_total)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CellMethodLead[]? by_purpose { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CellNameLead[]? by_words { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string[]? other_recent_results { get; init; }
 }
 
 internal sealed partial class CellFiles
 {
-    private IEnumerable<FileInfo> VisibleFiles(string sub) => Recent(sub).Where(f => sub == Library
+    private IEnumerable<FileInfo> VisibleFiles(string sub) => Recent(sub)
+        .Where(f=>Aside.Count==0 || !Aside.Contains(sub==Library ? Path.GetFileNameWithoutExtension(f.Name)
+            : (sub==Inbox?"in/":sub==Results?"out/":sub==Reference?"ref/":"shelf/")+f.Name))
+        .Where(f => sub == Library
         ? f.Extension.Equals(".json", StringComparison.OrdinalIgnoreCase) && f.Length <= MaxInputBytes
             && IsLabel(Path.GetFileNameWithoutExtension(f.Name)) && !f.Name.StartsWith("#", StringComparison.Ordinal)
         : IsText(f.Name) && f.Length <= MaxInputBytes || IsPicture(f.Name) && f.Length <= ChatAttachmentLoader.MaxImageFileBytes);
@@ -47,6 +56,12 @@ internal sealed partial class CellFiles
     {
         const int pageSize = 16, window = 128;
         bool Matches(string text) => text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+        // "name purpose format" is not necessarily one filename. Search
+        // only the same authorized window. A saved program need not have a
+        // usage note to be discoverable from its own name.
+        var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var leads = new List<CellNameLead>();
         var inbox = VisibleFiles(Inbox).ToArray();
         FileInfo[] Files(string sub) => (sub == Inbox ? inbox : VisibleFiles(sub))
             .Skip(offset).Take(window + 1).ToArray();
@@ -79,6 +94,14 @@ internal sealed partial class CellFiles
                 }
                 if (!Matches(key) && (origin == null || !Matches(origin.Note)))
                 {
+                    if (words.Length > 1 && prefix.Length == 0 && origin != null && _allowed(query) && _allowed(key))
+                    {
+                        var matched = words.Where(w => w.Length >= 2 && w.Any(char.IsLetterOrDigit)
+                            && (key.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0
+                                || origin.Note.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0)).ToArray();
+                        if (matched.Length > 0)
+                            leads.Add(new(key, matched, origin.Note, origin.ArgumentsDigest.Length > 0, origin.ResultKind));
+                    }
                     // Only the usage note of an otherwise listable method. No
                     // contents of old files, arguments or examples are compared.
                     if (other != null && origin != null && !string.IsNullOrWhiteSpace(origin.Note))
@@ -106,6 +129,8 @@ internal sealed partial class CellFiles
         return new(folders[0].ToArray(), folders[1].ToArray(), folders[2].ToArray(), folders[3].ToArray(),
             commands.ToArray(), methods.ToArray(), query, offset, row < max ? offset + row : null, inbox.Length)
         {
+            by_words = leads.Count == 0 ? null : leads.OrderByDescending(m => m.matched.Length)
+                .ThenByDescending(m => m.matched.Sum(w => w.Length)).Take(3).ToArray(),
             // The title chosen at delivery can differ from what we called it
             // in conversation. Do not pass these off as matching the query.
             other_recent_results = offset == 0 && query.Length > 0 && folders.All(g => g.Count == 0)

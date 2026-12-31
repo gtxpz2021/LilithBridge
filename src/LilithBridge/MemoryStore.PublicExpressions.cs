@@ -57,7 +57,7 @@ internal sealed partial class MemoryStore
     }
     private bool PublicExpressionScopeCurrent(BridgeConfig? config) => config != null && GeneratedConfigAllows(config)
         && config.ExperimentalTemporaryExpressions && DataPaths.Root()==_root
-        && string.Equals(DataPaths.CanonicalPath(config.DataDirectory),DataPaths.CanonicalPath(_root),StringComparison.OrdinalIgnoreCase);
+        && GeneratedDirectoryMatches(config.DataDirectory);
 
     internal GeneratedReplyWriteResult CapturePublicExpression(ApiResult generation,WorkExpression expression,string outcome,
         PublicFinalCheckpoint? progress=null,PublicExpressionSourceFootprint? originalSources=null)
@@ -201,7 +201,7 @@ internal sealed partial class MemoryStore
         var source=metadata.PublicExpression?.Sources??metadata.PublicExpressionFinalSources!.Sources;
         string root=metadata.PublicExpression?.SourceScopeRoot??metadata.PublicExpressionFinalSources!.SourceScopeRoot;
         var config=ConfigStore.PublishedForInitialExperience;
-        if(!PublicExpressionScopeCurrent(config)||root!=_root||!source.Complete||SuppressedExperienceIds().Contains(saved.Key)||_publicExpressionReadStack.Count>=16
+        if(!PublicExpressionScopeCurrent(config)||root!=_root||!source.Complete||(CurrentSourceValidation?.Denied ?? SuppressedExperienceIds()).Contains(saved.Key)||_publicExpressionReadStack.Count>=16
             ||!_publicExpressionReadStack.Add(saved.Key))return false;
         ObserveSourceDepth(_publicExpressionReadStack.Count);
         ObserveSourceDeadline(source.OriginalDeadline);
@@ -234,6 +234,11 @@ internal sealed partial class MemoryStore
 
     internal TemporaryWorkCarry RecoverPublicExpressionCarry(BridgeConfig config,string query,IReadOnlyList<string>? excludedOperations=null,
         IReadOnlyDictionary<string,string>? settled=null,System.Threading.CancellationToken token=default)
+        => RecoverPublicExpressionCarryMeasured(config, query, excludedOperations, settled, token, null);
+
+    internal TemporaryWorkCarry RecoverPublicExpressionCarryMeasured(BridgeConfig config, string query,
+        IReadOnlyList<string>? excludedOperations, IReadOnlyDictionary<string,string>? settled,
+        System.Threading.CancellationToken token, ArchiveRecoveryMeasurement? measurement)
     {
         if(!PublicExpressionScopeCurrent(config)||MemorySemantics.SkipAutomaticRecall(query))return new("",()=>true);
         GeneratedReplySnapshot[] sources;
@@ -243,11 +248,19 @@ internal sealed partial class MemoryStore
             // A single synchronous read of the bounded recovery index. Checking a
             // canonical also checks its exact checkpoint and full source closure.
             // Release both locks and the read memo before projection or delivery.
+            using var wait = PreparationTiming.Measure("recovery.lock_wait");
+            long start = measurement == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
             lock(_experienceLock)
             lock(_generatedRepliesLock)
             {
+                if (measurement != null)
+                    measurement.LockWaitMs = (int)((System.Diagnostics.Stopwatch.GetTimestamp() - start)
+                        * 1000L / System.Diagnostics.Stopwatch.Frequency);
+                wait.Dispose();
+                using var locked = PreparationTiming.Measure("recovery.locked");
                 token.ThrowIfCancellationRequested();
                 using var validation=BeginSourceValidation();
+                int before = CurrentSourceValidation!.VersionMapBuilds;
                 if (!GeneratedConfigAllows(config) || MemorySemantics.DeclinesArchiveRecall(query)) return new("",()=>true);
                 GeneratedReplySnapshot? ReadKey(string key)
                 {
@@ -264,6 +277,8 @@ internal sealed partial class MemoryStore
                         .Where(s=>s!=null).Select(s=>s!).ToArray();
                 // Preserve the original neutral mention scope for the canonical.
                 sources=sources.Where(s=>!HasPublicFinalCanonical(s)).OrderByDescending(s=>s.ReadMetadata.CapturedAtUtc).ToArray();
+                if (measurement != null)
+                    measurement.VersionMapBuilds = CurrentSourceValidation!.VersionMapBuilds - before;
             }
         }
         catch(OperationCanceledException) when (token.IsCancellationRequested) { throw; }

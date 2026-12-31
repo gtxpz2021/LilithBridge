@@ -9,8 +9,8 @@ namespace LilithBridge;
 
 /// <summary>
 /// A recognized question about past player speech, with the original utterances
-/// supplied for source checking. Candidate selection does not prove the claim;
-/// the reply must carry a valid internal citation or express uncertainty.
+/// supplied for source checking. Candidates are possible sources, not
+/// evidence of agreement or of who authored a submitted choice.
 /// </summary>
 internal sealed record ClaimRecallBoundary(bool RequiresSourceCheck, string Claim)
 {
@@ -243,6 +243,32 @@ internal sealed partial class MemoryStore
         && string.Equals(Clean(turn.Text), Clean(quote), StringComparison.Ordinal);
 
     public IReadOnlyList<MemoryTurn> GetExperienceCandidates(string? query, int max, IEnumerable<string>? excludedIds = null, bool previousSession = false, string requestedRole = "", string? acceptedBridgeAnchorId = null, string? scoringQueryOverride = null, Action<IReadOnlyList<MemoryTurn>>? onAnchorSelection = null, Action<IReadOnlyList<MemoryTurn>>? onDirectSelection = null)
+        => GetContextExperiences(null, query, max, excludedIds, previousSession, requestedRole,
+            acceptedBridgeAnchorId, scoringQueryOverride, onAnchorSelection, onDirectSelection);
+
+    internal IReadOnlyList<MemoryTurn> GetContextExperiences(IReadOnlyList<MemoryTurn>? history,
+        string? query, int max, IEnumerable<string>? excludedIds = null, bool previousSession = false,
+        string requestedRole = "", string? acceptedBridgeAnchorId = null, string? scoringQueryOverride = null,
+        Action<IReadOnlyList<MemoryTurn>>? onAnchorSelection = null, Action<IReadOnlyList<MemoryTurn>>? onDirectSelection = null)
+        => SelectContextExperiences(history, query, max, 0, excludedIds, previousSession, requestedRole,
+            acceptedBridgeAnchorId, scoringQueryOverride, onAnchorSelection, onDirectSelection);
+
+    // Only the live conversation reserves seven more units. Callers with
+    // a strict maximum (including tools and offline scoring) retain that cap.
+    internal IReadOnlyList<MemoryTurn> GetDialogueExperiences(IReadOnlyList<MemoryTurn>? history,
+        string? query, IEnumerable<string> excludedIds, bool previousSession,
+        Action<IReadOnlyList<MemoryTurn>>? onAnchorSelection, Action<IReadOnlyList<MemoryTurn>>? onDirectSelection)
+        => SelectContextExperiences(history, query, 9, 7, excludedIds, previousSession, "", null, null,
+            onAnchorSelection, onDirectSelection);
+
+    private IReadOnlyList<MemoryTurn> GetRelationshipAnchors(string query)
+        => SelectContextExperiences(null, query, 6, 0, null, false, "", null, null, null, null, anchorsOnly: true);
+
+    private IReadOnlyList<MemoryTurn> SelectContextExperiences(IReadOnlyList<MemoryTurn>? history,
+        string? query, int max, int followUpReserve, IEnumerable<string>? excludedIds, bool previousSession,
+        string requestedRole, string? acceptedBridgeAnchorId, string? scoringQueryOverride,
+        Action<IReadOnlyList<MemoryTurn>>? onAnchorSelection, Action<IReadOnlyList<MemoryTurn>>? onDirectSelection,
+        bool anchorsOnly = false)
     {
         if (max <= 0 || MemorySemantics.DeclinesArchiveRecall(_nativeDialoguePolicy.Value?.Query ?? query))
             return Array.Empty<MemoryTurn>();
@@ -266,7 +292,9 @@ internal sealed partial class MemoryStore
         for (int i = 0; i < catalog.Units.Count; i++)
         {
             var u = catalog.Units[i];
-            if (!u.SourceSpans.All(t => excluded.Contains(t.EventId))
+            // The first member is always a source span. Only an excluded
+            // first member can require checking the remainder of a reply.
+            if ((!excluded.Contains(u.AnchorEventId) || !u.SourceSpans.All(t => excluded.Contains(t.EventId)))
                 && (!previousSession || u.SessionId != _sessionId)
                 && (relativeRecall != null || requestedSpeaker.Length == 0 || u.Role == requestedSpeaker)
                 && LogicalUnitScopeAllowed(u, recallQuery, discoveryTerms: false))
@@ -275,7 +303,11 @@ internal sealed partial class MemoryStore
                 availableMask[i] = true;
             }
         }
-        var discoverable = available.Where(u => (requestedSpeaker.Length == 0 || u.Role == requestedSpeaker) && LogicalUnitScopeAllowed(u, recallQuery, discoveryTerms: true)
+        bool unrestricted = requestedSpeaker.Length == 0 && recallQuery == null
+            && identifiers.Length == 0 && literalQuotes.Length == 0;
+        var discoverable = unrestricted ? available : available.Where(u =>
+            (requestedSpeaker.Length == 0 || u.Role == requestedSpeaker)
+            && LogicalUnitScopeAllowed(u, recallQuery, discoveryTerms: true)
             && identifiers.All(id => u.Runs.Any(run => MemorySemantics.ContainsRecallIdentifier(run.Text, id)))
             && literalQuotes.All(u.ContainsExact)).ToList();
         // Reuse tokens only within this candidate pass. Ranking and the ordinary
@@ -289,7 +321,7 @@ internal sealed partial class MemoryStore
         // Only measure tokens actually inspected by the query (and later ~20-30 bridge tokens).
         var documentFrequency = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var tokenIndex = catalog.TokenIndex;
-        void EnsureDocumentFrequencies(IEnumerable<string> tokensToMeasure)
+        void EnsureDocumentFrequencies(IEnumerable<string> tokensToMeasure, bool[]? matches = null)
         {
             foreach (string token in tokensToMeasure)
             {
@@ -298,19 +330,32 @@ internal sealed partial class MemoryStore
                 int count = 0;
                 foreach (int idx in indices)
                     if (availableMask[idx])
+                    {
                         count++;
+                        if (matches != null) matches[idx] = true;
+                    }
                 documentFrequency[token] = count;
             }
         }
         double TokenIdf(string word) => Math.Log((available.Count + 1d) / (documentFrequency.GetValueOrDefault(word) + 1d));
         bool pureFillerQuery = !isExactLookup && !emptyScoringQuery && MemorySemantics.IsLowInfoGreetingOrFiller(scoringQuery);
         bool mentionRecallPolicyActive = _mentionReadPolicy.Value?.Rules.Any(r => r.RecallAllowed) == true;
+        // Ordinary direct relevance requires a shared token. Mark its
+        // eligible postings during the existing frequency pass, preserving
+        // catalog order. Pair, spark and follow-up searches still see the
+        // entire eligible set, even when no direct match exists.
+        bool[]? matchingRows = unrestricted && !isExactLookup && !mentionRecallPolicyActive
+            && !pureFillerQuery && !emptyScoringQuery && scoringTokens.Count > 0
+            ? new bool[catalog.Units.Count] : null;
         if (!emptyScoringQuery && scoringTokens.Count > 0 && (!pureFillerQuery || mentionRecallPolicyActive))
-            EnsureDocumentFrequencies(scoringTokens);
+            EnsureDocumentFrequencies(scoringTokens, matchingRows);
         double queryIdfSum = scoringTokens.Count == 0 ? 0d : Math.Max(1e-6, scoringTokens.Sum(TokenIdf));
         var scored = new List<(LogicalDialogueUnit Unit, double Score, double WeightedScore, double RelativeScore, int QuoteMatch, bool ExplicitMention, bool IsFiller)>();
-        foreach (var unit in discoverable)
+        var scoringRows = matchingRows == null ? discoverable : catalog.Units;
+        for (int row = 0; row < scoringRows.Count; row++)
         {
+            if (matchingRows != null && !matchingRows[row]) continue;
+            var unit = scoringRows[row];
             bool explicitMention = mentionRecallPolicyActive && unit.Members.Any(IsExplicitMentionRecall);
             if (pureFillerQuery && !explicitMention)
             {
@@ -516,6 +561,9 @@ internal sealed partial class MemoryStore
                 throw new InvalidOperationException("Bridge rescue requires one gate-rejected eligible anchor with the frozen max=9");
             ranked = ranked.Take(2).Append(anchor).ToList();
         }
+        // Relationship source matching consumes exactly these members.
+        // It never uses the expanded selection or its presentation context.
+        if (anchorsOnly) return ranked.SelectMany(t => t.Members).ToList();
         onAnchorSelection?.Invoke(ranked.SelectMany(t => t.Members).ToList());
         // A source-free question does not authorize unrelated recent records.
         // Reserve every ranked anchor before allocating adjacency/link budget.
@@ -523,22 +571,55 @@ internal sealed partial class MemoryStore
         int directFillCap = reserveSparkSlot ? Math.Max(1, max - 1) : max;
         var ordered = ranked.ToList();
         var selected = new HashSet<string>(ranked.Select(t => t.Key), StringComparer.Ordinal);
+        // Near-duplicate diversity is useful for ranking, but small edits can
+        // matter. Spend at most one ordinary expansion slot on another direct
+        // match. Keep explicit source links, the anchors and the spark budget.
+        var alternate = needDedup && !emptyScoringQuery && !pureFillerQuery && ordered.Count < directFillCap
+            ? AlternateWording(ranked, rawCandidates) : null;
+        bool pairOnly = false;
+        // A pair can jointly explain a weak match even if neither message
+        // passed the single-line threshold. Use ordinary context slots only.
+        // Exact/source-constrained searches and explicit alternate wording
+        // keep their own priorities. Do not promote neighbours to anchors.
+        if (!isExactLookup && !pureFillerQuery && requestedSpeaker.Length == 0 && max >= 6
+            && !MemorySemantics.SkipAutomaticRecall(query) && scoringQueryOverride == null)
+        {
+            var lead = history == null ? null : RepeatedDetail(history, catalog, scoringTokens, discoverable);
+            var pair = ReadTogether(catalog, scoringTokens, discoverable, focus: lead);
+            var context = pair != null ? new[] { pair.First, pair.Second }
+                : lead != null ? new[] { lead } : Array.Empty<LogicalDialogueUnit>();
+            var extra = context.Where(u => !selected.Contains(u.Key)).ToArray();
+            int reserved = alternate != null && !selected.Contains(alternate.Key) && !extra.Contains(alternate) ? 1 : 0;
+            if (ordered.Count + extra.Length + reserved <= directFillCap)
+            {
+                pairOnly = pair != null && ranked.Count == 0;
+                foreach (var unit in extra)
+                    if (selected.Add(unit.Key)) ordered.Add(unit);
+            }
+        }
         foreach (LogicalDialogueUnit anchor in ranked)
         {
             var sameSession = available.Where(t => t.SessionId == anchor.SessionId).OrderBy(t => t.FirstSequence).ToList();
             int at = sameSession.FindIndex(t => t.Key == anchor.Key);
             foreach (int index in new[] { at - 1, at + 1 })
-                if (index >= 0 && index < sameSession.Count && ordered.Count < directFillCap && selected.Add(sameSession[index].Key))
+            {
+                int adjacentCap = alternate != null && !selected.Contains(alternate.Key) ? directFillCap - 1 : directFillCap;
+                if (index >= 0 && index < sameSession.Count && ordered.Count < adjacentCap && selected.Add(sameSession[index].Key))
                     ordered.Add(sameSession[index]);
+            }
             var anchorIds = anchor.Members.Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
             foreach (MemoryTurn current in _autonomous.Where(t => IsActiveLifecycle(t) && t.SourceEventIds.Any(anchorIds.Contains)))
                 foreach (string id in current.SourceEventIds)
                     if (ordered.Count < directFillCap && available.FirstOrDefault(t => t.Members.Any(m => m.EventId == id)) is { } linked && selected.Add(linked.Key)) ordered.Add(linked);
         }
+        if (alternate != null && ordered.Count < directFillCap && selected.Add(alternate.Key))
+            ordered.Add(alternate);
+        LogicalDialogueUnit? sparkUnit = null;
+        LogicalDialogueUnit[] otherReplies = Array.Empty<LogicalDialogueUnit>();
+        int maxBridgeDf = Math.Max(4, available.Count / 14);
         var sparkEventIds = new List<string>();
         if (reserveSparkSlot && ordered.Count < max)
         {
-            int maxBridgeDf = Math.Max(4, available.Count / 14);
             var directKeys = rawCandidates.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
             var anchorSessions = ranked.Select(a => a.SessionId).ToHashSet(StringComparer.Ordinal);
             var bridgeCandidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -585,7 +666,7 @@ internal sealed partial class MemoryStore
                         !anchorSessions.Contains(u.SessionId) ? 1 : 0,
                         !directKeys.Contains(u.Key) ? 1 : 0));
                 }
-                var sparkUnit = bridgeMatches
+                sparkUnit = bridgeMatches
                     .OrderByDescending(x => x.CrossSession)
                     .ThenByDescending(x => x.Novel)
                     .ThenByDescending(x => x.BridgeScore)
@@ -596,6 +677,9 @@ internal sealed partial class MemoryStore
                 {
                     ordered.Add(sparkUnit);
                     sparkEventIds.AddRange(sparkUnit.Members.Select(m => m.EventId));
+                    if (history != null && followUpReserve > 0 && requestedSpeaker.Length == 0)
+                        otherReplies = bridgeMatches.Where(x => x.CrossSession != 0 && x.Unit.Role == "assistant"
+                            && x.Unit != sparkUnit).Select(x => x.Unit).ToArray();
                 }
             }
         }
@@ -614,7 +698,7 @@ internal sealed partial class MemoryStore
         {
             if (!rawCandidateIndex.TryGetValue(unit.Key, out int rawIdx)
                 || unit.Members.Any(m => sparkEventIds.Contains(m.EventId))) continue;
-            if (needDedup && !dedupedKeys.Contains(unit.Key))
+            if (needDedup && unit != alternate && !dedupedKeys.Contains(unit.Key))
             {
                 if (rawIdx < 64)
                 {
@@ -627,9 +711,115 @@ internal sealed partial class MemoryStore
         }
         var direct = directUnits.OrderBy(t => rawCandidateIndex[t.Key]).SelectMany(t => t.Members).ToArray();
         onDirectSelection?.Invoke(direct);
+        var followUp = Array.Empty<LogicalDialogueUnit>();
+        // Only the ordinary player-directed reading may fill spare seats.
+        // Keep the original anchors, alternate wording, spark and direct
+        // ranks exactly as selected; a continuation cannot seed a search.
+        if (history != null && ordered.Count < max + followUpReserve && max >= 3 && !isExactLookup && !pureFillerQuery
+            && requestedSpeaker.Length == 0 && scoringQueryOverride == null && !MemorySemantics.SkipAutomaticRecall(query))
+        {
+            var pivots = ranked.Where(u => u.Role == "user").Select(u => u.Key).ToHashSet(StringComparer.Ordinal);
+            var present = ordered.Select(u => u.Key).ToHashSet(StringComparer.Ordinal);
+            var passage = ordered.Count < max ? ReadThroughReply(catalog, scoringTokens, pivots, present, excluded,
+                i => availableMask[i], max - ordered.Count) : Array.Empty<LogicalDialogueUnit>();
+            ordered.AddRange(passage);
+            if (!previousSession && ordered.Count < max + followUpReserve)
+            {
+                foreach (var part in passage) present.Add(part.Key);
+                followUp = FollowUpCues(history, query, catalog, i => availableMask[i], excluded,
+                    present, max + followUpReserve - ordered.Count);
+                ordered.AddRange(followUp);
+            }
+            // Two jointly selected player lines may enclose one complete
+            // reply, even with no independent hit. Fill only that gap, after
+            // every other choice. It cannot seed a new retrieval or crowd out
+            // an independently found semantic message.
+            if (pairOnly && present.Count == 2 && ordered.Count < max + followUpReserve)
+            {
+                var between = ReadThroughReply(catalog, scoringTokens, pivots, present, excluded,
+                    i => availableMask[i], 1, closePair: true);
+                if (between.Length == 1 && !ordered.Any(u => u.Key == between[0].Key))
+                {
+                    ordered.Add(between[0]);
+                    followUp = followUp.Concat(between).ToArray();
+                }
+            }
+            // A spark arrives after ordinary adjacency was selected. If its
+            // exact input still fits, supply it as context only, never as a
+            // direct hit or a new search seed. Keep the original spark intact.
+            if (followUpReserve > 0 && ordered.Count < max && sparkUnit is { Role: "assistant" }
+                && !excluded.Contains(sparkUnit.SourceEventId)
+                && !ordered.Any(u => u.AnchorEventId == sparkUnit.SourceEventId)
+                && PassageInput(catalog, sparkUnit, excluded, available.Contains) is { } input
+                && input.Members[0] is { RequestKind: "input:direct" or "choice:input", PageReference: null, ResultReference: null })
+            {
+                ordered.Add(input);
+                followUp = followUp.Append(input).ToArray();
+            }
+            // The spark is still free to take a different direction. Among
+            // the same candidates an exchange can independently connect both
+            // speakers: each uses a detail from the other's earlier line.
+            if (otherReplies.Length != 0 && ordered.Count + 2 <= max)
+            {
+                // A short fragment containing "I" or "you" changes its
+                // referent when speakers swap. Don't count it as a shared detail.
+                bool Rare(string word) => documentFrequency.TryGetValue(word, out int df)
+                    && df >= 2 && df <= maxBridgeDf && B1DiscoveryContent(word)
+                    && !(word.Length == 2 && word.Any(c => c is '我' or '你' or '您'));
+                foreach (var first in ranked.Where(IsCuePlayer))
+                {
+                    var answer = ordered.FirstOrDefault(u => selected.Contains(u.Key) && IsPassageReply(first, u));
+                    if (answer == null) continue;
+                    EnsureDocumentFrequencies(answer.MatchingTokens);
+                    // Keep the spark's independent bridge. The return cue
+                    // may also be named by the player in today's question.
+                    var theirs = first.MatchingTokens.Where(w => !scoringTokens.Contains(w)
+                        && Rare(w) && !answer.MatchingTokens.Contains(w)).ToArray();
+                    var ours = answer.MatchingTokens.Where(w => Rare(w) && !first.MatchingTokens.Contains(w)).ToArray();
+                    if (theirs.Length == 0 || ours.Length == 0) continue;
+                    var echo = new List<LogicalDialogueUnit>();
+                    foreach (var reply in otherReplies)
+                    {
+                        if (ordered.Contains(reply) || reply.SessionId == first.SessionId
+                            || !theirs.Any(reply.MatchingTokens.Contains)
+                            || catalog.FindByEvent(reply.SourceEventId) is not { } player
+                            || ordered.Contains(player) || echo.Contains(player) || !ours.Any(player.MatchingTokens.Contains)
+                            || !DirectPair(player, reply)) continue;
+                        echo.Add(player);
+                        echo.Add(reply);
+                        if (ordered.Count + echo.Count > max) break;
+                    }
+                    // Never split a pair or pick a winner among competing readings.
+                    if (echo.Count == 0 || ordered.Count + echo.Count > max || !DirectPair(first, answer)) continue;
+                    ordered.AddRange(echo);
+                    followUp = followUp.Concat(echo).ToArray();
+                    break;
+                }
+                bool DirectPair(LogicalDialogueUnit player, LogicalDialogueUnit reply) =>
+                    player.Members[0] is { RequestKind: "input:direct" or "choice:input", PageReference: null, ResultReference: null }
+                    && !excluded.Contains(player.AnchorEventId)
+                    && PassageInput(catalog, reply, excluded, available.Contains) == player;
+            }
+        }
+        Dictionary<string, string>? queryCues = null;
+        if (history != null && followUpReserve > 0 && requestedSpeaker == "assistant" && requestedRole.Length == 0
+            && !isExactLookup && !pureFillerQuery && scoringQueryOverride == null
+            && !MemorySemantics.SkipAutomaticRecall(query))
+        {
+            queryCues = new(StringComparer.Ordinal);
+            var viaInput = RepliesByQuestion(catalog, query ?? "", excluded, i => availableMask[i],
+                max + followUpReserve - ordered.Count, queryCues);
+            followUp = viaInput.Where(reply => !ordered.Any(u => u.Key == reply.Key)).ToArray();
+            ordered.AddRange(followUp);
+        }
         return new LogicalDialogueSelection(ordered.OrderBy(t => t.Timestamp)
             .ThenBy(t => t.SessionId,StringComparer.Ordinal).ThenBy(t => t.FirstSequence),
-            direct.Select(t => t.EventId), WithNaturalMemoryContext, sparkEventIds);
+            direct.Select(t => t.EventId), WithNaturalMemoryContext, sparkEventIds)
+        {
+            ReplySearchCues = queryCues,
+            FollowUpEventIds = followUp.Length == 0 ? Array.Empty<string>()
+                : followUp.SelectMany(u => u.SourceSpans).Select(s => s.EventId).ToArray()
+        };
     }
 
     // Matching words choose a message; they never trim the other clauses of
@@ -670,12 +860,30 @@ internal sealed partial class MemoryStore
         // Similarity selects candidates, never establishes semantic support.
         // Retain negations, questions and other-speaker references verbatim so
         // the model can distinguish them from the proposition being checked.
-        var candidates = ReadExperiences().Where(t => IsMentionAllowed(t) && t.Role == "user"
-                && t.Origin is "user" or "game" && t.DeliveryState == "received"
-                && Clean(t.Text) != Clean(message) && MemorySemantics.ExtractPlayerClaim(t.Text).Length == 0)
-            .OrderByDescending(t => MemorySemantics.Similarity(t.Text, claim))
-            .ThenByDescending(t => t.Timestamp).Take(12).Select(t => t.Copy()).ToList();
+        var tokens = MemorySemantics.MatchingTokens(claim);
+        var candidates = ReadExperiences().Where(t => !IsLocalManagementInput(t) && IsMentionAllowed(t)
+                && IsNativeSupplyAllowed(t) && t.Role == "user" && t.Origin is "user" or "game"
+                && t.DeliveryState == "received" && UtteranceAttribution.GestureKind(t) == null
+                && Clean(t.Text) != Clean(message))
+            .Select(t => (Turn: t, Score: MemorySemantics.CompareMatchingTokens(ExperienceBodyTokens(t.Text), tokens).Similarity))
+            .Where(x => x.Score > 0 && MemorySemantics.PlayerClaimInSpeech(x.Turn.Text).Length == 0)
+            .OrderByDescending(x => x.Score).ThenByDescending(x => x.Turn.Timestamp)
+            .Take(12).Select(x => x.Turn).ToList();
         return new ClaimRecallBoundary(true, claim) { Sources = candidates.AsReadOnly() };
+    }
+
+    internal bool ClaimSourcesCurrent(ClaimRecallBoundary boundary, string query)
+    {
+        if (boundary.Sources.Count == 0) return true;
+        lock (_experienceLock)
+        {
+            if (!_experienceArchiveEnabled || MemorySemantics.SkipAutomaticRecall(query)) return false;
+            using var mention = BeginMentionRequest(query);
+            var view = GetExperienceValidationView();
+            return boundary.Sources.All(old => view.TryGetUnique(old.EventId, out var current)
+                && IsMentionAllowed(current) && IsNativeSupplyAllowed(current) && !HasReviewRetractionFact(current)
+                && LogicalDialogueCatalog.RawFingerprint(old) == LogicalDialogueCatalog.RawFingerprint(current));
+        }
     }
 
     /// <summary>
@@ -709,7 +917,7 @@ internal sealed partial class MemoryStore
                 // A turn that is itself a claim ("你还记得我说过 X 吗" / "我刚才说过 X 吧")
                 // is not a record of him saying X. Without this, asking twice made the
                 // claim look supported by the earlier question (found 2026-09-20).
-                if (MemorySemantics.ExtractPlayerClaim(turn.Text).Length > 0)
+                if (MemorySemantics.PlayerClaimInSpeech(turn.Text).Length > 0)
                     continue;
                 double score = MemorySemantics.Similarity(turn.Text, claim);
                 if (score > best)
@@ -725,7 +933,7 @@ internal sealed partial class MemoryStore
             }
         }
 
-        Consider(ReadExperiences().Where(t => t.Role == "user"));
+        Consider(ReadExperiences().Where(t => t.Role == "user" && !IsLocalManagementInput(t)));
         Consider(GetUserRequestedMemories(claim, 8));
         return (best, matches);
     }

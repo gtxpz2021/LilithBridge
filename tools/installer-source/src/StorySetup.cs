@@ -19,12 +19,12 @@ namespace LilithSetup {
    bool existing=HasExistingChoice(snapshot.Document);string prior=DataJson.Get(Story(snapshot.Document),"allow_model_data") is bool?(bool)DataJson.Get(Story(snapshot.Document),"allow_model_data")?"允许":"不允许":"未设置";
         return "随包第一作语料：仅文件缺失时新增 "+Path.Combine(data,"private-story/first-game.collection.jsonl")+"。已有同名文件不覆盖。\r\n"+(existing&&!options.SwitchExistingStory?"已有选源或显式禁用，默认保持，不切换；如要本轮改用随包库，请明确勾选切换已有作品资料设置。":"将自动定位随包语料，并开启本地作品资料与按需读取。")+"\r\n"+(options.AllowStoryModelData?"明确允许这份原作资料用于当前模型，仅限作品资料域。":"不新增作品资料外发许可；原作品资料许可状态保持（"+prior+"）。")+"其他资料许可与提供方不因此改变。ChatGPT登录后在“推荐使用设置”一次核对所选对话/记忆/反思及作品片段发送范围和额度；看屏默认开启但只按需取图、截图默认不落盘，旧关闭项保留。";
   }
-  public static string Result(Snapshot snapshot,EditRequest edit){if(!edit.ConfigureStory)return "未选择向导配置随包语料，已有作品资料设置保持。";if(!Applies(snapshot,edit))return "随包文件已核对；已有作品资料选源/开关/许可保持，未按默认选项切换。";return "作品资料路径已配置，本地库已启用并按需读取；无需再手填路径或选库。"+(edit.AllowStoryModelData?"本次仅明确启用作品资料域的模型使用许可；其他总许可与登录不改。":"本次不新增模型使用许可；原作品资料许可保持。")+"ChatGPT由本人游戏内登录，随后点顶部“推荐使用设置”一次知情选择；仅登录不会授权资料发送。旧后台关闭项可用其中“明确开启普通记忆提取与反思工作”；提示需正常重进时照提示操作。";}
+  public static string Result(Snapshot snapshot,EditRequest edit){if(!edit.ConfigureStory)return "未选择向导配置随包语料，已有作品资料设置保持。";if(!Applies(snapshot,edit))return "随包文件已核对；已有作品资料选源/开关/许可保持，未按默认选项切换。";return "作品资料路径已配置，本地库已启用并按需读取；无需再手填路径或选库。"+(edit.AllowStoryModelData?"本次仅明确启用作品资料域的模型使用许可；其他总许可与登录不改。":"本次不新增模型使用许可；原作品资料许可保持。")+"ChatGPT由本人游戏内登录，随后点顶部“推荐使用设置”一次知情选择；仅登录不会授权资料发送。反思可在其中单独开启，提供方后台任务仍按“后台与费用”设置运行。";}
  }
  public static class BuildInfo {
-  public const string Build = "0.1.5.36-v0.5.3-beta.1";
-  public const string ProductHash = "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334";
-  public const string Caption = "LilithBridge · v0.5.3-beta (c07095aa) · 一键安装器 .36";
+  public const string Build = "0.1.5.37-v0.5.4-beta.1";
+  public const string ProductHash = "3f8c282c83c071dab2f641228b8291a385a343e7cf3af7889367e3577a6ea6ea";
+  public const string Caption = "LilithBridge · v0.5.4-beta (3f8c282c) · 一键安装器 .37";
   public static string Feedback(CopyContext context){return "\r\n包构建："+Build+"；包内DLL："+ProductHash+"\r\n本次目标DLL："+context.PluginHash+"\r\n已有日志："+Path.Combine(context.GameRoot,"BepInEx/LogOutput.log")+"；"+Path.Combine(context.DataRoot,"telemetry/v4-native-events.jsonl")+"。反馈请附构建身份、发生时间和最短复现步骤；日志由本人选择，不自动上传，勿公开密钥/认证或整个资料目录。";}
  }
 }

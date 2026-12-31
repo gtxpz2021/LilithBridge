@@ -110,7 +110,13 @@ internal sealed partial class MemoryStore
             using var mention = BeginMentionRequest(permissionQuery, true);
             using var native = BeginNativeDialogueRequest(permissionQuery, true, config);
             var catalog = PreparationTiming.Run("archive.catalog", CurrentLogicalMessageCatalog);
-            var generated = PreparationTiming.Run("archive.generated", () =>
+            var clue = options.Clue == null ? null : catalog.FindByKey(options.Clue.Reference);
+            if (options.Clue != null && (clue == null || clue.VersionFingerprint != options.Clue.Version
+                || !DialogueRequest.CanLocateVisibleArchiveUnit(clue) || !options.Reading
+                || options.Scope != null || options.ExchangeRef != null || options.Cursor.Length != 0
+                || config.ReviewMaxRecords < 1 || query.Length == 0 || !clue.Text.Contains(query, StringComparison.Ordinal)))
+            { reason = "archive_clue_changed"; return null; }
+            var generated = clue != null ? Array.Empty<GeneratedReplySnapshot>() : PreparationTiming.Run("archive.generated", () =>
                 opening?.Replies is { } rows && opening.Stamp == ContextMutationStamp
                     && ReferenceEquals(opening.Published, ConfigStore.PublishedForInitialExperience)
                     && GeneratedConfigAllows(config) && Directory.Exists(GeneratedRepliesDirectory)
@@ -120,9 +126,21 @@ internal sealed partial class MemoryStore
             var hits = semanticValid ? semantic!.Candidates.GroupBy(c => c.EventId, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.OrderByDescending(c => c.Score).ToArray(), StringComparer.Ordinal)
                 : new Dictionary<string, SemanticRecallCandidate[]>(StringComparer.Ordinal);
-            LogicalDialogueUnit? SourceQuestion(string id) => catalog.FindByEvent(id) is { Role: "user" } source
+            // The player input is already in this request. Do not return it
+            // as its own historical evidence. Identical older utterances stay.
+            bool IsCurrent(string id) => options.CurrentInputId.Length > 0 && id == options.CurrentInputId;
+            LogicalDialogueUnit? SourceQuestion(string id) => !IsCurrent(id) && catalog.FindByEvent(id) is { Role: "user" } source
                 && source.SourceSpans.Count == 1 && source.AnchorEventId == id ? source : null;
-            var candidates = catalog.Units.Select(u => new ContextDiscoveryItem(u.Key, u, null, 0, "", SourceQuestion(u.SourceEventId)))
+            // The semantic index sometimes stores only the generated owner.
+            // Reuse its rank solely for a verified identical displayed reply.
+            var mapped = new Dictionary<string, SemanticRecallCandidate>(StringComparer.Ordinal);
+            if (clue != null && semanticValid)
+                foreach (var h in semantic!.Candidates.Where(h => h.Kind == "generated_reply").OrderByDescending(h => h.Score))
+                    if (DisplayedAnswer(catalog, h, permissionQuery) is { } shown)
+                        mapped.TryAdd(shown.Key, h);
+            var candidates = catalog.Units.Where(u => u.Role != "user" || !IsCurrent(u.AnchorEventId))
+                .Where(u => clue == null || u.Key != clue.Key && !options.Clue!.Ancestors.Contains(u.Key))
+                .Select(u => new ContextDiscoveryItem(u.Key, u, null, 0, "", SourceQuestion(u.SourceEventId)))
                 .Concat(generated.Select(g => new ContextDiscoveryItem("generated/" + g.Key, null, g, 0, "", SourceQuestion(g.SourceUserId)))).ToArray();
             if (options.Scope is {} scope)
                 candidates = candidates.Select(item => item with { ScopeMatch = scope.Match(item, _experienceRecordedTimes) })
@@ -130,7 +148,7 @@ internal sealed partial class MemoryStore
             SemanticRecallCandidate? Hit(ContextDiscoveryItem item)
             {
                 string id = item.Unit is { IsMessage: false } u ? u.AnchorEventId : item.Reference;
-                if (!hits.TryGetValue(id, out var matches)) return null;
+                if (!hits.TryGetValue(id, out var matches)) return mapped.GetValueOrDefault(item.Reference);
                 return matches.FirstOrDefault(h => item.Unit is {} unit
                     ? unit.IsMessage ? SemanticMessageCandidateMatches(h, unit) : unit.MatchesRaw(h)
                     : h.Kind == "generated_reply" && h.TextHash == SemanticTextHash(item.Body) && h.Version == item.Version);
@@ -149,7 +167,7 @@ internal sealed partial class MemoryStore
                 ? OrderForReading(terms, catalog, ranked.Select(r => (r.Item, r.Hit, r.Lexical)),
                     semanticValid ? semantic : null)
                 : null;
-            if (order != null && options.ExchangeRef == null && semanticValid)
+            if (order != null && options.ExchangeRef == null && semanticValid && clue == null)
                 AnotherWayIn(options.Initial, permissionQuery, terms, catalog, order);
             var lexRanks = order == null ? ranked.OrderByDescending(r => r.Lexical).ThenBy(r => r.Item.Reference, StringComparer.Ordinal)
                 .Select((r, i) => (r.Item.Reference, Rank: i + 1)).ToDictionary(r => r.Reference, r => r.Rank, StringComparer.Ordinal) : null;
@@ -159,6 +177,34 @@ internal sealed partial class MemoryStore
             var ordered = ranked.OrderByDescending(r => order != null ? order[r.Item.Reference] : 1d / (60 + lexRanks![r.Item.Reference])
                     + (semRanks!.TryGetValue(r.Item.Reference, out int rank) ? 1d / (60 + rank) : 0))
                 .ThenBy(r => r.Item.Reference, StringComparer.Ordinal).ToArray();
+            // Let at most one pair share the opening page with the strongest
+            // individual leads. Both are real, independent rows. Keep their
+            // original identity, any better rank and the complete pageable tail.
+            if (order != null && options.ExchangeRef == null && clue == null && terms.Count > 0 &&
+                !MemorySemantics.IsLowInfoGreetingOrFiller(query))
+            {
+                var people = ranked.Where(r => r.Item.Unit is { Role: "user" }).ToArray();
+                var scores = people.Where(r => r.Hit != null)
+                    .ToDictionary(r => r.Item.Reference, r => r.Hit!.Score, StringComparer.Ordinal);
+                if (ReadTogether(catalog, terms, people.Select(r => r.Item.Unit!), scores) is {} pair)
+                {
+                    bool Member(ContextDiscoveryItem row) => row.Unit == pair.First || row.Unit == pair.Second;
+                    var tail = ordered.Skip(2);
+                    ordered = ordered.Take(2).Concat(tail.Where(row => Member(row.Item)))
+                        .Concat(tail.Where(row => !Member(row.Item))).ToArray();
+                }
+            }
+            // This is one voluntary detour. Give exact details (even a single
+            // character) a place ahead of approximate matches. Keep alternative
+            // origins separate and leave ordinary exhaustive search unchanged.
+            if (clue != null)
+            {
+                bool Exact(ContextDiscoveryItem i) => i.Body.Contains(query, StringComparison.OrdinalIgnoreCase);
+                ordered = ordered.Where(r => Exact(r.Item) || r.Lexical > 0 || r.Hit?.Score >= .45)
+                    .OrderByDescending(r => Exact(r.Item))
+                    .Where(r => DialogueRequest.CanLocateVisibleArchiveUnit(r.Item.Unit!))
+                    .Take(Math.Min(ReviewContext.MaxRecords, config.ReviewMaxRecords)).ToArray();
+            }
             // An exchange lookup returns one scene, not a browseable archive.
             // If an exact clue occurs only in an unshown attempt, do not let
             // a lower-ranked, unrelated scene stand in for it. Keep ordinary
@@ -194,9 +240,11 @@ internal sealed partial class MemoryStore
                 semanticStatus, ordered.Length, start, items.ToArray(),
                 sizeOnly ? measuring : LogicalMessagePacket(items.Where(i => i.Unit != null).Select(i => i.Unit!)
                     .Concat(items.Where(i => i.SourceQuestion != null).Select(i => i.SourceQuestion!))
+                    .Concat(clue == null ? Array.Empty<LogicalDialogueUnit>() : new[] { clue })
                     .DistinctBy(u => u.Key).ToArray(), crossSession: true, writable: false),
-                start + items.Count < ordered.Length ? fingerprint + ":" + (start + items.Count) : "", limit,
-                _experienceReadFailures + _experienceMalformedRecords + catalog.Omissions.Count, options.Scope) { Reading = reading };
+                clue == null && start + items.Count < ordered.Length ? fingerprint + ":" + (start + items.Count) : "", limit,
+                _experienceReadFailures + _experienceMalformedRecords + catalog.Omissions.Count, options.Scope)
+                { Reading = reading, Clue = options.Clue };
             // Measure the complete prospective bounded page: item metadata can
             // change status/cursor/count widths, so a fixed header reserve is not
             // an exact capacity test. Only this <=64KiB page is serialized here,
@@ -212,7 +260,8 @@ internal sealed partial class MemoryStore
             {
                 token.ThrowIfCancellationRequested();
                 var row = ordered[at];
-                int hit = row.Item.ScopeMatch?.Offset ?? DiscoveryHitOffset(row.Item.Body, query, row.Hit);
+                int exactClue = clue == null ? -1 : row.Item.Body.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+                int hit = exactClue >= 0 ? exactClue : row.Item.ScopeMatch?.Offset ?? DiscoveryHitOffset(row.Item.Body, query, row.Hit);
                 var item = DiscoveryExcerpt(row.Item, hit);
                 if (config.InterventionInquiryEnabled && UtteranceAttribution.ProgramOpportunity(item.Unit) is {} opportunity)
                     item = item with { ProgramOpportunity = opportunity };
@@ -282,6 +331,7 @@ internal sealed partial class MemoryStore
         lock (_generatedRepliesLock)
         {
             if (snapshot.Root != _root || snapshot.Session != _sessionId || snapshot.PermissionQuery != permissionQuery
+                || snapshot.FollowingClue && (config.ReviewMaxRecords < 1 || snapshot.Items.Count > config.ReviewMaxRecords)
                 || !LogicalMessageReadAllowed(permissionQuery, config, crossSession: true)) return false;
             using var mention = BeginMentionRequest(permissionQuery, true);
             using var native = BeginNativeDialogueRequest(permissionQuery, true, config);

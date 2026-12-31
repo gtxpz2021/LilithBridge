@@ -94,10 +94,12 @@ internal static class NativeHooks
         }
     }
 
+#if !MONO
     private static readonly object OptionLock = new();
     private static StringOptions? _textOptions;
     private static EntryOptions? _entryOptions;
     private static readonly List<string> ButtonTexts = new();
+#endif
     private static float _snackMenuPoseHoldUntil = -1f;
 
     internal static bool IsSnackMenuPoseHoldActive =>
@@ -228,10 +230,12 @@ internal static class NativeHooks
             ClearSnackMenuPoseHold();
         }
 
+#if !MONO
         private static void Postfix()
         {
             LogRootMenuShown();
         }
+#endif
     }
 
     [HarmonyPatch(typeof(PlayerLineController), nameof(PlayerLineController.ShowMemoPanelMenu))]
@@ -396,13 +400,61 @@ internal static class NativeHooks
         }
     }
 
+#if MONO
+    private static bool IsAiOption(PlayerLineController controller) =>
+        LilithChoiceDirector.IsAiSelection(controller,
+            MonoPrivateFields.Get<Action<int>?>(controller, "_customSelectCallback"));
+
+    // Read the mounted slots, preserving blank positions for click indices. A request
+    // can be deferred or cancelled, and the controller can reorder or trim its entries.
+    private static string[] MountedLabels(PlayerLineController controller)
+    {
+        if (!MonoPrivateFields.Get<bool>(controller, MonoPrivateFields.IsShowing) || IsAiOption(controller))
+            return Array.Empty<string>();
+        var buttons = MonoPrivateFields.Get<List<UnityEngine.UI.Button>?>(controller, MonoPrivateFields.Buttons);
+        var texts = MonoPrivateFields.Get<List<TMPro.TextMeshProUGUI>?>(controller, MonoPrivateFields.Texts);
+        if (buttons == null || texts == null) return Array.Empty<string>();
+        var labels = new string[Math.Min(buttons.Count, texts.Count)];
+        for (int i = 0; i < labels.Length; i++)
+            if (buttons[i] != null && buttons[i].gameObject.activeInHierarchy && texts[i] != null)
+                labels[i] = texts[i].text?.Trim() ?? "";
+        return labels;
+    }
+
+    [HarmonyPatch(typeof(PlayerLineController), "ShowCanvas")]
+    private static class MountedOptionsPatch
+    {
+        private static void Postfix(PlayerLineController __instance)
+        {
+            try
+            {
+                var labels = MountedLabels(__instance).Where(x => !string.IsNullOrWhiteSpace(x)).ToArray();
+                if (labels.Length == 0
+                    || !MonoPrivateFields.TryGet<bool>(__instance, "_isCustomMode", out bool custom)
+                    || !MonoPrivateFields.TryGet<bool>(__instance, "_isEntrySelectMode", out bool entry)) return;
+                if (custom || entry) LogShownOptions("text", labels);
+                else LogRootMenuShown(labels);
+            }
+            catch { /* Observation must not affect the native menu. */ }
+        }
+    }
+
+    // Direct children replace the current page in place, without ShowCanvas.
+    [HarmonyPatch(typeof(PlayerLineController), "TryShowDirectChildren")]
+    private static class DirectChildrenPatch
+    {
+        private static void Postfix(PlayerLineController __instance, bool __result)
+        {
+            if (!__result) return;
+            try { LogShownOptions("text", MountedLabels(__instance)); }
+            catch { /* The native click must still complete. */ }
+        }
+    }
+#else
     [HarmonyPatch(typeof(PlayerLineController), nameof(PlayerLineController.ShowOptions))]
     private static class StringOptionsPatch
     {
-        private static void Prefix(StringOptions options)
-        {
-            SetTextOptions(options);
-        }
+        private static void Prefix(StringOptions options) => SetTextOptions(options);
     }
 
     [HarmonyPatch(typeof(PlayerLineController), nameof(PlayerLineController.ShowEntryOptions))]
@@ -426,23 +478,42 @@ internal static class NativeHooks
     [HarmonyPatch(typeof(PlayerLineController), "SetButtonContents")]
     private static class ButtonContentsPatch
     {
-        private static void Prefix(int showCount, ButtonTextFunc getText)
+        private static void Prefix(PlayerLineController __instance, int showCount, ButtonTextFunc getText)
         {
             SetButtonTexts(showCount, getText);
         }
     }
+#endif
 
     [HarmonyPatch(typeof(PlayerLineController), nameof(PlayerLineController.OnButtonClicked))]
     private static class ButtonClickedPatch
     {
-        private static void Prefix(int index)
+        private static void Prefix(PlayerLineController __instance, int index)
         {
             _choiceEntryId = 0;
             _choiceIndex = -1;
             _choiceText="";
             _choiceActive = false;
-            if (LilithChoiceDirector.IsAiChoiceActiveStatic)
-                return;
+#if MONO
+            try
+            {
+                var labels = MountedLabels(__instance);
+                if (index < 0 || index >= labels.Length || string.IsNullOrWhiteSpace(labels[index])) return;
+                if (!MonoPrivateFields.TryGet<bool>(__instance, "_isCustomMode", out bool custom)) return;
+                if (custom) _choiceIndex = index;
+                else
+                {
+                    var entries = MonoPrivateFields.Get<EntryOptions?>(__instance, "_currentEntries");
+                    if (entries == null || index >= entries.Count || entries[index] == null) return;
+                    _choiceEntryId = entries[index].id;
+                    if (_choiceEntryId <= 0) return;
+                }
+                _choiceText = labels[index];
+                _choiceActive = true;
+            }
+            catch { /* An unreadable slot cannot authorize a handoff. */ }
+#else
+            if (LilithChoiceDirector.IsAiChoiceActiveStatic) return;
             _choiceActive = true;
             try
             {
@@ -467,12 +538,19 @@ internal static class NativeHooks
             }
             catch { _choiceEntryId = 0; _choiceIndex = -1; }
             if(_choiceEntryId>0||_choiceIndex>=0)_choiceText=ResolveSelectedText(index);
+#endif
         }
         private static Exception? Finalizer(Exception? __exception)
         { _choiceEntryId = 0; _choiceIndex = -1; _choiceText=""; _choiceActive = false; return __exception; }
         private static void Postfix(int index)
         {
+            // OnButtonClicked hides the native canvas and clears the callback.
+            // Keep the ownership established before Hide, even if another menu opened.
+#if MONO
+            if (!_choiceActive) return;
+#else
             if (LilithChoiceDirector.IsAiChoiceActiveStatic) return;
+#endif
             if(_choiceText.Length>0)BridgeController.Instance?.OnNativeOptionClick(_choiceText,index);
         }
     }
@@ -594,6 +672,7 @@ internal static class NativeHooks
         }
     }
 
+#if !MONO
     private static void SetTextOptions(StringOptions options)
     {
         lock (OptionLock)
@@ -616,6 +695,7 @@ internal static class NativeHooks
         LogShownOptions("entry", entries);
     }
 
+#endif
     private static void LogShownOptions(string kind, object? options)
     {
         try
@@ -643,6 +723,7 @@ internal static class NativeHooks
         }
     }
 
+#if !MONO
     private static void SetButtonTexts(int showCount, ButtonTextFunc getText)
     {
         var labels = new List<string>();
@@ -668,16 +749,17 @@ internal static class NativeHooks
         }
     }
 
-    private static void LogRootMenuShown()
+#endif
+    private static void LogRootMenuShown(IReadOnlyList<string>? mounted = null)
     {
         try
         {
-            var roots = PlayerLineController.GetMenuEligibleRootEntries();
-            int count = TryGetCount(roots);
+            var roots = mounted == null ? PlayerLineController.GetMenuEligibleRootEntries() : null;
+            int count = mounted?.Count ?? TryGetCount(roots);
             var labels = new List<string>();
             for (int i = 0; i < count; i++)
             {
-                string? label = TryGetEntryText(roots, i);
+                string? label = mounted != null ? mounted[i] : TryGetEntryText(roots, i);
                 if (!string.IsNullOrWhiteSpace(label))
                     labels.Add(label.Trim());
             }
@@ -696,6 +778,7 @@ internal static class NativeHooks
         }
     }
 
+#if !MONO
     private static string ResolveSelectedText(int index)
     {
         try
@@ -734,6 +817,7 @@ internal static class NativeHooks
         return "";
     }
 
+#endif
     private static string? TryGetEntryText(
         object? entries,
         int index)

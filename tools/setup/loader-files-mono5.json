@@ -3,14 +3,14 @@
   "profile": "mono-5-5.4.23.6",
   "runtime": "mono",
   "loader": "BepInEx 5.4.23.6 + Doorstop 4.6.0 (Unity Mono)",
-  "generated_at": "2026-12-24T06:53:44Z",
-  "generated_by": "cn36: v0.5.2-beta loader pins, v0.5.3-beta plugin and prior release identity",
+  "generated_at": "2026-12-31T18:56:25Z",
+  "generated_by": "cn37: unchanged v0.5.3-beta Mono loader, v0.5.4-beta plugin and reviewed migration hashes",
   "payload_root": "payload/mono",
   "plugin": {
     "path": "BepInEx/plugins/LilithBridge.dll",
     "payload": "payload/LilithBridge.dll",
-    "sha256": "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334",
-    "bytes": 7283200
+    "sha256": "3f8c282c83c071dab2f641228b8291a385a343e7cf3af7889367e3577a6ea6ea",
+    "bytes": 8316928
   },
   "marker": {
     "path": "BepInEx/plugins/LilithBridge.data-dir.txt",
@@ -509,6 +509,7 @@
       "9a5c6c8056dcdfafe807824dbb77dcd233a1291ad968e26b213070d406cff674",
       "afd03ea7b66f8ad3b5d2513467803e326c40253f3d742d7f681b2a6e74fd4ca7",
       "bfb40b65f2bfeb2963cb753967e6d6d8cb5fac864896103927c1994c321858e6",
+      "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334",
       "c73a3973c4df32fff90a47d5e980637c2607c435e6fee348e21e54941428643b",
       "caf0be7e84531a1922cf5eb5c300f57434fcbd37286cb1540c4001aab2c80325",
       "d387eff9e0422fd62ff0ce1943e2383293c978fb373d0632c4b8298655e150db",

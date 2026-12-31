@@ -6,7 +6,30 @@ namespace LilithBridge;
 
 // The question lives for one session. It is never part of the experiment's
 // input, the public response record, or the prompts for independent retakes.
-internal sealed record AnswerQuestion(SessionState.PrivateLine Note, string Input, string Request);
+internal sealed record AnswerQuestion(SessionState.PrivateLine Note, string Input, string Request)
+{
+    // Set only on settlement. Never turn a control frame into a dialogue unit.
+    internal string InputVersion { get; init; } = "";
+    internal string ReplyVersion { get; init; } = "";
+    internal ObservationEnd End { get; init; }
+    internal string Emotion { get; init; } = "";
+    internal AnswerConditions? Conditions { get; init; }
+    internal bool HasSpeech => End is ObservationEnd.Displayed or ObservationEnd.Interrupted;
+
+    // Only returned on a private read. An attempted action, displayed text
+    // and the player's attention have different sources of evidence.
+    internal string Handling => Describe(End, Emotion);
+    internal static string Describe(ObservationEnd end, string emotion) => end switch
+    {
+        ObservationEnd.Submitted => $"只向游戏提交了表情 {emotion}，没有发气泡。画面有没有呈现、对方有没有看见，都无法确定。",
+        ObservationEnd.Unconfirmed => $"尝试提交独立表情 {emotion}，程序没有收到提交成功的回执。没有发气泡。",
+        ObservationEnd.NoDisplay => "程序没能完成这次回应，没有可核对的气泡显示记录。",
+        ObservationEnd.Interrupted => "这次回应中断了。这里只列有显示记录的气泡。",
+        _ => "下列气泡有显示记录，无法确定对方是否读过。"
+    };
+}
+
+internal enum ObservationEnd { Displayed, Interrupted, NoDisplay, Submitted, Unconfirmed }
 
 internal sealed partial class DialogueRequest
 {
@@ -27,7 +50,7 @@ internal sealed partial class DialogueRequest
         && ReviewSessionIdentity == ReviewStore.ReviewSessionIdentity && (IsAutonomousImpulse || UserEventId.Length > 0);
     internal bool CanReflectOnReply => !IsAutonomousImpulse && CanInspectInterventions && CanReadAnswerQuestion;
     internal bool CanAskAfterReply => CanWriteFuture && Future == null
-        && LineAtStart?.Value == null && ObservingReply == null && !QuestionSettled
+        && LineAtStart?.Value == null && !QuestionSettled
         && (CanReflectOnReply || IsAutonomousImpulse && ExploredReply && CanReadAnswerQuestion)
         // A speaker-specific history turn can inspect its surroundings without
         // binding the pending question. Do not offer to put a second one there.
@@ -51,21 +74,33 @@ internal sealed partial class DialogueRequest
             catch { /* this optional observation cannot interrupt a conversation */ }
         }
         if (!_offerLookBack || !CanReflectOnReply || !CanStartReviewRead) return "";
-        return "\n[私下] 上一次答话前你给自己留过一个问题。想连同当时的话一起翻看，可用 review_context 的 "
-            + (RequestConfig.ReviewContextSlimSchema ? "scope=back_then" : "mode=read、source_refs=[\"back_then\"]")
-            + "，不填 query。";
+        return "\n[私下] 你给自己留过一个问题。想看看程序当时怎么处理了那次回应，可用 review_context 的 "
+            + (RequestConfig.ReviewContextSlimSchema ? "scope=back_then、ref=after_reply"
+                : "mode=read、source_refs=[\"after_reply\"]") + "。question 写想核对的事，不填 query。";
     }
 
-    internal string? SelfQuestionFor(LogicalDialogueUnit question, LogicalDialogueUnit reply)
+    // The locator is generic. Never insert the question or its result into a tool
+    // definition. A quiet request may locate a previous observation without binding.
+    internal bool CanLocateObservation => CanReadAnswerQuestion
+        && (EarlierQuestion != null || IsAutonomousImpulse && ReviewStore!.HasObservation);
+
+    internal AnswerQuestion? ReadableObservation()
+    {
+        if (!CanReadAnswerQuestion || ObservingReply != null) return null;
+        // Solitude has no ordinary turn on which to bind a previous observation.
+        if (IsAutonomousImpulse) EarlierQuestion ??= ReviewStore!.PeekFinishedQuestion(this);
+        return EarlierQuestion is { } old && ReviewStore!.CanOpenAnswerQuestion(old, this) ? old : null;
+    }
+
+    internal AnswerQuestion? SelfQuestionFor(LogicalDialogueUnit question, LogicalDialogueUnit reply)
     {
         // Only an explicit read of the matching exchange can attach a
         // completed question in solitude. Never bind the next experiment.
-        if (IsAutonomousImpulse && CanReadAnswerQuestion)
-            EarlierQuestion ??= ReviewStore!.PeekFinishedQuestion(this, question.AnchorEventId, reply.RequestId);
-        if (EarlierQuestion is not { } old || question.SessionId != ReviewSessionIdentity
+        if (ReadableObservation() is not { HasSpeech: true } old || old.InputVersion != question.VersionFingerprint
+            || !ReviewStore!.ObservationMatches(old, reply) || question.SessionId != ReviewSessionIdentity
             || reply.SessionId != ReviewSessionIdentity || question.AnchorEventId != old.Input
             || reply.SourceEventId != old.Input || reply.RequestId != old.Request) return null;
-        return SelfQuestionStillValid(old.Note.Text) ? old.Note.Text : null;
+        return old;
     }
 
     internal bool SelfQuestionStillValid(string text) => CanReadAnswerQuestion && EarlierQuestion is { } old
@@ -92,11 +127,15 @@ internal sealed partial class MemoryStore
         lock (_experienceLock) return _nextQuestion == null;
     }
 
-    internal AnswerQuestion? PeekFinishedQuestion(DialogueRequest owner, string input, string request)
+    internal bool HasObservation
+    {
+        get { lock (_experienceLock) return _finishedQuestion != null; }
+    }
+
+    internal AnswerQuestion? PeekFinishedQuestion(DialogueRequest owner)
     {
         lock (_experienceLock)
-            return owner.IsAutonomousImpulse && _finishedQuestion is { } old && old.Input == input
-                && old.Request == request && QuestionReadable(old.Note, owner) ? old : null;
+            return owner.IsAutonomousImpulse && _finishedQuestion is { } old && QuestionReadable(old.Note, owner) ? old : null;
     }
 
     internal bool CanOpenAnswerQuestion(AnswerQuestion old, DialogueRequest owner)
@@ -141,20 +180,38 @@ internal sealed partial class MemoryStore
         {
             var q = units[i];
             if (q.Role != "user" || q.Origin != "user" || q.AnchorEventId == owner.UserEventId) continue;
-            if (q.AnchorEventId != old.Input || q.SessionId != _sessionId || i + 1 >= units.Count) return false;
-            var reply = units[i + 1];
+            if (q.AnchorEventId != old.Input || q.SessionId != _sessionId || q.VersionFingerprint != old.InputVersion) return false;
             var denied = SuppressedExperienceIds();
+            if (!old.HasSpeech)
+                return q.Members.All(t => IsConversationRecord(t) && IsRequestHistoryRecordAllowed(t, denied))
+                    && (i + 1 == units.Count || units[i + 1].AnchorEventId == owner.UserEventId);
+            if (i + 1 >= units.Count) return false;
+            var reply = units[i + 1];
             return reply is { IsMessage: true, HeadKnown: true, HasGaps: false, Role: "assistant", Origin: "model" }
-                && reply.SessionId == _sessionId && reply.RequestId == old.Request && reply.SourceEventId == old.Input
+                && ObservationMatches(old, reply) && reply.SessionId == _sessionId
+                && reply.RequestId == old.Request && reply.SourceEventId == old.Input
                 && reply.FirstSequence == q.LastSequence + 1
                 && q.Members.Concat(reply.Members).All(t => IsConversationRecord(t) && IsRequestHistoryRecordAllowed(t, denied));
         }
         return false;
     }
 
-    internal void FinishAnswerQuestion(DialogueRequest owner, ApiResult result, BridgeConfig live)
+    internal void FinishAnswerQuestion(DialogueRequest owner, ApiResult result, BridgeConfig live) =>
+        SettleAnswerQuestion(owner, result, live, interrupted: false);
+
+    // A failed native submission or a stopped bubble queue can close the
+    // observation privately. Neither can activate a new question.
+    internal void FinishInterruptedObservation(ApiResult result, BridgeConfig live)
     {
-        if (owner.QuestionSettled || result.RequestId != owner.Id || result.SourceUserEventId != owner.UserEventId
+        if (result.DialogueRequest is { IsAutonomousImpulse: false, ObservingReply: not null } owner
+            && result.Response.Outcome == "accepted")
+            SettleAnswerQuestion(owner, result, live, interrupted: true);
+    }
+
+    private void SettleAnswerQuestion(DialogueRequest owner, ApiResult result, BridgeConfig live, bool interrupted)
+    {
+        if (owner.QuestionSettled || result.IsAfterbeat || result.IsLocalFallback || owner.IsCancelled || result.Error.Length != 0
+            || !ReferenceEquals(result.DialogueRequest, owner) || result.RequestId != owner.Id || result.SourceUserEventId != owner.UserEventId
             || owner.ObservingReply == null && owner.StagedLine?.When != DialogueRequest.AfterReply
                 && !(owner.IsAutonomousImpulse && owner.ReadOwnQuestion)) return;
         owner.QuestionSettled = true;
@@ -166,6 +223,8 @@ internal sealed partial class MemoryStore
             {
                 // A private reading can start an observation, never count as its
                 // answer. A completed reading needs no second reminder in chat.
+                ObservationEnd end = ObservationEnd.Displayed;
+                MemoryTurn? shown = null;
                 if (owner.IsAutonomousImpulse)
                 {
                     if (!owner.ExploredReply || !ExchangeReadAllowed("", live, true)
@@ -174,17 +233,40 @@ internal sealed partial class MemoryStore
                     if (owner.ReadOwnQuestion && ReferenceEquals(owner.EarlierQuestion, _finishedQuestion))
                         _offerFinishedQuestion = false;
                 }
-                // No choice dialog, unshown draft or failed delivery is an answer.
-                else if (!_history.Any(t => t.Role == "assistant" && t.Origin == "model" && t.DeliveryState == "delivered"
-                    && t.SourceEventId == owner.UserEventId && HistoryBoundary.TryReplyBubble(t, out var id, out _)
-                    && id == owner.Id)) return;
+                else if (result.StandaloneEmotion.Length > 0 && result.Text.Length == 0 && result.Response.Outcome == "accepted")
+                {
+                    if (interrupted) end = ObservationEnd.Unconfirmed;
+                    else if (owner.SettledWithoutReply && result.DeliveryOutcome == "expression") end = ObservationEnd.Submitted;
+                    else return;
+                }
+                else
+                {
+                    shown = _history.FirstOrDefault(t => t.SessionId == _sessionId && t.Role == "assistant"
+                        && t.Origin == "model" && t.DeliveryState == "delivered"
+                        && t.SourceEventId == owner.UserEventId && HistoryBoundary.TryReplyBubble(t, out var id, out _)
+                        && id == owner.Id);
+                    if (interrupted) end = shown != null ? ObservationEnd.Interrupted : ObservationEnd.NoDisplay;
+                    else if (shown == null || !owner.DeliveryCompleted) return;
+                }
                 if (owner.ObservingReply is { } observed)
                 {
-                    if (!QuestionReadable(observed.Note, owner)) return;
-                    _finishedQuestion = observed;
-                    _offerFinishedQuestion = true;
+                    var catalog = CurrentLogicalMessageCatalog();
+                    var input = catalog.FindByEvent(observed.Input);
+                    var reply = shown == null ? null : catalog.FindByEvent(shown.EventId);
+                    if (input is { Origin: "user", Role: "user" } && input.SessionId == _sessionId
+                        && input.AnchorEventId == observed.Input && QuestionReadable(observed.Note, owner))
+                    {
+                        _finishedQuestion = observed with
+                        {
+                            InputVersion = input.VersionFingerprint, ReplyVersion = reply?.VersionFingerprint ?? "",
+                            End = end, Emotion = result.StandaloneEmotion, Conditions = AnswerConditions.Capture(result)
+                        };
+                        _offerFinishedQuestion = true;
+                    }
                 }
-                else if (owner.StagedLine is { When: DialogueRequest.AfterReply } staged)
+                // She can leave another question without displacing this receipt
+                // until the next observation reaches a terminal outcome.
+                if (!interrupted && owner.StagedLine is { When: DialogueRequest.AfterReply } staged)
                 {
                     var note = staged with { OriginSession = _sessionId, OriginRequest = owner.Id };
                     if (_nextQuestion == null && QuestionReadable(note, owner)) _nextQuestion = note;

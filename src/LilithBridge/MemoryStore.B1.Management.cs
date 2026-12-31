@@ -74,15 +74,11 @@ internal sealed partial class MemoryStore
 
     private static B1ManagementCommand? ParseB1ManagementCommand(string text)
     {
-        string command = NormalizeUserMemoryCommand(text);
-        if (command.EndsWith('?') || command.EndsWith('？')
-            || Regex.IsMatch(command, @"(?:了吗|了么|了没|没有|吗|么)[。！!\s]*$")) return null;
-        var match = Regex.Match(command,
-            @"^(?:请)?(?<verb>收起|撤回|删除)(?:这条|那条)?(?:B1\s*)?(?:判断|解释|观察|问题)[：:\s]*(?<target>.+?)[。！!]?$",
-            RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        if (!SingleLine(text)) return null;
+        var match = Regex.Match(text.Trim(),
+            @"^(?<verb>收起|撤回|删除)(?:B1)?(?:判断|解释|观察|问题)[：:](?<target>[^\r\n]*)\z");
         if (!match.Success) return null;
-        string target = TrimQuoted(match.Groups["target"].Value);
-        if (target.Length < 2) return null;
+        string target = match.Groups["target"].Value.Trim();
         return new(match.Groups["verb"].Value switch
         {
             "收起" => "suppress", "撤回" => "withdraw", _ => "delete"
@@ -98,7 +94,6 @@ internal sealed partial class MemoryStore
         B1ManagementCommand? command = ParseB1ManagementCommand(input.Text);
         if (command == null)
         {
-            if (parsed?.Domain == "utterance") return null;
             if (explicitOnly || parsed == null || parsed.Kind is not ("delete" or "suppress" or "correct")) return null;
             command = new(parsed.Kind, parsed.Target,
                 parsed.Target.StartsWith("b1:", StringComparison.Ordinal));
@@ -108,7 +103,7 @@ internal sealed partial class MemoryStore
             // The user may manage existing B records while automatic B recall
             // is off. This still requires a real received command in history.
             if (!_longTermEnabled || !VerifyUserEvidence(input.EventId, input.Text))
-                return new(false, "source_unavailable", "这次没能可靠地保存操作来源，我还没有改动判断。");
+                return new(false, "source_unavailable", "操作来源未保存，判断未改动。");
             var presence = InspectB1ManagementStorage();
             if (presence == B1ManagementStoragePresence.Uncertain)
                 return new(false, "b1_store_identity_unavailable",
@@ -132,19 +127,17 @@ internal sealed partial class MemoryStore
             if (exactId && command.Kind == "delete" && doc.DeletedVersions.Contains(version!))
                 return new(true, "already_deleted", "这条判断已经删除，没有恢复或新增内容。", command.Target);
             var matches = doc.Entries.Where(e => !doc.DeletedVersions.Contains(e.Version))
-                .Where(e => parsed?.AllMatches != true || NormalizeForCommandMatch(e.Text)
-                    .Contains(NormalizeForCommandMatch(command.Target), StringComparison.Ordinal))
                 .Select(e => (Entry: e, Match: exactId
                     ? e.Version == version ? MemoryCommandMatch.Exact : MemoryCommandMatch.None
-                    : CommandMatchLevel(e.Text, command.Target)))
+                    : CommandMatchLevel(e.Text, command.Target, parsed?.AllMatches == true)))
                 .Where(x => x.Match != MemoryCommandMatch.None).ToList();
             if (matches.Count == 0)
                 return command.ExplicitDomain
-                    ? new(false, "target_not_found", "我没找到对应的保留判断，还没有改动。")
+                    ? new(false, "target_not_found", "未找到对应的保留判断，未改动。")
                     : null;
             if (parsed?.AllMatches == true)
                 return new(false, "b1_bulk_requires_selection",
-                    "还没有改动。这条批量命令也命中了保留判断，请先明确判断的版本或完整原文；我不会只处理其他记录却声称全部完成。",
+                    "批量命令也匹配了保留判断，未执行。请指定判断的版本或完整原文。",
                     Candidates: matches.Count);
             var best = matches.Max(x => x.Match);
             matches = matches.Where(x => x.Match == best).ToList();
@@ -152,7 +145,7 @@ internal sealed partial class MemoryStore
             // A generic request must distinguish B interpretations from raw
             // exchanges even when their text is identical. Do not merge domains.
             List<MemoryCommandCandidate> other = command.ExplicitDomain ? new() :
-                FindCommandCandidates(input, parsed!, strictTarget: command.Kind == "correct", out _);
+                FindCommandCandidates(input, parsed!);
             var otherBest = other.Count == 0 ? MemoryCommandMatch.None : other.Max(c => c.Match);
             if (otherBest > best) return null;
             if (otherBest == best && other.Count > 0)
@@ -160,9 +153,8 @@ internal sealed partial class MemoryStore
                     "这段话同时对应保留判断和原始交流或其他记录，还没有改动。"
                     + "若要只管理判断，请明确说“删除判断：原文”或用 b1:版本号；原始交流会保留。",
                     Match: MatchName(best), Candidates: matches.Count + other.Count);
-            if (matches.Count != 1 || best < MemoryCommandMatch.Normalized)
+            if (matches.Count != 1 || best != MemoryCommandMatch.Exact)
             {
-                _memoryCommandClarificationKind = command.Kind;
                 return new(false, "target_ambiguous",
                     "还没有改动。请写出那条判断的完整原文，或明确写 b1:版本号。"
                     + "可选版本：" + string.Join("、", matches.Take(3).Select(x => "b1:" + x.Entry.Version)),
@@ -170,7 +162,7 @@ internal sealed partial class MemoryStore
             }
             if (command.Kind == "correct")
                 return new(false, "b1_change_requires_relation",
-                    "这条属于保留的解释。请在交流里说明新的限定或替代；我不会把原判断直接改写成过去就这样说过。",
+                    "匹配到保留的解释，未改写原判断。可在交谈中补充新的限定或替代。",
                     "b1:" + matches[0].Entry.Version, Match: MatchName(best), Candidates: 1);
             return ApplyB1Management(input, command, matches[0].Entry)
                 with { Match = MatchName(best), Candidates = 1 };
@@ -241,8 +233,8 @@ internal sealed partial class MemoryStore
                 "判断操作尚未确认，不能声称已经完成。", "b1:" + selected.Version);
         if (command.Kind == "delete") return FinishB1Deletion(input, next, receipt);
         return new(true, "applied", command.Kind == "withdraw"
-            ? "好，这条判断已撤回，不再作为当前依据；原始交流和历史判断仍保留。"
-            : "好，这条判断已收起，不再自动带入对话；原始交流和合法历史仍保留。",
+            ? "判断已撤回，不再作为当前依据。原始交流和历史判断保留。"
+            : "判断已收起，不再自动带入对话。原始交流与可用历史保留。",
             "b1:" + selected.Version, selected.Revision);
     }
 
@@ -291,7 +283,7 @@ internal sealed partial class MemoryStore
         if (!SaveB1(next))
             return new(false, "purge_incomplete",
                 "已停止使用这条判断，但内容清除结果尚未确认。", ids.Count == 1 ? "b1:" + ids.First() : "");
-        return new(true, "applied", "好，指定判断及必须随它清除的派生副本已删除；原始交流保留。",
+        return new(true, "applied", "指定判断及关联的派生副本已删除。原始交流保留。",
             ids.Count == 1 ? "b1:" + ids.First() : "");
     }
 }

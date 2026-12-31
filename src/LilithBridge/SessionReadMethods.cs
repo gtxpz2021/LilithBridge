@@ -35,7 +35,7 @@ internal sealed class MethodCapabilityOwner
         {
             string next = string.Join("|", c.SessionReadMethodsEnabled, c.ReviewContextMode,
                 c.ExperienceArchiveEnabled, c.LongTermMemoryEnabled, c.B1ContinuityEnabled,
-                c.MemoryDerivedWriteEnabled, c.B1CapabilityGeneration, c.DataDirectory);
+                c.MemoryDerivedWriteEnabled, c.B1CapabilityGeneration, c.PreviousSessionOnDemandEnabled, c.DataDirectory);
             if (next != _signature) { _signature = next; _generation++; }
             return _generation;
         }

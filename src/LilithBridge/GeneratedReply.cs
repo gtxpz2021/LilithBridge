@@ -38,6 +38,8 @@ internal sealed class GeneratedReplyMetadata
     public string NetworkIncompleteReason { get; set; } = "";
     public long Revision { get; set; } = 1;
     public string DisplayPlanVersion { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public BubbleTrial.Use? BubbleUse { get; set; }
     public string DisplayMappingState { get; set; } = "no_display_plan_observed";
     public GeneratedReplyPlanChunk[] PlanChunks { get; set; } = Array.Empty<GeneratedReplyPlanChunk>();
     public BubbleWhitespaceOmission[] WhitespaceOmissions { get; set; } = Array.Empty<BubbleWhitespaceOmission>();

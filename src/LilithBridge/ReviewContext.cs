@@ -33,7 +33,13 @@ internal sealed record ReviewMaterialView(string Id, string Speaker, DateTimeOff
 internal sealed record ReviewToolArgs(string Question, string Mode, string Query,
     IReadOnlyList<string> SourceRefs, bool IncludePriorThought, int Offset = 0, string OperationId = "", string RootVersion = "", ChatHistoryReadOptions? HistoryOptions = null, LegacyArchiveQuery? Archive = null,
     LogicalMessageReadOptions? Message = null, ContextDiscoveryOptions? Discovery = null,
-    ExperienceTraversalOptions? Traversal = null, string RevisitId = "", string ThoughtVersion = "", string ThoughtDomain = "reflection");
+    ExperienceTraversalOptions? Traversal = null, string RevisitId = "", string ThoughtVersion = "", string ThoughtDomain = "reflection")
+{
+    internal string? ReplyPlace { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? DayClues { get; init; }
+    internal ReviewCandidateHandle? DreamLink { get; init; }
+}
 
 /// <summary>
 /// Per-turn authorization for the request mode. It is armed only by the visible
@@ -86,6 +92,10 @@ internal static class ReviewContext
         if(operationId.Length>0){modes.Add("take");modes.Add("status");if(!completedResultOnly)modes.Add("stop");}
         return modes.ToArray();
     }
+    private static object DayClueField => new { type = "array", minItems = 1, maxItems = 4,
+        items = new { type = "string", minLength = 1, maxLength = 120 },
+        description = "仅梦和日结。多条原词分别查正文，各看最新一条。与 query、指定记录和翻页分开用。" };
+
     private static Dictionary<string,object> ReviewProperties(string operationId,bool completedResultOnly,
         bool allowNewReads,bool allowReconsider,bool allowArchive,bool receiptOnly)
     {
@@ -114,7 +124,8 @@ internal static class ReviewContext
                 };
         properties["mode"] = new {type="string",@enum=ReviewModes(operationId,allowNewReads,allowReconsider,allowArchive,completedResultOnly),description="read: current-session search or supplied raw source refs. discover: independently search qualified archive dialogue/generated public answers by your own query, regardless of automatic judge selection; returns excerpt candidates and read-only message locators. message: expand a located original across sessions. revisit: inspect the latest retained explicit revisit and its readable thought records. thought: choose reflection (default notes/lessons/readings) or retained_b1 (retained opinion versions), browse then follow the returned exact read locator. history/artifact/archive: existing typed domains. reconsider: optional temporary review note. take/status/stop: existing operation controls."};
         properties["question"] = new {type="string",description="Required self-contained question for read/discover/message/history/artifact/revisit/thought/archive/reconsider. take/status/stop do not require it."};
-        properties["query"] = new {type="string",description="Optional locating/search text. discover uses the installed semantic worker when enabled plus lexical ordering across all qualified available archive candidates. thought uses empty query for time browsing; reflection uses lexical order, retained_b1 uses a literal substring filter in text/scope/conditions and keeps time order. Neither invokes a semantic worker. Other modes retain their existing scopes. Model search text never grants permission or changes the actual current player's source access."};
+        properties["query"] = new {type="string",description="artifact 查梦与日结正文中的连续原句，保留空格。留空按新到旧翻，多条原词另用 clues。discover uses the installed semantic worker when enabled plus lexical ordering across all qualified available archive candidates. thought uses empty query for time browsing; reflection uses lexical order, retained_b1 uses a literal substring filter in text/scope/conditions and keeps time order. Neither invokes a semantic worker. Other modes retain their existing scopes. Model search text never grants permission or changes the actual current player's source access."};
+        if (allowNewReads) properties["clues"] = DayClueField;
         properties["discovery_cursor"] = new {type="string",maxLength=96,description="discover only: unchanged next_cursor from the same query's candidate page. Changed permissions/source versions/order expire it; restart discovery rather than guessing."};
         properties["discovery_contains"] = new {type="string",minLength=1,maxLength=160,description="仅discover，可省略。按一段原词（如名字或对象名称）忽略大小写查找，不作别名推断或同名合并；有时间范围时须同一原记录同时满足。没有原词时只用query；此条件会排除不含原词的材料。"};
         properties["discovery_recorded_after"] = new {type="string",description="仅discover，可省略。记录时间下界，包含边界；完整ISO8601时间须带Z或时区偏移，例如2026-11-10T00:00:00+08:00。不是正文描述的事件日期，不从query自动推断；时间未知的记录不进入指定时间范围。"};
@@ -147,14 +158,15 @@ internal static class ReviewContext
         }
         return properties;
     }
-    public static object ToolDefinition(string operationId = "", bool completedResultOnly = false,bool allowNewReads=true,bool allowReconsider=true,bool allowArchive=false,bool receiptOnly=false) => new
+    public static object ToolDefinition(string operationId = "", bool completedResultOnly = false,bool allowNewReads=true,bool allowReconsider=true,bool allowArchive=false,bool receiptOnly=false,bool afterReply=false) => new
     {
         type = "function",
         function = new
         {
             name = ToolName,
             description = receiptOnly ? "本轮检索已用完。可用 read 和 source_refs=[\"#received\"] 单独展开已定位的原回复一次。" :
-                allowArchive ? "按需要按完整消息查看本会话原话（read）、跨会话读取已定位消息原文（message）、重访关系来路（history）、梦和归拢原件（artifact）、旧档（archive），查看最近明确重访（revisit），或明确请求临时笔记（reconsider）。" : "按需要按完整消息查看本会话原话（read）、跨会话读取已定位消息原文（message）、重访关系来路（history）、梦和归拢原件（artifact），查看最近明确重访（revisit），或明确请求临时笔记（reconsider）。",
+                (allowArchive ? "按需要按完整消息查看本会话原话（read）、跨会话读取已定位消息原文（message）、重访关系来路（history）、梦和归拢原件（artifact）、旧档（archive），查看最近明确重访（revisit），或明确请求临时笔记（reconsider）。" : "按需要按完整消息查看本会话原话（read）、跨会话读取已定位消息原文（message）、重访关系来路（history）、梦和归拢原件（artifact），查看最近明确重访（revisit），或明确请求临时笔记（reconsider）。")
+                + (allowNewReads && afterReply ? "read 用 source_refs=[\"after_reply\"] 和 question 查最近的留问及处理记录。" : ""),
             parameters = new
             {
                 type = "object",
@@ -166,7 +178,7 @@ internal static class ReviewContext
     };
 
     public static object ToolDefinitionSlim(string operationId = "", bool completedResultOnly = false,
-        bool allowNewReads = true, bool allowArchive = false, bool previousConversation = false, bool draftConversation = false, bool receiptOnly = false, bool privatePages = false, bool trail = false, bool hearAgain = false, bool anotherTake = false, bool plainTake = false, bool ownReplies = false)
+        bool allowNewReads = true, bool allowArchive = false, bool previousConversation = false, bool draftConversation = false, bool receiptOnly = false, bool privatePages = false, bool trail = false, bool hearAgain = false, bool anotherTake = false, bool plainTake = false, bool ownReplies = false, bool afterReply = false)
     {
         var scopes = new List<string>();
         if (allowNewReads)
@@ -192,15 +204,16 @@ internal static class ReviewContext
             : "按需回看聊天、桌角纸条、自己的想法与梦境。一次只查一处，等结果回来再决定下一步。";
         string scopeDesc = "recent_chat=本会话原话；"
             + (allowNewReads && previousConversation ? "填 ref=before_window 从当前窗口往前翻一页，query 可按原词定位。previous_session=上次交谈末尾，无需关键词。ref 可填返回的 earlier_ref 往前翻，或 received_ref 查当时生成的原文；" : "")
-            + (allowNewReads && privatePages ? "my_pages 翻自己的留稿和先前压下的猜想。query 可填话题或所留程序的全名。" : "")
-            + (allowNewReads && trail ? "my_trail 追一段想法从哪儿来，后来怎么又想起它，另一次读同一句话时有没有不同的看法。想翻哪件事可填 query。" : "")
+            + (allowNewReads && privatePages ? "my_pages 翻按场合留的页和先前压下的猜想。query 可填话题或所留程序的全名。" : "")
+            + (allowNewReads && trail ? "my_trail 用 query 追想法的来路。ref 填旧话短号查引用，填 b1:… 查原话。两种编号前加 history: 翻这段话进过的回想、旧版、修订和对照。" : "")
             + (allowNewReads && draftConversation ? "draft_context=你留这行旧稿时的原话和其后最近的交谈，无需关键词；" : "")
-            + (allowNewReads && hearAgain ? "back_then 用 query 翻到一回旧话，看当时说出口的和接下来那句，有记录时也能看答话前的情况。也可带 archive_search 的 ref，留空看最近。" : "")
+            + (allowNewReads && hearAgain ? "back_then 用 query 或 archive_search 的 ref 翻一回交谈，留空看最近。可看实际回应、前后原话和当时有记录的引导。" : "")
+            + (allowNewReads && hearAgain && afterReply ? "back_then 用 ref=after_reply 和 question 查最近的留问及处理记录。" : "")
             + (allowNewReads && ownReplies ? ReplySetting.Description : "")
             + (allowNewReads && anotherTake ? "answer_again 用现在的人格底稿私下试接当时那一句。"
                 + (plainTake ? "plain_take 用当前模型，试写时不附人格底稿。二者共用一次额度。" : "")
                 + "另花一次生成，不给历史和后文，结果与旧答并排。" : "")
-            + "archive_search 跨会话找旧话。想看那次交谈，把旁边的短编号填进 ref。my_thoughts 翻反思笔记，填 ref=b1 翻留存的想法，另填 query 按原词查找；day_dreams=梦与日结；papers=桌角纸条(带ref读全文)；"
+            + "archive_search 跨会话找旧话。ref 填原话旁的 #v… 或查到的 #1 看那一轮和可见的关联笔记，编号前加 before: 或 after: 看前后。related:#v… 用这句里的原词（填 query）另找相似往事。my_thoughts 翻反思笔记，ref=b1 按 query 查留存想法，ref=b1:… 看形成材料；day_dreams 翻梦和日结，ref 翻原文，query 找正文中的连续原句（含空格），多条原词另用 clues，留空从最新翻；papers=桌角纸条(带ref读全文)；"
             + (allowArchive ? "legacy_archive=导入旧档；" : "")
             + (operationId.Length > 0 && completedResultOnly
                 ? "continue_last=取回刚完成的回看结果或续页。"
@@ -209,6 +222,11 @@ internal static class ReviewContext
         {
             desc = "本轮检索已用完。已定位的原回复仍可单独展开一次。";
             scopeDesc = "continue_last：ref 填 #received 读当时生成的原文。省略 ref 仍按原规则取回已完成的结果。";
+        }
+        else if (!allowNewReads)
+        {
+            desc = "本轮不再发起新查阅。可以直接回答。";
+            scopeDesc = "continue_last 只沿用上次查阅，取回结果或接着翻页。";
         }
         return new
         {
@@ -224,10 +242,11 @@ internal static class ReviewContext
                     {
                         ["question"] = new { type = "string", description = "这次想核实或回看的具体问题。" },
                         ["scope"] = new { type = "string", @enum = scopes.ToArray(), description = scopeDesc },
+                        ["clues"] = DayClueField,
                         ["query"] = new { type = "string", description = "人名或关键词，想得到再写。跨日找旧话，平常把想问的写进 question 就好。" },
-                        ["ref"] = new { type = "string", description = "可选：上一次目录返回的短编号（如 #1、u:xxx、b1:... 或 message_ref），用于展开正文。" }
+                        ["ref"] = new { type = "string", description = "可选：按回执里的 ref 原样填写（如 #1、u:xxx、b1:... 或 message_ref），可展开正文、查直接来源或读引文。" }
                     },
-                    required = new[] { "question", "scope" },
+                    required = allowNewReads ? new[] { "question", "scope" } : new[] { "scope" },
                     additionalProperties = false
                 }
             }
@@ -251,9 +270,12 @@ internal static class ReviewContext
             if (operation.Length > 0) fields["operation_id"] = new { type = "string", @enum = new[] { operation } };
         }
         return new { type = "function", function = new { name = ToolName,
-            description = "本轮检索已用完。合读时仍可从本轮目录选一条对应的原件展开一次，无需重新查询。",
+            description = slim
+                ? "本轮检索已用完。用 my_thoughts 和目录里的 ref 仍可展开一条原件，沿用查目录时的问题。"
+                : "本轮检索已用完。合读时仍可从本轮目录选一条对应的原件展开一次，无需重新查询。",
             parameters = new { type = "object", properties = fields, additionalProperties = false,
-                required = slim ? new[] { "scope", "question" } : new[] { "mode" } } } };
+                required = !slim ? new[] { "mode" }
+                    : operation.Length > 0 ? new[] { "scope" } : new[] { "scope", "ref" } } } };
     }
 
     public static object StopToolDefinition(string operationId)=>new
@@ -269,7 +291,7 @@ internal static class ReviewContext
     {
         if (slimSchema)
         {
-            return "[本轮回看能力] 想核实过去，可以用 review_context 翻原话、旧想法、纸条或梦和日结。每轮至多查两次。"
+            return "[本轮回看能力] 想核实过去，可以用 review_context 翻原话、旧想法、纸条或梦和日结。通常每轮查两次以内。若菜单给出已定位的续读选项，还可沿线再看一次。"
                 + (previousConversation ? "上次交谈可以按时间往前翻。中断的原回复定位后还能展开一次。" : "")
                 + (allowArchive ? "更早导入的旧档也能查。" : "")
                 + "没找到不等于没发生。目录和摘要只当线索，也不能据此认定对方已经读过。";

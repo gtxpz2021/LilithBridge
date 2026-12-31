@@ -47,11 +47,26 @@ internal sealed partial class DeepSeekClient
         ReviewToolOutcome Scene(ContextDiscoverySnapshot? hits)
         {
             ReviewCandidateHandle? handle = null;
-            if (exchange?.Length > 0 && (!request.TryResolveReviewHandle(exchange, out handle)
+            bool observed = exchange == DialogueRequest.AfterReply;
+            if (!observed && exchange?.Length > 0 && (!request.TryResolveReviewHandle(exchange, out handle)
                 || handle is not {Mode: "discover"}))
                 return ReviewProcess.Empty("unavailable", "no_exchange_on_this_page");
-            var packet = owner.HearAgain(request,config,hits,handle,token, args.Mode == "discover");
+            var packet = observed
+                ? owner.ReadObservedTurn(request, config, token)
+                : owner.HearAgain(request,config,hits,handle,token, args.Mode == "discover");
             if (packet == null) return ReviewProcess.Empty("unavailable", "no_such_exchange");
+            // Offer another direction only on demand, within the existing read
+            // allowance. Reserve here, activate after the visible body is fitted.
+            if (args.Mode == "discover" && config.ReviewContextSlimSchema && request.CanStartReviewRead
+                && packet.Then is { } scene)
+            {
+                string? Reserve(LogicalMessagePage page) => DialogueRequest.CanLocateVisibleArchiveUnit(page.Unit)
+                    ? request.ReserveVisibleArchiveAlias() : null;
+                packet = packet with { Then = scene with
+                {
+                    EarlierAlias = Reserve(packet.Pages[0]), LaterAlias = scene.LiveFollows ? null : Reserve(packet.Pages[^1])
+                }};
+            }
             var sources = new ReviewSourceSnapshot(config,request,owner,args.Question,
                 Array.Empty<MemoryTurn>(),derived,offer,logicalMessage:packet);
             if (!sources.IsPermitted()) return ReviewProcess.Empty("unavailable","source_changed");
@@ -65,13 +80,21 @@ internal sealed partial class DeepSeekClient
         if (request.ReviewBudget is {} operation && operation.Deadline < deadline) deadline = operation.Deadline;
         var (page, reason) = await owner.OpenArchiveAsync(request.ReviewBudget?.Id ?? request.Id,
             request.ReviewCurrentText, query, config,
-            args.Discovery with { Initial = request.UnseenAtFirst }, deadline, token).ConfigureAwait(false);
+            args.Discovery with
+            {
+                Initial = request.UnseenAtFirst,
+                CurrentInputId = !request.IsAutonomousImpulse && exchange == null && args.Discovery is { Reading: true, Scope: null }
+                    ? request.UserEventId : ""
+            }, deadline, token).ConfigureAwait(false);
         if (page == null) return ReviewProcess.Empty("unavailable", reason);
         if (exchange != null) return Scene(page);
         var snapshot = new ReviewSourceSnapshot(config, request, owner, args.Question,
             Array.Empty<MemoryTurn>(), derived, offer, contextDiscovery: page);
         if (!snapshot.IsPermitted()) return ReviewProcess.Empty("unavailable", "discovery_source_changed");
-        if (page.Reading)
+        if (page.FollowingClue)
+            page = page with { ShortRefs = page.Items.Where(i => i.Unit != null && i.Offset == 0 && i.Text == i.Body)
+                .ToDictionary(i => i.Reference, _ => request.ReserveVisibleArchiveAlias(), StringComparer.Ordinal) };
+        else if (page.Reading)
             page = page with { ShortRefs = page.Items.ToDictionary(i => i.Reference,
                 i => request.RegisterReviewHandle("discover", i.Reference, versionFingerprint: i.Version), StringComparer.Ordinal) };
         string body = page.Json;

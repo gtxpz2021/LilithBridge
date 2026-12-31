@@ -8,6 +8,9 @@ internal static class SubmittedMaterialBinding
         RoomDeliverySnapshot? initialRoom = null)
     {
         result.PaperSources = request?.SemanticMaterial?.PaperSourcesForReply(initialSources) ?? initialSources;
+        if (request?.PendingNotes is { Presented: true } notes)
+            result.PaperSources = notes.BindSources(result.PaperSources);
+        if (request != null) result.PaperSources = request.BindPaperReads(result.PaperSources);
         // A present request owns its final target, including an intentional null.
         result.MemoAnnotationTarget = request == null ? initialTarget : request.MemoAnnotationTarget;
         RoomDeliverySnapshot? finalRoom = request?.SemanticMaterial != null

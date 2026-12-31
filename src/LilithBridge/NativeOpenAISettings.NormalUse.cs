@@ -35,14 +35,14 @@ internal sealed partial class NativeOpenAISettings
         var selected = _config;
         string provider = DialogueProviderOptions.Provider(selected);
         var card = SetupCard("NormalUseChoice", welcome ? "You’re using your ChatGPT plan" : "推荐使用设置 · " + provider,
-            "所选对话、历史、记忆、反思及按需检索的作品片段会发给 " + provider + "。\n"
-            + "使用所选认证额度，API 按量计费；不会整库上传。\n"
-            + "为旧配置补齐日用连续性、理解保存和按需回看缺省；已有关闭项、模型与预算保留。\n"
-            + "后台工作缺省开启；ChatGPT 优先 Terra / low，须账户目录可用。\n"
-            + "看屏默认开启，只在本轮需要时取当前屏幕；「对话过程」可关闭。推荐不改变自动截图或主动性设置。\n"
-            + "看屏、理解保存与按需回看也可在「对话过程」随时关闭。\n"
+            "所选对话、历史、记忆、反思和按需作品片段会发给 " + provider + "。\n"
+            + "不会整库上传。后台也会使用额度，API 按量计费。\n"
+            + "补齐连续性、理解保存与回看缺项，保留已关闭项、模型与预算。\n"
+            + "自动截图与主动性不变。ChatGPT 优先选账户可用的 Terra / low。\n"
+            + "看屏默认按需取图，可在「对话过程」关闭看屏、理解保存或按需回看。\n"
             + "可在密钥与隐私、后台与费用、作品资料页关闭许可。\n"
-            + (NormalUseSetup.BackgroundEnabled(selected) ? "当前普通后台工作：开启。" : "后台有关闭项，下方可开启记忆辅助和反思。"));
+            + (selected.ReflectionEnabled ? "反思开关已打开。" : "反思开关已关闭。")
+            + (selected.IsOpenAI && !selected.OpenAIBackgroundEnabled ? "提供方后台任务仍关闭。" : ""));
         Button("UseRecommended", new Vector2(0, -71), new Vector2(430, 40), () =>
         {
             if (welcome) MarkPlanWelcome();
@@ -56,18 +56,23 @@ internal sealed partial class NativeOpenAISettings
             }
             else ApplyNormalUse(selected);
         }, card).text = "知情并采用推荐 · 保留已有关闭项";
-        bool enable = !NormalUseSetup.BackgroundEnabled(selected);
-        Button("ToggleNormalBackground", new Vector2(0, -121), new Vector2(430, 38), () =>
+        bool enable = !selected.ReflectionEnabled;
+        Button("ToggleReflection", new Vector2(-112, -121), new Vector2(204, 38), () =>
         {
             if (welcome) MarkPlanWelcome();
-            CloseChoices(); ApplyNormalUse(selected, background: enable);
-        }, card).text = enable ? "明确开启普通记忆提取与反思工作" : "关闭普通记忆提取与反思工作";
+            CloseChoices(); ApplyNormalUse(selected, reflection: enable);
+        }, card).text = enable ? "开启反思" : "关闭反思";
+        Button("ToggleOrdinaryMemory", new Vector2(112, -121), new Vector2(204, 38), () =>
+        {
+            if (welcome) MarkPlanWelcome();
+            CloseChoices(); ApplyNormalUse(selected, ordinaryMemory: !selected.AutonomousMemoryEnabled);
+        }, card).text = selected.AutonomousMemoryEnabled ? "关闭普通记忆" : "开启普通记忆";
         Button("KeepNormalUse", new Vector2(0, -169), new Vector2(250, 36), () =>
         { if (welcome) MarkPlanWelcome(); CloseChoices(); }, card).text = "保留设置 / 返回";
     }
-    private void ApplyNormalUse(BridgeConfig selected, string? binding = null, string[]? catalog = null, bool? background = null)
+    private void ApplyNormalUse(BridgeConfig selected, string? binding = null, string[]? catalog = null, bool? reflection = null, bool? ordinaryMemory = null)
     {
-        try { var result = ConfigStore.SetNormalUse(selected, binding, catalog, background); Refresh(result.Config); _status.text = result.Notice; }
+        try { var result = ConfigStore.SetNormalUse(selected, binding, catalog, reflection, ordinaryMemory); Refresh(result.Config); _status.text = result.Notice; }
         catch (Exception e) { _status.text = e is InvalidOperationException ? e.Message : "未更改推荐设置，请核对配置；原选择保留。"; }
     }
     private void ProviderChoices()

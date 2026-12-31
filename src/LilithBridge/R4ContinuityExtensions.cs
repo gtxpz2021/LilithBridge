@@ -167,7 +167,8 @@ internal static class PrivateLineSourceGuard
         foreach (var kv in request.ReviewSourceRecords)
         {
             string kind = MemoryStore.PrivateLineTurnKind(kv.Value);
-            string fp = store != null ? store.ComputePrivateLineEntityFingerprint(kind, kv.Value.EventId) : "";
+            string fp = request.ReviewSourceVersions.TryGetValue(kv.Key, out var version) ? version
+                : store?.PrivateLineSuppliedVersion(kind, kv.Value) ?? "";
             Add(kind, kv.Value.EventId, fp);
         }
 
@@ -176,14 +177,19 @@ internal static class PrivateLineSourceGuard
         if (store != null && !string.IsNullOrWhiteSpace(draftText))
         {
             var draftTokens = MemorySemantics.MatchingTokens(draftText);
+            bool MayDependOn(string text) => text.Length > 0 && (draftText.Contains(text, StringComparison.Ordinal)
+                || draftTokens.Count > 0 && MemorySemantics.MatchingTokens(text).Any(draftTokens.Contains));
+            // A search page is an offer, not a claim of reliance. Bind a
+            // possible reuse of a returned excerpt just like automatic supply.
+            foreach (var item in request.DayExcerptsForLine)
+                if (MayDependOn(item.Text)) Add(item.SourceKind, item.Turn.EventId, item.Version);
             foreach (var turn in request.MethodRuntimeSources.Concat(request.B1HostFootprint))
             {
                 if (incomplete) return null;
                 if (string.IsNullOrWhiteSpace(turn.EventId) || string.IsNullOrWhiteSpace(turn.Text)) continue;
-                bool overlaps = draftTokens.Count > 0 && MemorySemantics.MatchingTokens(turn.Text).Any(draftTokens.Contains);
-                if (!overlaps && !draftText.Contains(turn.Text, StringComparison.Ordinal)) continue;
+                if (!MayDependOn(turn.Text)) continue;
                 string kind = MemoryStore.PrivateLineTurnKind(turn);
-                string fp = store.ComputePrivateLineEntityFingerprint(kind, turn.EventId);
+                string fp = store.PrivateLineSuppliedVersion(kind, turn);
                 Add(kind, turn.EventId, fp);
             }
         }
@@ -219,8 +225,27 @@ internal static class PrivateLineSourceGuard
             foreach (var d in sources) Add(d.Kind, d.Id, d.Fingerprint);
         if (outcome.OpenedTrail is { } trail)
             foreach (var d in trail.Evidence) Add(d.Kind, d.Id, d.Fingerprint);
+        if (outcome.DayArtifacts is {} days)
+            foreach (var item in days.Items.Where(i => i.Text.Length > 0))
+            {
+                if (days.Options.Scope == "record") Add(item.SourceKind, item.Turn.EventId, item.Version);
+                else request.DayExcerptsForLine.Add(item);
+            }
+        if (outcome.RevisitRead is {} visit)
+        {
+            foreach (var item in visit.Items.Where(i => i.Text.Length > 0))
+                Add(item.Material.Ref.Kind, item.Turn.EventId, item.Material.VersionFingerprint);
+            if (visit.Purpose != null && visit.Completion is {} receipt)
+                Add("revisit_purpose", receipt.OperationId, MemoryStore.RevisitPurposeFingerprint(receipt));
+        }
         if (outcome.ExperienceTraversal is { } page)
         {
+            if (page.PersonalReading is {} reading)
+            {
+                Add("trail_idea", reading.Note.NoteVersion, reading.Note.Fingerprint);
+                foreach (var t in reading.Other.ActualSourceRecords)
+                    Add("utterance", t.EventId, reading.Other.MemberVersions[t.EventId]);
+            }
             foreach (var t in page.ReadTurns())
                 Add("utterance", t.EventId, page.Graph.LogicalMessages.MemberVersions[t.EventId]);
             foreach (var range in page.Returned)
@@ -351,6 +376,10 @@ internal static class PersistedSelfDraftStore
         public DateTimeOffset? NotBeforeUtc { get; set; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public DateTimeOffset? RetryAfterUtc { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public SessionState.Renewal? Pace { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public DateTimeOffset? OpeningAfterUtc { get; set; }
         public PrivateLineDependency[] Dependencies { get; set; } = Array.Empty<PrivateLineDependency>();
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public PrivateLineDependency? ChosenDraft { get; set; }
@@ -358,109 +387,174 @@ internal static class PersistedSelfDraftStore
 
     internal static string FilePath(string dataRoot) => Path.Combine(dataRoot, FileName);
 
-    internal static bool Save(string dataRoot, SessionState.PrivateLine? line)
+    // One atomic document. Keep v1-v4 for ordinary singletons and v5
+    // for bundles and revisit proofs. A v6 envelope protects timing and
+    // sheet-aware fingerprints from readers that only understand v5.
+    private sealed class Bundle
     {
+        public int Version { get; set; } = 5;
+        public PersistedPayload[] Lines { get; set; } = Array.Empty<PersistedPayload>();
+    }
+
+    private static PersistedPayload Encode(SessionState.PrivateLine line)
+    {
+        bool needsV3 = line.NotBeforeUtc != null || line.RetryAfterUtc != null
+            || line.Dependencies?.Any(d => d.Kind is "encounter_draft" or "draft_clip") == true;
+        return new PersistedPayload
+        {
+            // Older plugins must not silently drop a selection or a source proof.
+            Version = line.ChosenDraft != null ? 4 : needsV3 ? 3 : line.ReflectionBasis == null ? 1 : 2,
+            ChosenDraft = line.ChosenDraft,
+            NotBeforeUtc = line.NotBeforeUtc, RetryAfterUtc = line.RetryAfterUtc, Pace = line.Pace,
+            OpeningAfterUtc = line.OpeningAfterUtc,
+            ReflectionBasis = line.ReflectionBasis, ProposedAct = line.ProposedAct,
+            Text = line.Text,
+            WrittenAt = line.WrittenAt,
+            When = line.When,
+            Origin = line.Origin,
+            OriginSession = line.OriginSession,
+            OriginRequest = line.OriginRequest,
+            WaitForPlayer = line.WaitForPlayer,
+            Dependencies = line.Dependencies ?? Array.Empty<PrivateLineDependency>()
+        };
+    }
+
+    private static SessionState.PrivateLine? Decode(PersistedPayload payload)
+    {
+        if (payload == null || payload.Version is not (1 or 2 or 3 or 4) || string.IsNullOrWhiteSpace(payload.Text)
+            || (payload.Version == 4) != (payload.ChosenDraft != null)
+            || (payload.Version < 3 && (payload.Version == 2) != (payload.ReflectionBasis != null))
+            || payload.RetryAfterUtc is { } retry && (payload.Version < 3 || payload.When != "quiet" || retry <= payload.WrittenAt)
+            || payload.NotBeforeUtc is { } due && (payload.Version < 3 || payload.When != "quiet" || due <= payload.WrittenAt)
+            || payload.OpeningAfterUtc is { } floor && (floor == default || payload.When != "quiet"
+                || payload.NotBeforeUtc == null && payload.RetryAfterUtc == null)
+            || payload.Pace is { } pace && (payload.NotBeforeUtc == null || pace.Count is < 1 or > 5
+                || pace.EarliestUtc == default)
+            || payload.ProposedAct is not ("" or "craft" or "forage")
+            || payload.ProposedAct.Length > 0 && (payload.ReflectionBasis == null || payload.When != "quiet")
+            || payload.Text.Length > (payload.ProposedAct.Length == 0 ? 240 : LilithRoomTool.MaxIdeaChars)
+            || payload.When is not ("next_exchange" or "quiet"))
+            return null;
+        return new SessionState.PrivateLine(payload.Text, payload.WrittenAt, payload.When, payload.Origin ?? "")
+        {
+            ReflectionBasis = payload.ReflectionBasis, ProposedAct = payload.ProposedAct,
+            OriginSession = Guid.TryParseExact(payload.OriginSession, "N", out _) ? payload.OriginSession : "",
+            OriginRequest = Guid.TryParseExact(payload.OriginRequest, "N", out _) ? payload.OriginRequest : "",
+            WaitForPlayer = payload.WaitForPlayer, NotBeforeUtc = payload.NotBeforeUtc, RetryAfterUtc = payload.RetryAfterUtc,
+            Pace = payload.Pace, OpeningAfterUtc = payload.OpeningAfterUtc,
+            ChosenDraft = payload.ChosenDraft,
+            Dependencies = payload.Dependencies ?? Array.Empty<PrivateLineDependency>()
+        };
+    }
+
+    internal static bool Save(string dataRoot, SessionState.PrivateLine? line) =>
+        SaveAll(dataRoot, line == null ? Array.Empty<SessionState.PrivateLine>() : new[] { line });
+
+    internal static bool SaveAll(string dataRoot, SessionState.PrivateLine[] lines)
+    {
+        string path = FilePath(dataRoot);
+        string tmp = path + ".tmp";
         try
         {
-            string path = FilePath(dataRoot);
-            if (line == null)
+            if (lines.Length == 0)
             {
-                if (File.Exists(path)) File.Delete(path);
+                File.Delete(path);
                 return true;
             }
-            if (!PrivateLineSourceGuard.ValidDraftSelection(line)) return false;
+            if (lines.Any(line => !PrivateLineSourceGuard.ValidDraftSelection(line))) return false;
+            var entries = lines.Select(Encode).ToArray();
+            // Even a single receipt-dependent line needs the bundle reader.
+            // Legacy code would treat the unfamiliar source as a deleted note.
+            // With no readable card, never assume the old fingerprint is safe.
+            bool needsV6 = entries.Any(e => e.Pace != null || e.OpeningAfterUtc != null
+                || e.Dependencies.Any(d => d.Kind == "game_card"
+                    && new GameCardBook(dataRoot).Read(d.Id) is not { sheet: null }));
+            bool legacy = !needsV6 && entries.Length == 1 && !entries[0].Dependencies.Any(d => d.Kind == "revisit_purpose");
+            string json = legacy ? JsonSerializer.Serialize(entries[0], DialogueMaterialEnvelope.DataJson)
+                : JsonSerializer.Serialize(new Bundle { Version = needsV6 ? 6 : 5, Lines = entries }, DialogueMaterialEnvelope.DataJson);
             Directory.CreateDirectory(dataRoot);
-            bool needsV3 = line.NotBeforeUtc != null || line.RetryAfterUtc != null
-                || line.Dependencies?.Any(d => d.Kind is "encounter_draft" or "draft_clip") == true;
-            var payload = new PersistedPayload
-            {
-                // Older plugins must not silently drop a selection or a source proof.
-                Version = line.ChosenDraft != null ? 4 : needsV3 ? 3 : line.ReflectionBasis == null ? 1 : 2,
-                ChosenDraft = line.ChosenDraft,
-                NotBeforeUtc = line.NotBeforeUtc, RetryAfterUtc = line.RetryAfterUtc,
-                ReflectionBasis = line.ReflectionBasis, ProposedAct = line.ProposedAct,
-                Text = line.Text,
-                WrittenAt = line.WrittenAt,
-                When = line.When,
-                Origin = line.Origin,
-                OriginSession = line.OriginSession,
-                OriginRequest = line.OriginRequest,
-                WaitForPlayer = line.WaitForPlayer,
-                Dependencies = line.Dependencies ?? Array.Empty<PrivateLineDependency>()
-            };
-            string tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(payload, DialogueMaterialEnvelope.DataJson), Encoding.UTF8);
+            File.WriteAllText(tmp, json, Encoding.UTF8);
             PortCompat.MoveFile(tmp, path, true);
             return true;
         }
         catch
         {
+            try { File.Delete(tmp); } catch { }
             return false;
         }
     }
 
-    internal static SessionState.PrivateLine? LoadValidated(string dataRoot, MemoryStore store, string? roomRootPath = null)
+    // Null means unknown or unreadable. An unsupported file is never treated
+    // as an empty collection that can be overwritten by this session.
+    private static SessionState.PrivateLine[]? ReadAll(string dataRoot)
     {
         try
         {
             string path = FilePath(dataRoot);
-            if (!File.Exists(path)) return null;
-            var payload = JsonSerializer.Deserialize<PersistedPayload>(File.ReadAllText(path, Encoding.UTF8));
-            if (payload == null || payload.Version is not (1 or 2 or 3 or 4) || string.IsNullOrWhiteSpace(payload.Text)
-                || (payload.Version == 4) != (payload.ChosenDraft != null)
-                || (payload.Version < 3 && (payload.Version == 2) != (payload.ReflectionBasis != null))
-                || payload.RetryAfterUtc is { } retry && (payload.Version < 3 || payload.When != "quiet" || retry <= payload.WrittenAt)
-                || payload.NotBeforeUtc is { } due && (payload.Version < 3 || payload.When != "quiet" || due <= payload.WrittenAt)
-                || payload.ProposedAct is not ("" or "craft" or "forage")
-                || payload.ProposedAct.Length > 0 && (payload.ReflectionBasis == null || payload.When != "quiet")
-                || payload.Text.Length > (payload.ProposedAct.Length == 0 ? 240 : LilithRoomTool.MaxIdeaChars)
-                || payload.When is not ("next_exchange" or "quiet"))
-                return null;
-            var line = new SessionState.PrivateLine(payload.Text, payload.WrittenAt, payload.When, payload.Origin ?? "")
+            if (!File.Exists(path)) return Array.Empty<SessionState.PrivateLine>();
+            string json = File.ReadAllText(path, Encoding.UTF8);
+            var first = JsonSerializer.Deserialize<PersistedPayload>(json);
+            if (first == null) return null;
+            var entries = first.Version is 5 or 6 ? JsonSerializer.Deserialize<Bundle>(json)?.Lines : new[] { first };
+            if (entries == null || entries.Length == 0) return null;
+            var result = new List<SessionState.PrivateLine>();
+            foreach (var entry in entries)
             {
-                ReflectionBasis = payload.ReflectionBasis, ProposedAct = payload.ProposedAct,
-                OriginSession = Guid.TryParseExact(payload.OriginSession, "N", out _) ? payload.OriginSession : "",
-                OriginRequest = Guid.TryParseExact(payload.OriginRequest, "N", out _) ? payload.OriginRequest : "",
-                WaitForPlayer = payload.WaitForPlayer, NotBeforeUtc = payload.NotBeforeUtc, RetryAfterUtc = payload.RetryAfterUtc,
-                ChosenDraft = payload.ChosenDraft,
-                Dependencies = payload.Dependencies ?? Array.Empty<PrivateLineDependency>()
-            };
-            var check = PrivateLineSourceGuard.Evaluate(line, store, roomRootPath);
-            if (check.Validity == PrivateLineValidity.PermanentlyInvalidated)
-            {
-                File.Delete(path);
-                return null;
+                if (Decode(entry) is not { } line) return null;
+                result.Add(line);
             }
-            return line;
+            return result.ToArray();
         }
-        catch
-        {
-            return null;
-        }
+        catch { return null; }
     }
 
-    internal static void PurgeForDeletedSources(string dataRoot, HashSet<string> deletedIds, IReadOnlyCollection<string>? deletedQuotes = null)
+    // Do not load/qualify lines here: validation needs the very receipt being
+    // rotated. This view is for proof lifetimes only and cannot supply a body.
+    internal static IEnumerable<PrivateLineDependency> RevisitReferences(string dataRoot) =>
+        (ReadAll(dataRoot) ?? Array.Empty<SessionState.PrivateLine>())
+            .SelectMany(l => l.Dependencies ?? Array.Empty<PrivateLineDependency>())
+            .Where(d => d?.Kind == "revisit_purpose");
+
+    internal static SessionState.PrivateLine[]? LoadLines(string dataRoot, MemoryStore store, string? roomRootPath)
     {
         try
         {
-            string path = FilePath(dataRoot);
-            if (!File.Exists(path)) return;
-            var payload = JsonSerializer.Deserialize<PersistedPayload>(File.ReadAllText(path, Encoding.UTF8));
-            if (payload == null)
-            {
-                File.Delete(path);
-                return;
-            }
-            bool hit = (payload.Origin.Length > 0 && deletedIds.Contains(payload.Origin))
-                || (payload.Dependencies?.Any(d => deletedIds.Contains(d.Id)) == true)
-                || (deletedQuotes != null && deletedQuotes.Any(q => q.Length > 0 && payload.Text.Contains(q, StringComparison.Ordinal)));
-            if (hit)
-                File.Delete(path);
+            var lines = ReadAll(dataRoot);
+            if (lines == null) return null;
+            var kept = lines.Where(line => !(line.When == "quiet" && store.AlreadyDeferred(line.OriginRequest))
+                && PrivateLineSourceGuard.Evaluate(line, store, roomRootPath).Validity
+                    != PrivateLineValidity.PermanentlyInvalidated).ToArray();
+            if (kept.Length != lines.Length) SaveAll(dataRoot, kept);
+            return kept;
         }
-        catch
-        {
-            // Best-effort purge; LoadValidated also re-verifies against suppressed store state.
-        }
+        catch { return null; }
+    }
+
+    internal static SessionState.PrivateLine? LoadValidated(string dataRoot, MemoryStore store, string? roomRootPath = null) =>
+        LoadLines(dataRoot, store, roomRootPath)?.FirstOrDefault();
+
+    internal static bool Withdrawn(SessionState.PrivateLine line, HashSet<string> ids, IReadOnlyCollection<string>? quotes)
+    {
+        var proof = line.ReflectionBasis;
+        return line.Origin.Length > 0 && ids.Contains(line.Origin)
+            || line.Dependencies?.Any(d => ids.Contains(d.Id)) == true
+            || proof?.SceneIds?.Any(ids.Contains) == true
+            || proof?.B1Refs?.Any(b => ids.Contains(b.Version)) == true
+            || proof?.Records?.Any(r => ids.Contains(r.EventId) || r.SourceEventIds?.Any(ids.Contains) == true
+                || r.Dependencies?.Any(d => ids.Contains(d.EventId)) == true) == true
+            || quotes?.Any(q => q.Length > 0 && line.Text.Contains(q, StringComparison.Ordinal)) == true;
+    }
+
+    internal static bool PurgeForDeletedSources(string dataRoot, HashSet<string> deletedIds,
+        IReadOnlyCollection<string>? deletedQuotes = null)
+    {
+        // A crash may have left a previous snapshot just before atomic rename.
+        string tmp = FilePath(dataRoot) + ".tmp";
+        if (File.Exists(tmp)) File.Delete(tmp);
+        var lines = ReadAll(dataRoot);
+        if (lines == null) return false;
+        var kept = lines.Where(line => !Withdrawn(line, deletedIds, deletedQuotes)).ToArray();
+        return kept.Length == lines.Length || SaveAll(dataRoot, kept);
     }
 }
 
@@ -494,6 +588,8 @@ internal sealed record EncounterDraftVersionMeta(
     public SharedWork? Work { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ModelReceipt? StoredBy { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EditionWritingTurn? WritingTurn { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? OpenedAtUtc { get; init; }
     // A private line can depend on one exact edition. Never persist its title
@@ -621,35 +717,41 @@ internal sealed partial class SealedEncounterWorkspace
         }
     }
 
-    internal string BuildUnexpandedNoticeLine()
+    internal string BuildUnexpandedNoticeLine(DialogueRequest owner)
     {
-        try { return DescribeIncomingAndOpened(); }
+        try { return DescribeIncomingAndOpened(owner); }
         catch { return "[来稿目录与打开记录暂不可用]"; }
     }
 
-    // The automatic notice covers player activity only. The full draft
-    // catalogue remains available through an explicit list_state request.
-    private string DescribeIncomingAndOpened()
+    // Check the request policy outside the workspace lock. Reading a title
+    // here must not open any manuscript body.
+    private string DescribeIncomingAndOpened(DialogueRequest owner)
     {
-        lock (_gate)
+        LedgerDoc doc;
+        lock (_gate) doc = LoadLedgerUnsafe();
+        if (!doc.SealedItems.Any(s => !s.Opened) && !doc.DraftVersions.Any(v => v.OpenedAtUtc != null)) return "";
+        if (owner.ReviewStore is not { } memory) return "";
+        using var scope = memory.ForWorkIn(owner);
+        var unopened = doc.SealedItems.Where(s => !s.Opened && memory.IsMentionTextAllowed(s.Name)).ToArray();
+        var sb = new StringBuilder();
+        foreach (var item in unopened.TakeLast(6))
         {
-            var doc = LoadLedgerUnsafe();
-            var unopened = doc.SealedItems.Where(s => !s.Opened).ToArray();
-            var sb = new StringBuilder();
-            foreach (var item in unopened.TakeLast(6))
-            {
-                string state = item.Deferred ? "已暂搁未拆" : "未展开正文";
-                sb.AppendLine($"[未展开来稿] 名称：{item.Name}（编号 {item.SealedId}，共 {item.CharCount} 字，{state}；程序尚未向你披露正文，可按需用 encounter_text 拆读、先另写一份短稿、暂放或直接在对话中商量做法）");
-            }
-            var opened = doc.DraftVersions.Where(v => !v.Discarded && v.SharedAtUtc != null && v.OpenedAtUtc != null)
-                .OrderByDescending(v => v.OpenedAtUtc).FirstOrDefault();
-            if (opened?.OpenedAtUtc is { } at && DateTimeOffset.UtcNow - at is { TotalMinutes: >= 0 and < 20 })
+            string state = item.Deferred ? "已暂搁未拆" : "未展开正文";
+            sb.AppendLine($"[未展开来稿] 名称：{item.Name}（编号 {item.SealedId}，共 {item.CharCount} 字，{state}；程序尚未向你披露正文，可按需用 encounter_text 拆读、先另写一份短稿、暂放或直接在对话中商量做法）");
+        }
+        var opened = doc.DraftVersions.Where(v => !v.Discarded && v.SharedAtUtc != null && v.OpenedAtUtc != null)
+            .OrderByDescending(v => v.OpenedAtUtc).FirstOrDefault();
+        if (opened?.OpenedAtUtc is { } at && DateTimeOffset.UtcNow - at is { TotalMinutes: >= 0 and < 20 })
+        {
+            // The latest opening is a fact about that edition only. If hidden,
+            // do not bring a different, older opening to the foreground.
+            if (memory.IsMentionTextAllowed(opened.Name))
                 sb.AppendLine("[对方最近打开过的稿页，无法判断读到哪里] " + ReviewContext.Serialize(
                     new { title = opened.Name, revision = opened.Revision, opened = at.ToLocalTime().ToString("O") }));
-            if (unopened.Length > 6)
-                sb.AppendLine("[这里仅列最近的条目，完整目录可用 encounter_text list_state 查阅]");
-            return sb.ToString().TrimEnd();
         }
+        if (unopened.Length > 6)
+            sb.AppendLine("[这里仅列最近的条目，完整目录可用 encounter_text list_state 查阅]");
+        return sb.ToString().TrimEnd();
     }
 
     internal (bool Ok, string Status, string Reason, EncounterDraftVersionMeta? Meta) WriteDraft(
@@ -658,11 +760,16 @@ internal sealed partial class SealedEncounterWorkspace
 
     internal (bool Ok, string Status, string Reason, EncounterDraftVersionMeta? Meta) WriteEdition(
         string name, string content, DateTimeOffset? atUtc, string? occasion, DraftWebClipping? clipping, SharedWork? work,
-        ModelReceipt? storedBy = null, DialogueRequest? author = null)
+        ModelReceipt? storedBy = null, DialogueRequest? author = null, EncounterDraftVersionMeta? expected = null)
     {
         string slug = SafeFileSlug(name);
         if (slug.Length == 0 || string.IsNullOrWhiteSpace(content) || content.Length > 16000)
             return (false, "failed", "invalid_name_or_content", null);
+        // Resolve the input before taking the ledger lock. Archive readers
+        // acquire the memory lock first, then the manuscript lock.
+        var writing = occasion == "dialogue" && work == null && author != null
+            && ReferenceEquals(author.EncounterWorkspace, this)
+            ? author.ReviewStore?.CaptureEditionWritingTurn(author) : null;
         lock (_gate)
         {
             if (SimulateWriteFailureForTests)
@@ -671,6 +778,11 @@ internal sealed partial class SealedEncounterWorkspace
             {
                 Directory.CreateDirectory(DraftsDir);
                 var doc = LoadLedgerUnsafe();
+                // Check and advance under the same ledger lock. A parallel save cannot
+                // silently move a continuation onto another head.
+                if (expected != null && (ReadDraft(name, null) is not { } head
+                    || head.Meta.SourceKey != expected.SourceKey || head.Meta.Sha256 != expected.Sha256))
+                    return (false, "not_executed", "edition_changed", null);
                 int nextRev = doc.DraftVersions.Where(d => string.Equals(d.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))
                     .Select(d => d.Revision).DefaultIfEmpty(0).Max() + 1;
                 string sha = PersonaSourceDiagnostics.ComputeSha256Hex(content);
@@ -689,7 +801,8 @@ internal sealed partial class SealedEncounterWorkspace
                     name.Trim(), nextRev, content.Length, sha, atUtc ?? DateTimeOffset.UtcNow,
                     SealedOpenedBeforeWrite: openedIds.Length > 0,
                     OpenedSealedIdsAtWrite: openedIds,
-                    Discarded: false) { StoredBy = storedBy, Occasion = occasion is "own_draft" or "dialogue" ? occasion : null };
+                    Discarded: false) { StoredBy = storedBy, WritingTurn = writing,
+                        Occasion = occasion is "own_draft" or "dialogue" ? occasion : null };
                 if (work != null)
                     meta = meta with { Work = work, SharedAtUtc = meta.SavedAtUtc, Occasion = "shared_work" };
                 string? clipJson = null, clipFile = null;
@@ -702,7 +815,6 @@ internal sealed partial class SealedEncounterWorkspace
                     Directory.CreateDirectory(Path.GetDirectoryName(clipFile)!);
                     if (File.Exists(clipFile)) return (false, "failed", "clipping_conflict", null);
                 }
-                bool freshText = author != null && !doc.DraftVersions.Any(d => !d.Discarded && d.Sha256 == sha);
                 doc.DraftVersions.Add(meta);
                 File.WriteAllText(revPath, content, Encoding.UTF8);
                 try
@@ -716,8 +828,6 @@ internal sealed partial class SealedEncounterWorkspace
                     if (clipFile != null) File.Delete(clipFile);
                     throw;
                 }
-                // Credit only committed text, even when the new draft is not attached to a reminder.
-                if (author != null && freshText) author.HasNewDraftText = true;
                 // The versioned file plus ledger are authoritative. Never expose a failed write as current.
                 try { File.WriteAllText(curPath, content, Encoding.UTF8); } catch { }
                 return (true, "saved", "", meta);
@@ -788,19 +898,25 @@ internal sealed partial class SealedEncounterWorkspace
         }
     }
 
-    internal (bool Ok, string Status, string Reason, SealedTextEnvelopeMeta? Meta, string Body) OpenSealed(
-        string targetNameOrId, DateTimeOffset? atUtc = null)
+    // Resolve first, check the name outside the ledger lock, then commit only
+    // against that exact envelope. A later file with the same name cannot take its place.
+    internal SealedTextEnvelopeMeta? FindEnvelope(string target)
     {
-        string key = (targetNameOrId ?? "").Trim();
-        if (key.Length == 0) return (false, "not_found", "missing_target", null, "");
+        string key = target.Trim();
+        if (key.Length == 0) return null;
+        var items = ListSealedItems();
+        return items.LastOrDefault(s => string.Equals(s.SealedId, key, StringComparison.OrdinalIgnoreCase))
+            ?? items.LastOrDefault(s => string.Equals(s.Name, key, StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal (bool Ok, string Status, string Reason, SealedTextEnvelopeMeta? Meta, string Body) OpenSealed(
+        SealedTextEnvelopeMeta item, DateTimeOffset? atUtc = null)
+    {
         lock (_gate)
         {
             var doc = LoadLedgerUnsafe();
-            int idx = doc.SealedItems.FindLastIndex(s =>
-                string.Equals(s.SealedId, key, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(s.Name, key, StringComparison.OrdinalIgnoreCase));
+            int idx = doc.SealedItems.IndexOf(item);
             if (idx < 0) return (false, "not_found", "sealed_item_not_found", null, "");
-            var item = doc.SealedItems[idx];
             var (reason, body) = ReadEnvelopeUnsafe(item);
             if (reason.Length > 0) return (false, "unavailable", reason, null, "");
             if (!item.Opened)
@@ -813,7 +929,7 @@ internal sealed partial class SealedEncounterWorkspace
         }
     }
 
-    internal (bool Ok, string Status, string Reason) DeferOrDiscard(string action, string targetNameOrId)
+    internal (bool Ok, string Status, string Reason) DeferOrDiscard(string action, string targetNameOrId, SealedTextEnvelopeMeta? selected)
     {
         string key = (targetNameOrId ?? "").Trim();
         if (key.Length == 0) return (false, "invalid_arguments", "missing_target");
@@ -822,9 +938,7 @@ internal sealed partial class SealedEncounterWorkspace
             var doc = LoadLedgerUnsafe();
             if (action == "defer")
             {
-                int idx = doc.SealedItems.FindLastIndex(s =>
-                    string.Equals(s.SealedId, key, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(s.Name, key, StringComparison.OrdinalIgnoreCase));
+                int idx = selected == null ? -1 : doc.SealedItems.IndexOf(selected);
                 if (idx < 0) return (false, "not_found", "sealed_item_not_found");
                 if (doc.SealedItems[idx].Opened) return (false, "already_opened", "cannot_defer_after_opening");
                 doc.SealedItems[idx] = doc.SealedItems[idx] with { Deferred = true };
@@ -849,6 +963,7 @@ internal sealed partial class SealedEncounterWorkspace
 
 internal sealed record EncounterTextToolArgs(string Action, string Target, string Content, int? Revision = null, bool WithWeb = false)
 {
+    internal int? ContinueFrom { get; init; }
     internal string ResultRef { get; init; } = "";
     internal ModelReceipt? StoredBy { get; init; }
 }
@@ -862,25 +977,35 @@ internal static class EncounterTextTool
     internal static object DefinitionForTurn(DialogueRequest owner)
     {
         var tool = Definition(owner.IsAutonomousImpulse, owner.CanHandOverPage,
-            !owner.IsUnpromptedQuiet && owner.SharedTurn == null && !owner.HandedOverPage, owner.KeptEdition != null);
-        if (!owner.CanCompute || owner.DraftResults.Count == 0) return tool;
+            !owner.IsUnpromptedQuiet && owner.SharedTurn == null && !owner.HandedOverPage, owner.KeptEdition != null,
+            owner.RequestConfig.IsOpenAI && owner.RequestConfig.ReadOnlyToolBatchEnabled && owner.CanChooseNativeTool);
+        bool result = owner.CanCompute && owner.DraftResults.Count > 0;
+        if (!result && !owner.OffersContinuation) return tool;
         var fresh = System.Text.Json.Nodes.JsonNode.Parse(ReviewContext.Serialize(tool))!;
-        fresh["function"]!["parameters"]!["properties"]!["result_ref"] = System.Text.Json.Nodes.JsonNode.Parse(
-            ReviewContext.Serialize(new { type = "string", @enum = owner.DraftResults.Keys.ToArray(),
-                description = "write_draft 可代替 content，直接把这次程序返回或刚取回的整段文字存成原稿。不自动递出。" }));
-        return fresh;
+        if (owner.OffersContinuation)
+            fresh["function"]!["parameters"]!["properties"]!["continue_from"] = System.Text.Json.Nodes.JsonNode.Parse(
+                ReviewContext.Serialize(new { type = "integer", minimum = 1,
+                    description = "仅 write_draft 续写留话夹的同题稿。留话后有新输入时须填本轮读到的最新 revision。若单独存放，另取新题名并省略本项。" }));
+        if (result) fresh["function"]!["parameters"]!["properties"]!["result_ref"] = System.Text.Json.Nodes.JsonNode.Parse(
+            owner.RequestConfig.ModelProvider == "deepseek"
+                ? ReviewContext.Serialize(new { type = "string", description = "write_draft 可代替 content，填本轮程序回执中可存稿的 result_ref，直接存成原稿。不自动递出。" })
+                : ReviewContext.Serialize(new { type = "string", @enum = owner.DraftResults.Keys.ToArray(),
+                    description = "write_draft 可代替 content，直接把这次程序返回或刚取回的整段文字存成原稿。不自动递出。" }));
+        return JsonSerializer.SerializeToElement(fresh);
     }
-    private static object Definition(bool ownOnly, bool inHand = false, bool allowSharing = false, bool hasKept = false) => new
+    private static object Definition(bool ownOnly, bool inHand = false, bool allowSharing = false,
+        bool hasKept = false, bool batchReads = false) => new
     {
         type = "function",
         function = new
         {
             name = ToolName,
             description = (ownOnly
-                ? "你自己的本地存稿。list_state 查看目录，read_draft 按题名取原文或指定旧版，write_draft 另存一版。不会自动发给对方。"
+                ? "你自己的本地存稿。list_state 查看目录，read_draft 按题名取原文或指定旧版，write_draft 同名成为该稿最新版，另起一稿用新题名。不会自动发给对方。"
                 : "给自己保留以后能取回的原文或选择，也能与对方交换来稿。write_draft 把内容存到本地，跨会话保留，同名另存新版。"
                 + "read_draft 按题名读最新版或指定 revision，可只看不说。list_state 查目录。open_sealed 拆来稿，defer 暂放来稿，discard 收起最新一版。"
                 + "不自动发送给对方，也不定时提醒。这里只收专门存下的版本，不含聊天记录或中断的回话。")
+                + (batchReads ? "已知题名且各次读取互不依赖时，可在同一回复并列调用多个 read_draft。写入和递稿请分开。" : "")
                 + (hasKept ? "read_kept 只翻留话旁那一版，不填题名和版号。" : "")
                 + (inHand ? "share_draft 把本轮已读或写的一版原稿递到对方游戏里的稿页。只含题名和正文，不带查网附件，不弹窗。"
                     : allowSharing ? "递稿分两步，先读或写下那一版，再用 share_draft 递到对方游戏内的稿页。" : ""),
@@ -938,6 +1063,13 @@ internal static class EncounterTextTool
                     || !rev.TryGetInt32(out int number) || number < 1) return null;
                 revision = number;
             }
+            int? continuation = null;
+            if (root.TryGetProperty("continue_from", out var prior))
+            {
+                if (action != "write_draft" || prior.ValueKind != JsonValueKind.Number
+                    || !prior.TryGetInt32(out int number) || number < 1) return null;
+                continuation = number;
+            }
             if (action == "share_draft" && content.Length > 0) return null;
             if (action == "read_kept" && root.EnumerateObject().Any(p => p.Name is not ("action" or "with_web")))
                 return null;
@@ -949,10 +1081,10 @@ internal static class EncounterTextTool
                 withWeb = clip.GetBoolean();
             }
             // Never silently read today's draft when a different edition was requested.
-            if (root.EnumerateObject().Any(p => p.Name is not ("action" or "target" or "revision" or "content" or "with_web" or "result_ref"))
+            if (root.EnumerateObject().Any(p => p.Name is not ("action" or "target" or "revision" or "content" or "with_web" or "result_ref" or "continue_from"))
                 || root.EnumerateObject().GroupBy(p => p.Name).Any(g => g.Count() > 1)) return null;
             error = "";
-            return new EncounterTextToolArgs(action, target, content, revision, withWeb) { ResultRef = resultRef };
+            return new EncounterTextToolArgs(action, target, content, revision, withWeb) { ResultRef = resultRef, ContinueFrom = continuation };
         }
         catch (JsonException)
         {
@@ -998,15 +1130,18 @@ internal static class EncounterTextTool
             object Listed(EncounterDraftVersionMeta edition, object row) =>
                 owner?.CanCompute == true && owner.HasDraftProgram?.Invoke(edition) == true
                     ? ContextDiscoveryScope.Attach(row, "has_program", true) : row;
+            var visible = workspace.ListDraftVersions()
+                .Where(d => owner == null || owner.ReviewStore?.IsMentionTextAllowed(d.Name) == true);
             if (ownOnly)
             {
-                var own = workspace.ListDraftVersions().Where(d => owner!.ReviewStore!.IsMentionTextAllowed(d.Name))
+                var own = visible
                     .Select(d => Listed(d, new { name = d.Name, revision = d.Revision, char_count = d.CharCount,
                         saved_at = d.SavedAtUtc.ToLocalTime().ToString("O"), occasion = d.Occasion, has_web = d.ClipSha256 != null,
                         shared_at = d.SharedAtUtc, last_opened_at = d.OpenedAtUtc, has_work = d.Work != null })).ToArray();
                 return ReviewContext.Serialize(new { status = "ok", action = "list_state", workbench, saved_drafts = own });
             }
-            var sealedItems = workspace.ListSealedItems().Select(s => new
+            var sealedItems = workspace.ListSealedItems()
+                .Where(s => owner == null || owner.ReviewStore?.IsMentionTextAllowed(s.Name) == true).Select(s => new
             {
                 sealed_id = s.SealedId,
                 name = s.Name,
@@ -1014,7 +1149,7 @@ internal static class EncounterTextTool
                 status = s.Opened ? "opened" : (s.Deferred ? "deferred_unopened" : "unopened"),
                 opened_at = s.OpenedAtUtc?.ToString("O")
             }).ToArray();
-            var drafts = workspace.ListDraftVersions().Select(d => Listed(d, new
+            var drafts = visible.Select(d => Listed(d, new
             {
                 name = d.Name,
                 revision = d.Revision,
@@ -1048,8 +1183,18 @@ internal static class EncounterTextTool
                 || clip.Results.Any(r => owner.ReviewStore?.AllowsOwnDraft(args.Target, r.Material(), r.ObservedAt) != true)))
                 return ReviewContext.Serialize(new { status = "not_executed", action = "write_draft", reason = "no_available_web_excerpt",
                     file_saved = false, meaning = "未能夹入本轮查网摘录，未写文件。可以单独保存正文。" });
+            EncounterDraftVersionMeta? expected = null;
+            string? denied = ownOnly ? owner!.CheckContinuation(args, out expected)
+                : args.ContinueFrom.HasValue ? "action_not_offered" : null;
+            if (denied != null)
+                return ReviewContext.Serialize(new { status = "not_executed", action = "write_draft", reason = denied,
+                    file_saved = false, meaning = denied == "edition_choice_required"
+                        ? "尚未写入。同名会改变这部稿子的最新版。续写用 read_draft 读到的最新 revision 填 continue_from，另存独立稿用新题名。" : null });
             var res = workspace.WriteEdition(args.Target, args.Content, null,
-                owner == null ? null : ownOnly ? "own_draft" : "dialogue", clip, null, args.StoredBy, owner);
+                owner == null ? null : ownOnly ? "own_draft" : "dialogue", clip, null, args.StoredBy, owner, expected);
+            if (res.Status == "not_executed")
+                return ReviewContext.Serialize(new { status = res.Status, action = "write_draft", reason = res.Reason,
+                    file_saved = false, meaning = "所接版号已不是最新版，未写入。可用 read_draft 重读。" });
             if (!res.Ok || res.Meta == null)
                 return ReviewContext.Serialize(new { status = "failed", action = "write_draft", target = args.Target, reason = res.Reason, file_saved = false });
             string? craftRef = owner?.HoldCraftEdition(res.Meta);
@@ -1059,7 +1204,8 @@ internal static class EncounterTextTool
             owner?.NoteEncounter(LookupReceipt.DraftSaved);
             if (owner != null && res.Meta.ClipSha256 is { } hash)
                 owner.PrivateLineToolDependencies.Add(new("draft_clip", res.Meta.SourceKey, hash));
-            string note = "这一版已私存，没有递出或设提醒。回复气泡里的话对方会看到。";
+            string note = (res.Meta.Revision > 1 ? "同名稿以后默认打开这一版，旧版仍在。" : "新题名单独成稿。")
+                + "这一版已私存，没有递出或设提醒。回复气泡里的话对方会看到。";
             if (craftRef != null && owner?.CanAttachDraft == true)
                 note += "用 leave_for_later 夹这版稿时可附 draft_ref。"
                     + (owner.CanAttachQuietDraft ? "独处填 when=quiet。" : "")
@@ -1122,22 +1268,31 @@ internal static class EncounterTextTool
                 }
             }
             var works = owner?.CraftArchive?.MadeWith(meta);
+            var conversation = owner?.OfferEditionConversation(workspace, meta);
             string? handoff = !kept && owner?.CanHandOverPage == true && meta.SharedAtUtc == null
                 ? "这一版仍在你手里。若想递到对方稿页，用 share_draft。" : null;
             if (ownOnly)
                 return ReviewContext.Serialize(new { status = "ok", action = args.Action, target = meta.Name,
                     revision = meta.Revision, draft_ref = craftRef, saved_at = meta.SavedAtUtc.ToLocalTime().ToString("O"),
-                    occasion = meta.Occasion, changes = edits, page, program, content = text, shared_at = meta.SharedAtUtc, last_opened_at = meta.OpenedAtUtc,
+                    occasion = meta.Occasion, changes = edits, conversation, page, program, content = text,
+                    after_note = owner?.QuietChangesFor(meta), shared_at = meta.SharedAtUtc, last_opened_at = meta.OpenedAtUtc,
                     work = owner?.CraftArchive != null ? meta.Work?.Reference() : null, made_with_this_edition = works?.Length > 0 ? works : null, has_web = meta.ClipSha256 != null, web_clipping = attachment, handoff });
             return ReviewContext.Serialize(new { status = "ok", action = "read_draft", target = meta.Name,
                 revision = meta.Revision, draft_ref = craftRef, saved_at = meta.SavedAtUtc.ToLocalTime().ToString("O"),
-                occasion = meta.Occasion, changes = edits, page, program, stored_by = model, shared_at = meta.SharedAtUtc, last_opened_at = meta.OpenedAtUtc,
+                occasion = meta.Occasion, changes = edits, conversation, page, program, stored_by = model, shared_at = meta.SharedAtUtc, last_opened_at = meta.OpenedAtUtc,
                 work = owner?.CraftArchive != null ? meta.Work?.Reference() : null, made_with_this_edition = works?.Length > 0 ? works : null, has_web = meta.ClipSha256 != null, web_clipping = attachment, already_opened_at_write = meta.OpenedSealedIdsAtWrite, content = text,
                 handoff, note = "这是你当时存下的那一版。" });
         }
+        SealedTextEnvelopeMeta? selectedLetter = null;
+        if (args.Action is "open_sealed" or "defer")
+        {
+            selectedLetter = workspace.FindEnvelope(args.Target);
+            if (selectedLetter == null || owner != null && owner.ReviewStore?.IsMentionTextAllowed(selectedLetter.Name) != true)
+                return ReviewContext.Serialize(new { status = "not_found", action = args.Action, reason = "sealed_item_not_found" });
+        }
         if (args.Action == "open_sealed")
         {
-            var res = workspace.OpenSealed(args.Target);
+            var res = workspace.OpenSealed(selectedLetter!);
             if (!res.Ok || res.Meta == null)
                 return ReviewContext.Serialize(new { status = res.Status, action = "open_sealed", target = args.Target, reason = res.Reason });
             owner?.NoteEncounter(LookupReceipt.LetterOpened);
@@ -1153,7 +1308,7 @@ internal static class EncounterTextTool
                 body = res.Body
             });
         }
-        var dd = workspace.DeferOrDiscard(args.Action, args.Target);
+        var dd = workspace.DeferOrDiscard(args.Action, args.Target, selectedLetter);
         return ReviewContext.Serialize(new { status = dd.Status, action = args.Action, target = args.Target, reason = dd.Reason });
     }
 }
@@ -1179,6 +1334,7 @@ internal sealed record DesignObjectionEntry(
 internal sealed record InterventionToolArgs(string Action, string InterventionId, string Claim, string EvidenceRef)
 {
     internal string Phrase { get; init; } = "";
+    internal string BubbleArgs { get; init; } = "";
 }
 
 internal static class SystemInterventionInspector
@@ -1233,6 +1389,11 @@ internal static class SystemInterventionInspector
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("action", out var actEl) || actEl.ValueKind != JsonValueKind.String)
                 return null;
             string action = (actEl.GetString() ?? "").Trim();
+            if (BubbleTrial.IsAction(action))
+            {
+                error = "";
+                return new(action, "", "", "") { BubbleArgs = json };
+            }
             if (action == "trace_words")
             {
                 if (root.EnumerateObject().Count() != 2 || !root.TryGetProperty("phrase", out var words)
@@ -1335,11 +1496,6 @@ internal static class SystemInterventionInspector
             && c.EmbodiedIdleLifeEnabled && ReviewContextModes.Normalize(c.ReviewContextMode) == ReviewContextModes.OnDemand
             ? "optional_quiet_link" : "on_demand";
 
-    private static string MemoryHelperMode(BridgeConfig c) =>
-        !c.LongTermMemoryEnabled || !c.AutonomousMemoryEnabled || !c.MemoryUserWriteEnabled
-            || !c.AutonomousMemoryExtractEveryTurn ? "off"
-        : c.NaturalMemoryPreGateEnabled ? "request_cues" : "unfiltered";
-
     private static object[] Facts(BridgeConfig config, string dataRoot, string requestPurpose,
         DialoguePresentation? presentation, bool refreshed)
     {
@@ -1417,14 +1573,9 @@ internal static class SystemInterventionInspector
             new
             {
                 intervention_id = "natural_memory", scope = "after_dialogue",
-                status = MemoryHelperMode(config), basis = "configuration_only",
-                effect = MemoryHelperMode(config) switch
-                {
-                    "off" => "已关闭对话结束后的辅助记忆提取。",
-                    "request_cues" => "程序先从对方原话找可能的记住、更正或撤回请求，才考虑交给辅助模型判断。这个筛选可能看错或漏掉。",
-                    _ => "符合条件的发言可以交给辅助模型判断是否记住、更正或撤回，未做请求预筛。"
-                },
-                unverifiable_boundary = "这里说的是设置。它不说明这一轮真的调用或写入了什么。原话归档和反思另有安排。"
+                status = "retired", basis = "implementation",
+                effect = "普通对话结束后不再另发记忆提取请求。显式管理操作单独处理。",
+                unverifiable_boundary = "原话归档、既有记录和反思另有安排。这里不说明某句话是否已保存。"
             },
             new
             {
@@ -1446,8 +1597,9 @@ internal static class SystemInterventionInspector
                 request_kind = requestPurpose == "proactive" ? "proactive" : "dialogue",
                 refreshed_since_call = refreshed,
                 history = presentation.History, recall_boundary = presentation.RecallBoundary, recall = presentation.Recall,
+                claim_records = presentation.ClaimRecords,
                 b1 = presentation.Continuity, encounter_notice = presentation.EncounterNotice,
-                effect = "发起本次查询时的基础材料。history 不计新输入，recall 只统计可核实的自动召回区块，一条消息可能含多条原始记录。B1 的 referenced 指向已有正文，不能重复相加。未选入项不表示已给的引文缺了正文。",
+                effect = "发起本次查询时的基础材料。history 不计新输入，recall 只统计词面和语义召回区块，一条消息可能含多条原始记录。claim_records 单列原话核对栏里的候选条数，空值为未附栏，零为附栏但无候选。各栏可能重合。B1 的 referenced 指向已有正文，不能重复相加。未选入项不表示已给的引文缺了正文。",
                 unverifiable_boundary = "只计组装的材料，未检测档案丢失。不含随后的工具结果，目录提示不附正文。材料送达不等于你留意、认同或受它影响。"
             });
         }
@@ -1564,7 +1716,7 @@ internal static class SystemInterventionInspector
                 : args.InterventionId == "deepseek_conversation" ? (!config.IsOpenAI && config.Model.StartsWith("deepseek", StringComparison.OrdinalIgnoreCase)
                     && !config.LegacyReplyShaping && !config.Depth1PostureAnchorEnabled ? "active" : "inactive")
                 : args.InterventionId == "draft_return" ? DraftReturnMode(config)
-                : args.InterventionId == "natural_memory" ? MemoryHelperMode(config)
+                : args.InterventionId == "natural_memory" ? "retired"
                 : args.InterventionId == "lesson_supply" ? (config.RetrospectiveLessonsEnabled ? "retrospective" : "automatic")
                 : args.InterventionId == "reply_shaping_system_tail" ? (config.LegacyReplyShaping ? "active" : "withdrawn_default_off")
                 : args.InterventionId == "depth1_posture_anchor" ? (config.Depth1PostureAnchorEnabled ? "active" : "withdrawn_default_off")

@@ -12,7 +12,7 @@ internal sealed partial class DeepSeekClient
     private async Task<ReviewToolOutcome> AnotherTakeAsync(BridgeConfig config, DialogueRequest request,
         ReviewToolOutcome outcome, HistoryProjectionSummary projection, CancellationToken token, bool withoutPersona)
     {
-        if (outcome.LogicalMessage is not { Then: {} scene, Pages.Count: >= 2 } packet
+        if (outcome.LogicalMessage is not { Then: { InputIndex: 0 } scene, ExchangeReply: not null } packet
             || outcome.SourceSnapshot is not {} sources) return outcome;
         var envelope = new ApiResult { RequestId = request.Id, DialogueRequest = request };
         var q = packet.Pages[0].Text;

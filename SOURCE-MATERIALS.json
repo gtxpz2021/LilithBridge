@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "stage": "LilithBridge v0.5.3-beta Mono",
+  "stage": "LilithBridge v0.5.4-beta Mono",
   "original_corpus": {
     "schema": 1,
     "file": "first-game.collection.jsonl",

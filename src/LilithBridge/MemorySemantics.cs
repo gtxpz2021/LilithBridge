@@ -14,7 +14,7 @@ namespace LilithBridge;
 internal static partial class MemorySemantics
 {
     private static readonly Regex PlayerClaimMarker = new(
-        @"我(?:之前|以前|上次|刚才|刚刚|当时|早就|曾经)?(?:跟你|和你|对你|给你)?(?:告诉过你|告诉过|说过|讲过|提过)",
+        @"我(?:之前|以前|上次|刚才|刚刚|当时|早就|曾经)?(?:是否|有没有|是不是|真的|真)?(?:跟你|和你|对你|给你)?(?:告诉过你|告诉过|说过|讲过|提过)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     // Full version chains are useful when the player asks for a record or
@@ -37,26 +37,47 @@ internal static partial class MemorySemantics
         return IsHistoricalThoughtQuery(text);
     }
 
-    /// <summary>
-    /// Observation only. Recognises a player message that asks her to confirm
-    /// something he says he once told her, and returns the claimed content.
-    ///
-    /// Nothing in the runtime acts on this value: it exists so the frequency of
-    /// these claims can be measured in real play before any boundary is designed
-    /// (see PRJL-PLAYER-CLAIM-OBSERVATION-20260919.md). Returning a claim here
-    /// does not mean the claim is false, and an empty result is not a verdict.
-    /// </summary>
+    // Match speech acts in a view with quoted spans masked at their original
+    // offsets. A quote may be the object of a claim; never search inside it
+    // for the speaker. Preserve the original words for source comparison.
     public static string ExtractPlayerClaim(string? message)
+        => SkipAutomaticRecall(message) ? "" : PlayerClaimInSpeech(message);
+
+    // A prior claim does not become independent evidence of itself when
+    // it happened to be made on a turn with archive reading declined.
+    internal static string PlayerClaimInSpeech(string? message)
     {
         if (string.IsNullOrWhiteSpace(message))
             return "";
-        Match marker = PlayerClaimMarker.Match(message);
-        if (!marker.Success)
-            return "";
-        string rest = message[(marker.Index + marker.Length)..];
-        int end = rest.IndexOfAny(new[] { '。', '！', '？', '!', '?', '\n', '；', ';' });
-        if (end >= 0)
-            rest = rest[..end];
+        string masked = MaskRecallQuotes(message!);
+        foreach (Match marker in PlayerClaimMarker.Matches(masked))
+        {
+            int start = masked.LastIndexOfAny(SentenceEnd, marker.Index) + 1;
+            string prefix = masked[start..marker.Index].Trim();
+            if (IsExampleOrCondition(prefix) || UtteranceAttribution.Reported("user", prefix + "我") != null)
+                continue;
+            // An object of somebody else's speech ("他对我说过…") is
+            // not the subject. Allow a direct address or a recall question.
+            string lead = prefix[(prefix.LastIndexOfAny(new[] { '，', ',' }) + 1)..].Trim();
+            if (lead.Length > 0 && !Regex.IsMatch(lead,
+                @"(?:还记得|记不记得|记得|记不清|记错了|记错|想起来|有印象|确定|知道|核对|确认|查查|查一下|看看|想问|是不是|是否|没有|曾经|当时|以前|之前|上次|那天|那时|刚才|刚刚|明明|其实|可是|但是|不过|那|但|吗|呢)\s*$"))
+                continue;
+            int body = marker.Index + marker.Length;
+            int end = masked.IndexOfAny(SentenceEnd, body);
+            string claim = PlayerClaimContent(message![body..(end < 0 ? masked.Length : end)]);
+            if (claim.Length > 0) return claim;
+        }
+        return "";
+    }
+
+    private static readonly char[] SentenceEnd = { '。', '！', '？', '!', '?', '\r', '\n', '；', ';' };
+
+    private static bool IsExampleOrCondition(string text) => Regex.IsMatch(text,
+        @"如果|假如|假设|假若|倘若|若是|要是|万一|假使|比方说|比如|例如|举个例|打个比方|假装|设想|试想|哪怕|即使|要不是|^若|^if\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string PlayerClaimContent(string rest)
+    {
         string claim = Regex.Replace(rest, @"[\s""'“”‘’「」『』《》()（）【】]+", "");
         // A marker inside a conditional clause used to leave pure punctuation and
         // a question fragment ("…如果我说过，你会怎么回？" → "，你会怎么回"),
@@ -119,7 +140,15 @@ internal static partial class MemorySemantics
 
     public static string RequestedHistorySpeaker(string? query)
     {
-        Match match = Regex.Match(MaskRecallQuotes(query ?? "").Trim(),
+        // A search hint for archived words only. A past-tense statement
+        // followed by an unrelated question does not name a search speaker.
+        string text = MaskRecallQuotes(query ?? "").Trim();
+        int end = text.IndexOfAny(SentenceEnd);
+        string sentence = end < 0 ? text : text[..(end + 1)];
+        if (IsExampleOrCondition(sentence) || !Regex.IsMatch(sentence,
+            @"[?？]|(?:吗|呢|么|来着)[。！!]*$|什么|哪些|哪句|哪一|几次|怎么|如何|原话|复述|再说一遍|是不是|是否|有没有"))
+            return "";
+        Match match = Regex.Match(sentence,
             @"^(?:莉莉丝[，,\s]*)?(?:(?<who>我|你)(?:" + RecallPast + @")|(?:" + RecallPast + @")(?<who>我|你))(?:.{0,8}说(?:了什么|过什么|的是什么|了哪|过哪|过几次|了几次)|" + RecallSpeechVerb + @"|(?:更正|改正|纠正|修正|改口|澄清)(?:过|了)?)");
         return !match.Success ? "" : match.Groups["who"].Value == "我" ? "user" : "assistant";
     }
@@ -263,40 +292,6 @@ internal static partial class MemorySemantics
         return builder.ToString();
     }
 
-    public static string DreamForDay(
-        IReadOnlyList<MemoryTurn> history,
-        DateTimeOffset day,
-        int maxChars = 360)
-    {
-        if (history == null || history.Count == 0)
-            return "";
-        var topics = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var feelings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        int userLines = 0;
-        foreach (MemoryTurn turn in history)
-        {
-            if (turn == null || string.IsNullOrWhiteSpace(turn.Text))
-                continue;
-            if (turn.Role != "user")
-                continue;
-            userLines++;
-            foreach (string topic in TopicWords(turn.Text).Take(6))
-                topics.Add(topic);
-            foreach (string feeling in FeelingWords(turn.Text))
-                feelings.Add(feeling);
-        }
-        string dayText = day.LocalDateTime.ToString("M月d日");
-        string summary = "在" + dayText + "，你与玩家聊了"
-            + Math.Max(1, userLines) + "次。"
-            + (topics.Count > 0
-                ? "印象最深的是" + string.Join("、", topics.Take(4)) + "。"
-                : "没有特别清晰的话题，但陪伴本身也算记忆。")
-            + (feelings.Count > 0
-                ? "那天的情绪底色是" + string.Join("、", feelings.Take(4)) + "。"
-                : "");
-        return truncate(summary, maxChars);
-    }
-
     public static IReadOnlyList<MemoryTurn> RankForRecall(
         IEnumerable<MemoryTurn> candidates,
         string? query,
@@ -392,32 +387,6 @@ internal static partial class MemorySemantics
         return result;
     }
 
-    private static IEnumerable<string> TopicWords(string text)
-    {
-        foreach (string word in new[]
-                 {
-                     "搬家", "生日", "工作", "考试", "家人", "宠物", "草莓蛋糕", "银葱之森",
-                     "摩天轮", "游戏", "音乐", "代码", "旅行", "电影", "晚安", "喜欢", "约定"
-                 })
-        {
-            if (text.Contains(word, StringComparison.OrdinalIgnoreCase))
-                yield return word;
-        }
-    }
-
-    private static IEnumerable<string> FeelingWords(string text)
-    {
-        foreach (string word in new[]
-                 {
-                     "累", "难过", "开心", "期待", "害怕", "焦虑", "想念", "害羞",
-                     "担心", "幸福", "生气", "孤独", "安心"
-                 })
-        {
-            if (text.Contains(word, StringComparison.OrdinalIgnoreCase))
-                yield return word;
-        }
-    }
-
     private static bool HasAny(string value, params string[] terms)
     {
         return terms.Any(term => value.Contains(term, StringComparison.OrdinalIgnoreCase));
@@ -456,7 +425,7 @@ internal static partial class MemorySemantics
         // A quote, echo or completion from a different speaker is a distinct
         // contribution. Keep native lines separate from ordinary chat too.
         if (first.Role != second.Role || first.Origin != second.Origin
-            || UtteranceAttribution.SingleInputEvidence(first.Members) != UtteranceAttribution.SingleInputEvidence(second.Members))
+            || first.SingleInputEvidence != second.SingleInputEvidence)
             return false;
         string a = first.ComparableText;
         string b = second.ComparableText;

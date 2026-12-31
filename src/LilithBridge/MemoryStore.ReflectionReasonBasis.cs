@@ -14,12 +14,28 @@ internal sealed partial class MemoryStore
         IEnumerable<MethodSource> derived, B1Packet? packet, bool complete)
     {
         BeginB1Read(); B1Document? document = null;
+        // Keep one resolver document for pre-B1 inputs. A fresh placeholder
+        // per utterance would reset the session memo at every step.
+        var beforeB1 = new B1Document();
+        MethodSource? ReadSource(B1Ref r)
+        {
+            var view = document ?? beforeB1;
+            if (r.Kind != "utterance" || r.Purpose != "permission" || _nativeDialoguePolicy.Value?.Authorization != null)
+                return ResolveMethodSource(r, view);
+            // Recursively checked by the owning judgment in this same read.
+            // Ask the existing permission resolver (including the exact digest)
+            // and record the same version and state without formatting a body.
+            if (!ResolveB1(r, view, new(), needMaterial: false).Found
+                || B1Turn(r.Kind, r.Version) is not { } t) return null;
+            return new(r.Kind, r.Version, B1SourceTextHash(t.Text), B1SourceFingerprint(r.Kind, t),
+                r.Purpose, B1TurnIsCurrent(t) ? "current" : "historical");
+        }
         var sources = derived.Distinct().ToList(); var seen = new HashSet<string>(StringComparer.Ordinal);
         void Add(B1Ref reference, string expected = "")
         {
             if (!seen.Add(reference.Key + "/" + reference.Purpose)) return;
             if (reference.Kind == "b1") document ??= LoadB1();
-            var source = ResolveMethodSource(reference, document);
+            var source = ReadSource(reference);
             if (source == null || expected.Length > 0 && source.Fingerprint != expected)
             {
                 complete = false;
@@ -37,7 +53,7 @@ internal sealed partial class MemoryStore
         {
             string kind = turn.Kind == "profile" ? "profile_slot" : IsMethodRecentSlot(turn) ? "recent_slot" : B1Kind(turn);
             string id = kind == "profile_slot" ? turn.Role : kind == "recent_slot" ? MethodRecentSlotId(turn) : turn.EventId;
-            Add(new(kind, id, B1Hash(turn.Text), "permission"), SourceVersion(kind, turn).Fingerprint);
+            Add(new(kind, id, B1SourceTextHash(turn.Text), "permission"), B1SourceFingerprint(kind, turn));
             // Dependency identities are permission checks, not additional model bodies.
             foreach (string raw in turn.SourceEventIds) Add(new("utterance", raw, "", "permission"));
         }
@@ -85,11 +101,12 @@ internal sealed partial class MemoryStore
                 if (matches.Length == 1 && (!request.ReflectionTargetOfferedAliases.TryGetValue(view.Id, out var oldId) || oldId == matches[0].EventId))
                     request.ReflectionTargetOfferedAliases[view.Id] = matches[0].EventId;
             }
-            var captured = CaptureReflectionReasonSources(records, outcome.DerivedMethodSources ?? Array.Empty<MethodSource>(), null,
+            var supplied = outcome.RevisitRead is {} page
+                ? records.Concat(page.Items.Where(i => i.Text.Length > 0).Select(i => i.Turn)) : records;
+            var captured = CaptureReflectionReasonSources(supplied, outcome.DerivedMethodSources ?? Array.Empty<MethodSource>(), null,
                 outcome.MethodSourcesTracked && !outcome.SuppliesPriorThought);
-            var old = request.ReflectionToolReasonBasis;
-            request.ReflectionToolReasonBasis = old == null ? captured
-                : new(old.Dependencies.Concat(captured.Dependencies).Distinct().ToArray(), old.Complete && captured.Complete);
+            request.ReflectionToolReasonBasis = DialogueRequest.MergeReflectionBases(request.ReflectionToolReasonBasis,
+                captured, outcome.RevisitRead?.Purpose?.Basis);
         }
     }
 
@@ -99,15 +116,24 @@ internal sealed partial class MemoryStore
         if (basis.Dependencies == null) return false;
         if (!ReflectionExpressionSourcesCurrent(basis.GeneratedSources)) return false;
         var dependencies = basis.Dependencies.Where(source => !OwnReflectionReasonLifecycleOnly(source, request)).ToArray();
-        if (CheckMethodSourceContinuity(dependencies) == SourceContinuity.KnownInvalid) return false;
-        // Lifetime unknown is not a denial. Where neutral resolution can prove
-        // the source still exists, the current Mention/Native scope must also
-        // permit it. The neutral continuity probe alone cannot authorize supply.
-        foreach (var source in dependencies)
+        if (dependencies.Length == 0) return true;
+        lock (_experienceLock)
         {
-            if (CheckMethodSourceContinuity(new[] { source }) != SourceContinuity.Same) continue;
-            BeginB1Read(); var document = source.Kind == "b1" ? LoadB1() : null;
-            if (ResolveMethodSource(new(source.Kind, source.Id, source.Hash, source.Purpose), document) == null) return false;
+            using var validation = BeginSourceValidation();
+            var same = new List<MethodSource>(dependencies.Length);
+            if (InspectMethodSourceContinuity(dependencies, same) == SourceContinuity.KnownInvalid) return false;
+            // Unknown lifetime is not a denial. For every proven original,
+            // recheck live visibility once in this caller's scope. Keep this
+            // separate from neutral state, and end before dispatch or apply.
+            if (same.Count == 0) return true;
+            using var isolated = BeginBorrowedB1BooleanRead();
+            BeginB1Read();
+            B1Document? doc = null;
+            foreach (var source in same)
+            {
+                if (source.Kind == "b1") doc ??= LoadB1();
+                if (ResolveMethodSource(new(source.Kind, source.Id, source.Hash, source.Purpose), doc) == null) return false;
+            }
         }
         return true;
     }

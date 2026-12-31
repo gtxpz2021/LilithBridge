@@ -6,7 +6,7 @@ internal sealed partial class BridgeController
     // cross the await. No model call, queue or persistent state is added when off.
     private void QueueContextRelevance(DialogueRequest owner,long generation,string query,BridgeConfig config,Action continuation)
     {
-        if(!config.ContextRelevanceEnabled){continuation();return;}
+        if(!config.ContextRelevanceEnabled || MemorySemantics.SkipAutomaticRecall(query)){continuation();return;}
         // Do not turn the auxiliary model into the sole memory gate when MAIN
         // has no authorized way to search independently. Respect the existing
         // off/request mode rather than silently enabling a tool permission.

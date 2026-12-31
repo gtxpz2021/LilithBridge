@@ -47,6 +47,7 @@ internal sealed partial class MemoryStore
         {
             IEnumerable<string> visible=new[]{card.work,card.text,card.move,card.line};
             if(card.pull is {} grip)visible=visible.Concat(new[]{grip.rule});
+            if(card.sheet is {} cells)visible=visible.Append(cells);
             if(card.picture is {} photo)visible=visible.Append(photo);
             if(card.moment is {} m)visible=visible.Concat(new[]{m.rules,m.state,m.write}).Concat(m.moves);
             foreach (var part in visible)
@@ -274,10 +275,13 @@ internal sealed partial class MemoryStore
                 string? recipe=card.pull?.rule;
                 var materialRef=owner.HoldCard(card, CardSource(card).Fingerprint, new {
                     来自="对方在合玩时收下的信笺，作品里的情节和选择。", 游戏=game, 收藏时间=time, 玩法=play,
-                    莉莉丝选了=card.move, 莉莉丝写了=card.line, 作品记录=page, 当时的拉力=recipe
+                    莉莉丝选了=card.move, 莉莉丝写了=card.line, 作品记录=page, 当时的拉力=recipe,
+                    收下时的格子=card.sheet
                 });
                 found.Add(new {
                     游戏=game, 收藏时间=time, 莉莉丝选了=card.move, 莉莉丝写了=card.line, 作品记录=page, 换风试飞=trial, 当时的拉力=recipe,
+                    留下的版面=card.sheet!=null && materialRef!=null
+                        ? "当时收下的格子可用信笺编号作 run 输入。JSON.parse(files[0].text).收下时的格子 按逗号分隔宽、高、底图、逐行小写36进制格子，每格一位。这是作品保存时的状态，可能在你落笔后又改过。" : null,
                     夹在信边的试招=card.game=="tug" && owner.CanCompute && only==null ? AtStartLine(owner,atCard:CardSource(card)) : null,
                     那幅画=card.game=="hunt" && materialRef!=null ? "#map"+materialRef.Substring(5)+" 是那时的画。工作台可以 read 或放进 inputs，files[0].square(格号) 给方格中心 x、y 和左上 left、top、宽 w 高 h。想在原画里再玩，hunt 的 content 放这个编号。" : null,
                     玩法=play, 线索=related ? "情景相近" : null, 信笺=materialRef, 当时玩的原版=materialRef!=null ? owner.OfferPlayedPage?.Invoke(card) : null

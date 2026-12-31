@@ -26,6 +26,11 @@ internal sealed class ReflectionResult
     // Only the explicit optional protocol field changes ordinary opportunity pacing.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool DeferOrdinary { get; set; }
+    // Absent on all previous journals. Do not turn a rejected branch into
+    // an abstention on restart between acceptance and independent commit.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public RejectedReflectionPart Rejected { get; set; }
+    internal bool Failed(RejectedReflectionPart part) => (Rejected & part) != 0;
     [System.Text.Json.Serialization.JsonIgnore]
     internal DateTimeOffset? OrdinaryDeferralObservedAtUtc { get; set; }
     public ReflectionNoteProposal? Note { get; set; }

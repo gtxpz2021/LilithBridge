@@ -23,7 +23,7 @@ internal sealed partial class MemoryStore
     {
         internal long MutationStamp;
         internal NativeDialoguePolicy Policy = null!;
-        internal readonly Dictionary<string, B1Resolution> ResolutionMemo = new(StringComparer.Ordinal);
+        internal readonly Dictionary<B1Ref, B1Resolution> ResolutionMemo = new(B1MemoKeys);
     }
 
     private static IReadOnlyList<MemoryTurn> ProjectHistoryTurns(
@@ -127,7 +127,7 @@ internal sealed partial class MemoryStore
         });
     }
 
-    private IDisposable? TryBeginNativeDialogueUpperBound(BridgeConfig config, out Dictionary<string, B1Resolution>? sharedResolutionMemo)
+    private IDisposable? TryBeginNativeDialogueUpperBound(BridgeConfig config, out Dictionary<B1Ref, B1Resolution>? sharedResolutionMemo)
     {
         sharedResolutionMemo = null;
         if (_nativeDialoguePolicy.Value != null) return null;
@@ -220,7 +220,7 @@ internal sealed partial class MemoryStore
                 MemoryTurn? latest = _history.LastOrDefault(t => t.Role == "assistant"
                     && t.DeliveryState == "delivered" && IsMentionAllowed(t)
                     && !IsExperienceSuppressed(t.EventId));
-                bool otherNativeSpeakerAfter = latest != null && _native.Any(t => t.Timestamp > latest.Timestamp
+                bool otherNativeSpeakerAfter = latest != null && SceneRows(_native).Any(t => t.Timestamp > latest.Timestamp
                     && t.Role is not ("lilith" or "player"));
                 if (latest != null && !otherNativeSpeakerAfter && IsNativeUtterance(latest)
                     && latest.SessionId == _sessionId

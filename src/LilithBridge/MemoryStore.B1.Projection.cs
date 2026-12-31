@@ -30,14 +30,29 @@ internal sealed partial class MemoryStore
         IReadOnlyList<RequestSourceBody>? hostBodies = null,
         IReadOnlyList<RequestSourceBody>? jsonFallbackHostBodies = null,
         bool naturalPresentation = false)
-        => CaptureB1View(request.Id, request.UserEventId, request.SemanticMaterial?.Result, query, footprint,
-            hostBodies: hostBodies, jsonFallbackHostBodies: jsonFallbackHostBodies, naturalPresentation: naturalPresentation);
+    {
+        bool ordinary = !request.IsAutonomousImpulse && request.SharedTurn == null && request.UserEventId.Length > 0
+            && !string.IsNullOrWhiteSpace(query) && !MemorySemantics.SkipAutomaticRecall(query)
+            && !B1IsExplicitLookup(query) && !MemorySemantics.IsLowInfoGreetingOrFiller(query);
+        return BuildB1View(request.Id, request.UserEventId, request.SemanticMaterial?.Result, query, footprint,
+            false, null, true, B1ReadQueryPurpose.HistoricalQuery, hostBodies, jsonFallbackHostBodies, naturalPresentation,
+            ordinary ? request.ReencounterForB1(naturalPresentation, hostBodies) : null);
+    }
 
     // The ordinary dialogue wrapper supplies the same three scalar values. The
     // read-only caller has no current input, owner, result slot or write contract.
     private B1Packet CaptureB1View(string requestId, string userEventId, SemanticRecallResult? semantic,
         string query, IEnumerable<MemoryTurn> footprint, bool proactiveReadOnly = false, BridgeConfig? config = null, bool includeHistoricalProposals = true, B1ReadQueryPurpose readQueryPurpose = B1ReadQueryPurpose.HistoricalQuery,
         IReadOnlyList<RequestSourceBody>? hostBodies = null, IReadOnlyList<RequestSourceBody>? jsonFallbackHostBodies = null, bool naturalPresentation = false)
+        => BuildB1View(requestId, userEventId, semantic, query, footprint, proactiveReadOnly, config,
+            includeHistoricalProposals, readQueryPurpose, hostBodies, jsonFallbackHostBodies, naturalPresentation,
+            null);
+
+    private B1Packet BuildB1View(string requestId, string userEventId, SemanticRecallResult? semantic,
+        string query, IEnumerable<MemoryTurn> footprint, bool proactiveReadOnly, BridgeConfig? config,
+        bool includeHistoricalProposals, B1ReadQueryPurpose readQueryPurpose,
+        IReadOnlyList<RequestSourceBody>? hostBodies, IReadOnlyList<RequestSourceBody>? jsonFallbackHostBodies,
+        bool naturalPresentation, B1Reencounter? ordinary)
     {
         lock (_experienceLock)
         {
@@ -97,12 +112,22 @@ internal sealed partial class MemoryStore
                 }
             }
             var readingRoots = new List<B1Ref>();
+            // Keep the current input and the supplied conversation available
+            // for a new reading. A retained idea can also bring its historical
+            // source words, independently of the ordinary experience search.
+            bool skipArchive = !proactiveReadOnly && MemorySemantics.SkipAutomaticRecall(query);
             bool explicitB1SemanticLookup = !proactiveReadOnly && B1IsExplicitLookup(query);
             bool B1BlockedForView(string version)
             {
                 string m = B1ManagementState(doc, version);
-                return m is "suppressed" or "withdrawn" or "deleting" or "deleted"
-                    || (!explicitB1SemanticLookup && IsB1SettledState(m));
+                if (m is "suppressed" or "withdrawn" or "deleting" or "deleted") return true;
+                if (explicitB1SemanticLookup) return false;
+                if (IsB1SettledState(m)) return true;
+                // Setting aside the selected revision must not revive an older one.
+                // Compare/qualify and independent hypotheses keep their own heads.
+                return FindB1(doc, version) is { } entry
+                    && doc.Current.TryGetValue(entry.LogicalId, out var head) && head != version
+                    && IsB1SettledState(B1ManagementState(doc, head));
             }
             bool Add(B1Ref reference, string role = "context", bool quiet = false, B1Ref? discovery = null, int? order = null)
             {
@@ -204,7 +229,7 @@ internal sealed partial class MemoryStore
             FindB1(doc, "");
             var terms = B1SearchTokens(query);
             var discoveryTerms = terms.Where(B1DiscoveryContent).ToHashSet(StringComparer.Ordinal);
-            var ranked = doc.Entries.Where(e => !B1BlockedForView(e.Version))
+            var ranked = doc.Entries.Where(e => !skipArchive && !B1BlockedForView(e.Version))
                 .Select(e => { var tokens = _b1SearchIndex[e.Version]; var objects = _b1SourceSearchIndex[e.Version];
                     int overlap = terms.Count(tokens.Contains), objectOverlap = terms.Count(objects.Contains);
                     double textScore = terms.Count == 0 || tokens.Count == 0 ? 0d
@@ -264,14 +289,14 @@ internal sealed partial class MemoryStore
                     && (x.Corroborated || x.Overlap >= MemorySemantics.MinRecallOverlap || x.Score >= 0.5)).OrderByDescending(x => x.Score)
                 .ThenByDescending(x => doc.Current.GetValueOrDefault(x.Entry.LogicalId) == x.Entry.Version)
                 .ThenByDescending(x => x.Entry.At).ToList();
-            var typed=SemanticResultMatches(query,semantic,SemanticDomain.B1)&&semantic!.QueryId==requestId
+            var typed=!skipArchive && SemanticResultMatches(query,semantic,SemanticDomain.B1)&&semantic!.QueryId==requestId
                 && B1SemanticDiscoveryPermitted(query, semantic)
                 ? semantic.Candidates.Where(c=>c.Kind=="b1" && B1SemanticCandidatePermitted(c, semantic, explicitB1SemanticLookup))
                     .OrderByDescending(c=>c.Score)
-                    .Select(c=>doc.Entries.FirstOrDefault(e=>e.Version==c.EventId
+                    .Select(c=>c.EventId != null && FindB1(doc,c.EventId) is { } e
                         && c.Version==e.Revision.ToString()&&c.TextHash==SemanticTextHash(B1DiscoveryText(e))
                         && !B1BlockedForView(e.Version)
-                        && MatchScope(e)))
+                        && MatchScope(e) ? e : null)
                     .Where(e=>e!=null).Cast<B1Entry>()
                     .Select(e=>(Entry:e,Score:0d,Overlap:0,Corroborated:false,Discovery:(B1Ref?)null)).ToList()
                 : ranked.Take(0).ToList();
@@ -439,6 +464,14 @@ internal sealed partial class MemoryStore
             if(packet.Diagnostic=="not_found"&&semantic!=null&&(semantic.Unavailable.Length>0||!semantic.IndexComplete))
                 packet.Diagnostic="discovery_incomplete";
             B1ProjectionBudget.Select(packet, plan, proactiveReadOnly, hostBodies, jsonFallbackHostBodies, naturalPresentation);
+            if (ordinary != null)
+            {
+                int before = packet.Materials.Count;
+                RejoinB1(doc, packet, query, ordinary.Config, ordinary.Quotes, hostBodies, jsonFallbackHostBodies);
+                if (ordinary.CanLookUp && before == packet.Materials.Count)
+                    RejoinReportedReply(doc, packet, query, ordinary, semantic, hostBodies, jsonFallbackHostBodies);
+                if (ordinary.CanLookUp) LocateB1Formation(doc, packet);
+            }
             PreparationTiming.Current?.Value("semantic_b1_supplied",materials.Count(m=>m.Ref.Kind=="b1"));
             packet.Footprint.Clear();
             packet.Footprint.AddRange((proactiveReadOnly ? Enumerable.Empty<B1Ref>()

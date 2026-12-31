@@ -17,20 +17,28 @@ internal sealed partial class MemoryStore
             "today", "tomorrow", "yesterday", "please", "maybe", "before", "after", "again", "this", "that" })
         .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(t => t.Length).Select(Regex.Escape)),
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase));
-    private static (string Text, HashSet<string> Tokens) B1LateContent(string text)
+    // Immutable text only. The refusal test, query constraints and source
+    // permissions are still evaluated in this read, never saved with tokens.
+    private sealed record LateLexicon(string Text, HashSet<string> Tokens);
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, LateLexicon> _lateLexicon = new();
+    private LateLexicon CachedLate(string text) => text.Length > 8192
+        ? B1LateContent(text) : _lateLexicon.GetValue(text, B1LateContent);
+    private static LateLexicon B1LateContent(string text)
     {
         string masked = B1LateFrames.Value.Replace(text.ToLowerInvariant(), m => new string(' ', m.Length));
         var tokens = MemorySemantics.MatchingTokens(masked).Where(B1DiscoveryContent)
             .Where(t => Regex.IsMatch(t, @"^[\u3400-\u9fff]{2}$")
                 || t.Length >= 3 && Regex.IsMatch(t, @"^[a-z0-9]+$")).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return (masked, tokens);
+        return new(masked, tokens);
     }
-    private static bool B1QueryAllowsWord(MemoryTurn t, string query)
+    private static bool B1QueryAllowsWord(MemoryTurn t, string query) => B1WordFilter(query)(t);
+    private static Func<MemoryTurn, bool> B1WordFilter(string query)
     {
         string speaker = MemorySemantics.RequestedHistorySpeaker(query);
         var policy = MemorySemantics.ParseExperienceRecallQuery(query);
-        return (speaker.Length == 0 || t.Role == speaker) && (policy == null || policy.Allows(t))
-            && MemorySemantics.RecallIdentifiers(query).All(id => MemorySemantics.ContainsRecallIdentifier(t.Text, id));
+        var identifiers = MemorySemantics.RecallIdentifiers(query);
+        return t => (speaker.Length == 0 || t.Role == speaker) && (policy == null || policy.Allows(t))
+            && identifiers.All(id => MemorySemantics.ContainsRecallIdentifier(t.Text, id));
     }
     // Once per snapshot: no recursive roots, no global relevance-floor change,
     // no permission-footprint-to-object conversion and no persistent index.
@@ -39,18 +47,19 @@ internal sealed partial class MemoryStore
     {
         if (roots.Count == 0 || MemorySemantics.SkipAutomaticRecall(query)
             || MemorySemantics.RequestedHistorySpeaker(query) == "assistant") return Array.Empty<B1LateWord>();
+        var allows = B1WordFilter(query);
         var actualRoots = roots.Where(r => r.Kind == "utterance")
             .Select(r => (Ref:r, Turn:B1Turn(r.Kind, r.Version), Resolved:ResolveB1(r, doc, new())))
             .Where(x => x.Turn is { Role:"user", Origin:"user", DeliveryState:"received" }
-                && x.Turn.SessionId.Length > 0 && x.Resolved.Found && B1QueryAllowsWord(x.Turn, query))
+                && x.Turn.SessionId.Length > 0 && x.Resolved.Found && allows(x.Turn))
             .GroupBy(x => x.Ref.Key).Select(g => g.First()).Take(4).ToList();
         var rootIds = actualRoots.Select(x => x.Ref.Version).ToHashSet();
         var sessionIds = actualRoots.Select(x => x.Turn!.SessionId).ToHashSet();
-        var sessions = _b1ReadTurns.Values.Where(t => t.SchemaVersion == 1 && t.Role == "user" && t.Origin == "user"
+        var sessions = _b1ReadTurns.Matching(t => t.SchemaVersion == 1 && t.Role == "user" && t.Origin == "user"
                 && t.DeliveryState == "received" && t.EventId != input && sessionIds.Contains(t.SessionId))
             .GroupBy(t => t.SessionId).ToDictionary(g => g.Key,
                 g => g.OrderBy(t => t.Timestamp).ThenBy(t => t.Sequence).ToList());
-        var content = sessions.Values.SelectMany(x => x).ToDictionary(t => t.EventId, t => B1LateContent(t.Text));
+        var content = sessions.Values.SelectMany(x => x).ToDictionary(t => t.EventId, t => CachedLate(t.Text));
         var frequencies = sessions.ToDictionary(s => s.Key, s => s.Value
             .SelectMany(t => content[t.EventId].Tokens).GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase));
@@ -62,12 +71,12 @@ internal sealed partial class MemoryStore
             int start = users.FindIndex(t => t.EventId == root.EventId);
             if (start < 0) continue;
             // Use the exact resolved source view, not an unchecked raw-turn lookup.
-            var basis = B1LateContent(rootView.Resolved.Material!.Text).Tokens;
+            var basis = CachedLate(rootView.Resolved.Material!.Text).Tokens;
             foreach (var later in users.Skip(start + 1))
             {
                 // A later ordinary turn cannot jump over an existing refusal.
                 if (MemorySemantics.SkipAutomaticRecall(later.Text)) break;
-                if (rootIds.Contains(later.EventId) || !B1QueryAllowsWord(later, query)) continue;
+                if (rootIds.Contains(later.EventId) || !allows(later)) continue;
                 var value = content[later.EventId];
                 var spans = new List<(int Start, int End, double Weight)>();
                 foreach (string term in basis.Where(value.Tokens.Contains))
@@ -93,18 +102,21 @@ internal sealed partial class MemoryStore
                 pieces = pieces.Where(s => !pieces.Any(other => other.Text != s.Text && other.Text.Contains(s.Text, StringComparison.Ordinal))).ToList();
                 bool distinctiveLong = pieces.Any(s => s.Text.Length >= 6 || s.Text.Length >= 4 && s.Weight >= 1.0 / (1.0 + Math.Log(4)));
                 if (pieces.Count < 2 && !distinctiveLong) continue;
-                var reference = new B1Ref("utterance", later.EventId, B1Hash(later.Text), "history");
-                if (!ResolveB1(reference, doc, new()).Found) continue;
                 candidates.Add(new(later, rootView.Ref with { Purpose = "history" },
                     pieces.Sum(s => s.Weight + Math.Min(8, s.Text.Length) * 0.02)));
             }
         }
         // Content has already admitted every candidate. Reserve each root's
         // newest related wording before early high-overlap repetitions compete.
+        // A rejected candidate cannot occupy a slot. Check in preference
+        // order, continuing until four distinct permitted rows or exhaustion.
+        // The complete session still contributes to frequencies and barriers.
+        bool Permitted(B1LateWord c) => ResolveB1(new("utterance", c.Turn.EventId,
+            B1SourceTextHash(c.Turn.Text), "history"), doc, new()).Found;
         var newest = candidates.GroupBy(c => c.Root.Key).Select(g => g.OrderByDescending(c => c.Turn.Timestamp)
-                .ThenByDescending(c => c.Turn.Sequence).First())
+                .ThenByDescending(c => c.Turn.Sequence).FirstOrDefault(Permitted)).OfType<B1LateWord>()
             .OrderByDescending(c => c.Turn.Timestamp).ThenByDescending(c => c.Score);
-        return newest.Concat(candidates.OrderByDescending(c => c.Score).ThenByDescending(c => c.Turn.Timestamp))
-            .GroupBy(c => c.Turn.EventId).Select(g => g.First()).Take(4).ToList();
+        return newest.Concat(candidates.OrderByDescending(c => c.Score).ThenByDescending(c => c.Turn.Timestamp).Where(Permitted))
+            .DistinctBy(c => c.Turn.EventId).Take(4).ToList();
     }
 }

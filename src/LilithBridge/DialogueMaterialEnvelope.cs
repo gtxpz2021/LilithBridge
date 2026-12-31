@@ -255,17 +255,77 @@ internal static class DialogueMaterialEnvelope
     public const string ParticipationContract = ParticipationSources + ParticipationPrompt.AttributionRule + UtteranceAttribution.Contract;
     public const string OwnTimeContract = ParticipationSources + UtteranceAttribution.Contract + ParticipationPrompt.OwnTimeContract;
 
-    private static object ProjectHistory(IReadOnlyList<ProjectedHistoryTurn> history, bool includeOpportunities) => history.Select(entry => new
+    // Only the repeated attributes of one proven reply run can be shared.
+    // Keep BOTH identity fields on every fragment: the outbound observer
+    // binds each one to the same row.text and its own exact UTF-16 range.
+    private static bool IsCompleteFragment(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (!char.IsSurrogate(text[i])) continue;
+            if (!char.IsSurrogatePair(text, i)) return false;
+            i++;
+        }
+        return true;
+    }
+
+    private static bool CanShareSources(ProjectedHistoryTurn row)
+    {
+        var records = row.Records;
+        if (row.Role != "assistant" || !row.IdentityGuaranteed || records.Count < 2
+            || row.Coverage != "qualified_delivered_prefix_tail_unknown" || row.FirstChunkIndex != 0
+            || row.LastChunkIndex != records.Count - 1 || row.TruncatedHeadOrUnknown
+            || records[0].Origin != "model" || !HistoryBoundary.TryReplyBubble(records[0], out _, out int first)
+            || first != 0)
+            return false;
+        int start = 0;
+        for (int i = 0; i < records.Count; i++)
+        {
+            var r = records[i];
+            if ((i > 0 && !HistoryBoundary.SameReplyRun(records[i - 1], r))
+                || r.CreatedAt == default || UtteranceAttribution.InputSource(r) != null
+                || r.RequestKind != records[0].RequestKind || !IsCompleteFragment(r.Text)
+                || r.Text.Length > row.Text.Length - start
+                || string.CompareOrdinal(row.Text, start, r.Text, 0, r.Text.Length) != 0)
+                return false;
+            start += r.Text.Length;
+        }
+        return start == row.Text.Length;
+    }
+
+    private static object ProjectHistory(IReadOnlyList<ProjectedHistoryTurn> history, bool includeOpportunities,
+        bool shareSources, out int schema)
+    {
+        bool used = false;
+        var rows = history.Select<ProjectedHistoryTurn, object>(entry =>
+        {
+            var speaker = entry.Role;
+            var program_opportunity = includeOpportunities ? UtteranceAttribution.DisplayedOpportunity(entry.Records) : null;
+            var text = entry.Text;
+            var coverage = new { identity_guaranteed = entry.IdentityGuaranteed, scope = entry.Coverage,
+                first_chunk = entry.FirstChunkIndex, last_chunk = entry.LastChunkIndex,
+                actual_fragment_count = entry.ActualFragmentCount };
+            var reported_speech = UtteranceAttribution.Reported(entry.Role, entry.Text);
+            if (!shareSources || !CanShareSources(entry))
+                return new { speaker, program_opportunity, text, coverage, reported_speech, sources = ProjectSources(entry) };
+
+            used = true;
+            var first = entry.Records[0];
+            var shared = new { origin = first.Origin, delivery_state = first.DeliveryState, session_id = first.SessionId };
+            int start = 0;
+            var sources = entry.Records.Select(r =>
             {
-                speaker = entry.Role,
-                program_opportunity = includeOpportunities ? UtteranceAttribution.DisplayedOpportunity(entry.Records) : null,
-                text = entry.Text,
-                coverage = new { identity_guaranteed = entry.IdentityGuaranteed, scope = entry.Coverage,
-                    first_chunk = entry.FirstChunkIndex, last_chunk = entry.LastChunkIndex,
-                    actual_fragment_count = entry.ActualFragmentCount },
-                reported_speech = UtteranceAttribution.Reported(entry.Role, entry.Text),
-                sources = ProjectSources(entry)
+                var source = new { event_id = r.EventId, source_event_id = r.SourceEventId,
+                    created_at = r.CreatedAt, start_char = start, char_count = r.Text.Length };
+                start += r.Text.Length;
+                return source;
             }).ToArray();
+            return new { speaker, program_opportunity, text, coverage, reported_speech, shared, sources };
+        }).ToArray();
+        schema = used ? 2 : 1;
+        return rows;
+    }
 
     private static object ProjectReadableHistory(IReadOnlyList<ProjectedHistoryTurn> history) => history.Select((entry,index) => new
     {
@@ -310,8 +370,38 @@ internal static class DialogueMaterialEnvelope
         return result.ToArray();
     }
 
+    // The system clock in runtime_context is local, while source rows are
+    // normally UTC. Use the same local clock for the two visible events.
+    // This is an interval between recorded events, not time spent waiting.
+    private static object? LastExchange(MemoryTurn[] records, ParticipationSnapshot snapshot)
+    {
+        var users = records.Where(t => t.Role == "user" && t.Kind == "chat"
+            && t.Origin == "user" && t.DeliveryState == "received").ToArray();
+        var replies = records.Where(t => t.Role == "assistant" && t.Kind == "chat"
+            && t.DeliveryState == "delivered").ToArray();
+        var user = users.LastOrDefault();
+        var reply = replies.LastOrDefault();
+        if (user == null || reply == null || user.EventId.Length == 0 || reply.EventId.Length == 0
+            || user.EventId != snapshot.LastChatInputId || reply.EventId != snapshot.LastDeliveredAssistantId
+            || user.SessionId.Length == 0 || user.SessionId != reply.SessionId
+            || records.Count(t => t.EventId == user.EventId) != 1 || records.Count(t => t.EventId == reply.EventId) != 1
+            || user.Timestamp == default || user.Timestamp > reply.Timestamp || reply.Timestamp > snapshot.CapturedAt)
+            return null;
+        return new
+        {
+            player_input_local = user.Timestamp.ToLocalTime().ToString("O"),
+            reply_displayed_local = reply.Timestamp.ToLocalTime().ToString("O"),
+            now_local = snapshot.CapturedAt.ToLocalTime().ToString("O"),
+            full_minutes_since_reply = (long)(snapshot.CapturedAt - reply.Timestamp).TotalMinutes
+        };
+    }
+
     public static string BuildParticipation(string context, IReadOnlyList<ProjectedHistoryTurn> history,
         ParticipationSnapshot? snapshot, HistoryProjectionResult? projection = null, bool includeOpportunities = false)
+        => RenderParticipation(context, history, snapshot, projection, includeOpportunities, false);
+
+    internal static string RenderParticipation(string context, IReadOnlyList<ProjectedHistoryTurn> history,
+        ParticipationSnapshot? snapshot, HistoryProjectionResult? projection, bool includeOpportunities, bool shareSources)
     {
         // Do not expose an identity outside this request's selected/allowed view,
         // or assert a delivery fact whose evidence is no longer in that view.
@@ -321,18 +411,22 @@ internal static class DialogueMaterialEnvelope
         bool replyVisible = snapshot != null && records.Any(t => t.EventId == snapshot.LastDeliveredAssistantId
             && t.Role == "assistant" && t.DeliveryState == "delivered");
         bool? noNewChat = chatVisible && replyVisible ? snapshot!.NoNewChatSinceDeliveredReply : null;
+        var rows = ProjectHistory(history, includeOpportunities, shareSources, out int version);
         return JsonSerializer.Serialize(new
         {
-            kind = "lilith_program_material", schema_version = 1,
+            kind = "lilith_program_material", schema_version = version,
             request_kind = "proactive", request_origin = "program",
+            // Preserve the selected history as a prefix while the same window grows.
+            history = rows,
             snapshot_captured_at = snapshot?.CapturedAt,
             last_chat_input_id = chatVisible ? snapshot!.LastChatInputId : null,
             last_delivered_assistant_id = replyVisible ? snapshot!.LastDeliveredAssistantId : null,
             no_new_chat_since_last_delivered_reply = noNewChat,
-            delivery_context = noNewChat == true ? "你上一段回复已交付，之后玩家尚未提交新的聊天内容。" : null,
+            delivery_context = noNewChat == true ? "你上一段回复已交付，之后玩家尚未提交新的聊天内容。你提过的事，不能据此算作对方已经答应。" : null,
+            last_exchange = noNewChat == true ? LastExchange(records, snapshot!) : null,
             prior_lookup = includeOpportunities ? LookupBeforeReply(history) : "",
             history_window = WindowCoverage(projection),
-            history = ProjectHistory(history, includeOpportunities), runtime_context = context
+            runtime_context = context
         }, DataJson);
     }
 }

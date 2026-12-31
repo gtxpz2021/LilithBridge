@@ -38,11 +38,11 @@
     <RootNamespace>LilithBridge</RootNamespace>
     <!--
       Release version: keep the Mono [BepInPlugin] numeric (System.Version on
-      BepInEx 5, e.g. "0.5.3", not "0.5.3-beta") whenever this changes.
+      BepInEx 5, e.g. "0.5.4", not "0.5.4-beta") whenever this changes.
     -->
-    <Version>0.5.3-beta</Version>
-    <AssemblyVersion>0.5.3.0</AssemblyVersion>
-    <FileVersion>0.5.3.0</FileVersion>
+    <Version>0.5.4-beta</Version>
+    <AssemblyVersion>0.5.4.0</AssemblyVersion>
+    <FileVersion>0.5.4.0</FileVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Lilith Native Bridge</Product>
     <DefineConstants>$(DefineConstants);MONO</DefineConstants>
@@ -167,6 +167,10 @@
     <EmbeddedResource Include="LastFerry.html" LogicalName="LilithBridge.LastFerry.html" />
     <EmbeddedResource Include="PictureHunt.html" LogicalName="LilithBridge.PictureHunt.html" />
     <EmbeddedResource Include="SunWindow.html" LogicalName="LilithBridge.SunWindow.html" />
+    <EmbeddedResource Include="SunProof.html" LogicalName="LilithBridge.SunProof.html" />
+    <EmbeddedResource Include="Interaction.js" LogicalName="LilithBridge.Interaction.html" />
+    <EmbeddedResource Include="JointSheet.js" LogicalName="LilithBridge.JointSheet.html" />
+    <EmbeddedResource Include="TwoBars.html" LogicalName="LilithBridge.TwoBars.html" />
     <EmbeddedResource Include="SportsDay.html" LogicalName="LilithBridge.SportsDay.html" />
     <EmbeddedResource Include="MistHarbor.html" LogicalName="LilithBridge.MistHarbor.html" />
   </ItemGroup>

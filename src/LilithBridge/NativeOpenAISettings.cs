@@ -18,7 +18,7 @@ internal sealed partial class NativeOpenAISettings
     private readonly TMP_Text _modelCaption,_budgetCaption,_dialogueNote,_deepseekBackground;
     private readonly TMP_Text _subtitle,_normalUse,_effortCaption,_applyModel;
     private bool _localLayout;
-    private readonly TMP_Text _deepseekReflection,_deepseekMemory;
+    private readonly TMP_Text _deepseekReflection,_deepseekRepair;
     private readonly GameObject[] _openAIBackgroundWidgets;
     private readonly RectTransform[] _pages=new RectTransform[6];
     private readonly Image[] _tabs=new Image[6];
@@ -30,6 +30,8 @@ internal sealed partial class NativeOpenAISettings
     private CancellationTokenSource? _network;
     private bool Busy=>_catalogTask!=null||_testTask!=null;
     private string[]? _available;
+    private BridgeConfig? _catalogSource;
+    private readonly TMP_Text _mainRefresh, _backgroundRefresh;
     private DateTimeOffset _storyStatusAt=DateTimeOffset.MinValue;
     internal NativeOpenAISettings(Transform parent,TMP_Text font,Action close)
     {
@@ -54,6 +56,8 @@ internal sealed partial class NativeOpenAISettings
         _provider=Button("ProviderSelect",new Vector2(113,144),new Vector2(440,38),ProviderChoices);
         _modelCaption=Caption("API 模型",-330,94);
         _model=Button("ModelSelect",new Vector2(113,94),new Vector2(440,38),()=>ModelChoices(false));
+        _mainRefresh=Button("RefreshApiModels",new Vector2(276,94),new Vector2(114,38),FetchModels);
+        _mainRefresh.fontSize=16;
         _effortCaption=Caption("思考强度",-330,44);
         _effort=Button("EffortSelect",new Vector2(113,44),new Vector2(440,38),EffortChoices);
         _budgetCaption=Caption("输出预算",-330,-6);
@@ -61,7 +65,7 @@ internal sealed partial class NativeOpenAISettings
         Caption("等待上限",-330,-56);
         _timeout=Button("TimeoutSelect",new Vector2(113,-56),new Vector2(440,38),TimeoutChoices);
         _customModel=Input("CustomModel",new Vector2(-51,-110),new Vector2(562,34),false,"自定义 API 模型 ID（可选）",128);
-        _applyModel=Button("ApplyModel",new Vector2(284,-110),new Vector2(98,34),()=>ChangeDialogue("model",_customModel.text.Trim(),_config.ModelProvider));_applyModel.text="应用 ID";
+        _applyModel=Button("ApplyModel",new Vector2(284,-110),new Vector2(98,34),()=>ChangeDialogue("model",_customModel.text.Trim(),_config.ModelProvider,_config.OpenAIAuthMode));_applyModel.text="应用 ID";
         _dialogueNote=Note("",new Vector2(0,-158),new Vector2(666,46),16);
 
         _building=_pages[1];
@@ -69,16 +73,20 @@ internal sealed partial class NativeOpenAISettings
         _backgroundEnabled=Button("BackgroundEnabled",new Vector2(113,144),new Vector2(440,38),()=>Choose("BackgroundEnabled",new[]{"true","false"},_config.OpenAIBackgroundEnabled?"true":"false",v=>Change("background.enabled",v),v=>v=="true"?"开启":"关闭"));
         Caption("后台模型",-330,94);
         _backgroundModel=Button("BackgroundModel",new Vector2(113,94),new Vector2(440,38),()=>ModelChoices(true));
+        _backgroundRefresh=Button("RefreshApiBackground",new Vector2(276,94),new Vector2(114,38),FetchModels);
+        _backgroundRefresh.fontSize=16;
         Caption("反思强度",-330,44);
-        _backgroundEffort=Button("BackgroundEffort",new Vector2(113,44),new Vector2(440,38),()=>Choose("BackgroundEffort",OpenAIProtocol.Efforts(_config.OpenAIBackgroundModel),_config.OpenAIBackgroundEffort,v=>Change("background.reasoning_effort",v),EffortLabel));
+        _backgroundEffort=Button("BackgroundEffort",new Vector2(113,44),new Vector2(440,38),()=>
+            Choose("BackgroundEffort",OpenAIProtocol.Efforts(_config.OpenAIBackgroundModel, _config.UsesChatGPT),
+                _config.OpenAIBackgroundEffort,v=>Change("background.reasoning_effort",v),v=>DisplayEffort(_config,v)));
         Caption("后台预算",-330,-6);
         _backgroundBudget=Button("BackgroundBudget",new Vector2(113,-6),new Vector2(440,38),()=>Choose("BackgroundBudget",new[]{"1024","4096","8192","16384"},_config.OpenAIBackgroundMaxTokens.ToString(),v=>Change("background.max_output_tokens",v),v=>v+" token（含思考）"));
-        _backgroundDetails=Note("默认 Terra / low，独立于对话模型。选择 Astra 不会再连带升级后台。\nTerra 的记忆辅助固定使用 none / 1024；其他后台任务使用本页设置。\n后台等待上限默认 120 秒。失败后依次冷却 2、10、30 分钟，不自动加预算。\n关闭后台后会保留待处理材料；再次开启也不会把失败算成已经完成。",new Vector2(0,-103),new Vector2(666,126),17);
+        _backgroundDetails=Note("默认 Terra / low，独立于对话模型。选择 Astra 不会再连带升级后台。\n后台任务使用本页预算。反思可在「推荐使用设置」单独关闭。\n后台等待上限默认 120 秒。失败后依次冷却 2、10、30 分钟，不自动加预算。\n关闭后台后会保留待处理材料；再次开启也不会把失败算成已经完成。",new Vector2(0,-103),new Vector2(666,126),17);
 
         _openAIBackgroundWidgets=_pages[1].GetComponentsInChildren<RectTransform>(true)
             .Where(t=>t.parent==_pages[1]).Select(t=>t.gameObject).ToArray();
         _deepseekReflection=Button("DeepSeekReflectionModel",new Vector2(0,133),new Vector2(666,40),()=>DeepSeekTaskChoices("reflection"));
-        _deepseekMemory=Button("DeepSeekMemoryModel",new Vector2(0,80),new Vector2(666,40),()=>DeepSeekTaskChoices("memory"));
+        _deepseekRepair=Button("DeepSeekRepairModel",new Vector2(0,80),new Vector2(666,40),()=>DeepSeekTaskChoices("memory"));
         _deepseekBackground=Note("",new Vector2(0,-46),new Vector2(666,180),17);
 
         _building=_pages[2];
@@ -86,7 +94,7 @@ internal sealed partial class NativeOpenAISettings
         Button("SaveKey",new Vector2(284,139),new Vector2(98,36),SaveKey).text="加密保存";
         _keyState=Text("",new Vector2(-45,101),new Vector2(575,28),16);_keyState.color=Muted;
         Button("DeleteKey",new Vector2(284,101),new Vector2(98,30),DeleteKey).text="删除密钥";
-        Button("AccountModels",new Vector2(-170,53),new Vector2(325,38),FetchModels).text="核对账户模型 · 不生成";
+        Button("AccountModels",new Vector2(-170,53),new Vector2(325,38),FetchModels).text="刷新 API 模型列表 · 不生成";
         Button("CheapProbe",new Vector2(170,53),new Vector2(325,38),TestConnection).text="所选模型极短试连 · 付费";
         Note("启用后，角色提示、输入、选中的对话/记忆/反思及获准回看的旧思考、笔记和工具结果会发送至 OpenAI（api.openai.com）。允许看图时还包括图片/截图。API 按量计费，思考也消耗输出预算。\n试连仅发送“Reply only OK.”，最多 32 输出 token，不发送相处资料。请求使用 store=false，这不等于零数据保留。",new Vector2(0,-35),new Vector2(666,116),16);
         _consent=Button("RuntimeDataPermission",new Vector2(0,-124),new Vector2(666,40),()=>Change("allow_runtime_data",_config.OpenAIDataConsent?"false":"true"));
@@ -109,7 +117,7 @@ internal sealed partial class NativeOpenAISettings
         _visionToggle=Button("VisionEnabled",new Vector2(0,113),new Vector2(666,34),()=>ToggleDailyCapability("vision"));
         _b1Toggle=Button("B1Enabled",new Vector2(0,69),new Vector2(666,34),()=>ToggleDailyCapability("b1"));
         _reviewToggle=Button("ReviewContextEnabled",new Vector2(0,25),new Vector2(666,34),()=>ToggleDailyCapability("review"));
-        Note("看屏只按需截图，交给当前模型处理。本机模式下截图留在本机；不会定时自动截屏，默认不落盘。\n理解保存把整理出的理解存入本地 B1，并启用后台反思与主动只读查阅；已有理解保留。\n按需回看由她决定是否查旧记录、笔记或作品，可能增加等待时间或云端费用。三个开关随时可关。",new Vector2(0,-53),new Vector2(666,100),15);
+        Note("看屏只按需截图，交给当前模型处理。本机模式下截图留在本机；不会定时自动截屏，默认不落盘。\n理解保存会把她的理解存入本地 B1，允许反思与主动查阅。反思还受独立开关限制。\n按需回看由她决定是否查旧记录、笔记或作品，可能增加等待时间或云端费用。三个开关随时可关。",new Vector2(0,-53),new Vector2(666,100),15);
         _temporaryExpressions=Button("TemporaryExpressions",new Vector2(0,-132),new Vector2(666,32),ToggleTemporaryExpressions);
         Note("实验开关：工具调用前可先显示临时气泡，不并入长期历史。",new Vector2(0,-162),new Vector2(666,22),13);
 
@@ -121,23 +129,52 @@ internal sealed partial class NativeOpenAISettings
         ShowTab(0);_panel.gameObject.SetActive(false);
     }
     private static Color Muted=>new(.65f,.75f,.82f,1);
-    private static string EffortLabel(string value)=>value switch{"none"=>"关闭 · none","low"=>"低 · low","medium"=>"中 · medium","high"=>"高 · high","xhigh"=>"很高 · xhigh","max"=>"最大 · max",_=>"API 默认"};
-    private static string ModelLabel(string value)=>value switch{"gpt-6-astra"=>"GPT-6 Astra","gpt-6.1-sol"=>"GPT-6.1 Sol","gpt-6.1-terra"=>"GPT-6.1 Terra",_=>value};
+    private static string ModelLabel(string value) => value switch
+    {
+        "gpt-6.3-astra"=>"GPT-6.3 Astra", "gpt-6.2-astra"=>"GPT-6.2 Astra", "gpt-6.2-sol"=>"GPT-6.2 Sol",
+        "gpt-6-astra"=>"GPT-6 Astra", "gpt-6-luna"=>"GPT-6 Luna", "gpt-6-sol"=>"GPT-6 Sol",
+        "gpt-6.1-sol"=>"GPT-6.1 Sol", "gpt-6.1-terra"=>"GPT-6.1 Terra", _=>value
+    };
     private void ModelChoices(bool background)
     {
         if(_config.IsLocal)return;
         if(_config.UsesChatGPT){BeginChatGPTModels(background);return;}
-        if(background)
+        if(ApiModelCatalog.IsApi(_config))
         {
-            Choose("BackgroundModel",OpenAIProtocol.Presets.Concat(new[]{_config.OpenAIBackgroundModel}).Distinct().ToArray(),
-                _config.OpenAIBackgroundModel,v=>Change("background.model",v),ModelLabel);
+            var bound=_config;
+            string selected=background?bound.OpenAIBackgroundModel:bound.OpenAIModel;
+            string[] models=ApiModelCatalog.Choices(_available,selected);
+            int pageSize=24;
+            void DrawPage(int offset)
+            {
+                var entries=models.Skip(offset).Take(pageSize).ToList();
+                if(offset>0)entries.Insert(0,"<");
+                if(offset+pageSize<models.Length)entries.Add(">");
+                Choose(background?"BackgroundModel":"ModelSelect",entries.ToArray(),selected,value=>
+                {
+                    if(!ApiModelCatalog.SameAccount(bound,_config))return;
+                    if(value=="<"||value==">"){DrawPage(offset+(value=="<"?-pageSize:pageSize));return;}
+                    try
+                    {
+                        Refresh(ConfigStore.SetApiModel(bound,background,value));
+                        _status.text=background?"后台模型已保存，对话模型保持原样。":"对话模型已保存，后台模型保持原样。";
+                    }
+                    catch{_status.text="账户或设置已变化，未保存。请重新选择。";}
+                },value=>value=="<"?"上一页":value==">"?"下一页":ModelLabel(value)
+                    +(_available!=null&&!_available.Contains(value)?" · 当前自选":""));
+            }
+            DrawPage(0);
+            _status.text=_available==null?"当前为内置列表，点击「刷新列表」可读取 API 账户目录。"
+                :"当前为 API 账户目录中的对话候选。模型可见不保证支持全部工具与参数。";
             return;
         }
-        string provider=_config.ModelProvider;string auth=_config.OpenAIAuthMode;
-        Choose("ModelSelect",DialogueProviderOptions.Models(_config),provider=="openai"?DialogueProviderOptions.Model(_config):DeepSeekModels.SelectionId(_config.Model),
-            v=>ChangeDialogue("model",v,provider,auth),v=>provider=="openai"?ModelLabel(v):DeepSeekModels.Label(v));
+        if(background)return;
+        string provider=_config.ModelProvider;
+        Choose("ModelSelect",DialogueProviderOptions.Models(_config),DeepSeekModels.SelectionId(_config.Model),
+            v=>ChangeDialogue("model",v,provider),DeepSeekModels.Label);
     }
     private static string DisplayEffort(BridgeConfig config,string value) =>
+        value=="api_default" ? (config.UsesChatGPT ? "跟随计划默认" : "API 默认") :
         DialogueProviderOptions.EffortLabel(config,value)+(config.IsLocal?"":" · "+value);
     private void EffortChoices()
     {
@@ -219,7 +256,7 @@ internal sealed partial class NativeOpenAISettings
             Refresh(ConfigStore.SetDailyCapability(name,next));
             _status.text=next
                 ? name=="vision"?"看屏已开启；后续请求按需取当前屏幕，截图默认不落盘。"
-                    :name=="b1"?"理解保存、后台反思与主动只读查阅已开启；已有理解保留。"
+                    :name=="b1"?"已开启理解保存和主动只读查阅。B1 反思仍需反思开关和后台许可。"
                     :"按需回看已开启；她会在需要时自行查阅旧记录。"
                 :name=="vision"?"看屏已关闭；后续请求不会再取当前屏幕。"
                     :name=="b1"?"理解保存已关闭；已有理解、笔记和记忆保留，不再新增 B1 理解。"
@@ -294,14 +331,16 @@ internal sealed partial class NativeOpenAISettings
             :"本页只调整 DeepSeek 对话；OpenAI 设置保持不变。\nFlash 支持图像，Pro 仅文本；思考模式沿用原有预算。";
         if(config.UsesChatGPT)_dialogueNote.text="Using ChatGPT plan · 认证账户页可管理用量。\n模型来自此账户目录；不发送 API 输出上限参数。";
         foreach(var widget in _openAIBackgroundWidgets)widget.SetActive(config.IsOpenAI);
+        RefreshApiCatalog(config);
         _deepseekBackground.gameObject.SetActive(deepSeek);
         _deepseekReflection.transform.parent.gameObject.SetActive(deepSeek);
-        _deepseekMemory.transform.parent.gameObject.SetActive(deepSeek);
+        _deepseekRepair.transform.parent.gameObject.SetActive(deepSeek);
         _deepseekReflection.text="反思模型："+DeepSeekModels.Label(config.ReflectionModel)+"  ▾";
-        _deepseekMemory.text="记忆提取模型："+DeepSeekModels.Label(config.AuxModel)+"  ▾";
-        _deepseekBackground.text="DeepSeek 后台模型独立于对话模型，选择只对后续请求生效。\nFlash 支持图像，Pro 仅文本；账户权限与费用以提供方为准。\n旧 Flash / Vision ExP 配置仍可读取；不会自动改写。\nOpenAI 后台设置独立保留，切换提供方后可编辑。";
+        _deepseekRepair.text="触摸部位纠错模型："+DeepSeekModels.Label(config.AuxModel)
+            +(config.CoherenceGuardEnabled && config.TouchEventRepairEnabled ? "  ▾" : "（纠错已关闭）  ▾");
+        _deepseekBackground.text="DeepSeek 后台模型独立于对话模型，选择只对后续请求生效。\n选择纠错模型不会自动开启纠错。\nFlash 支持图像，Pro 仅文本；账户权限与费用以提供方为准。\n旧 Flash / Vision ExP 配置仍可读取；不会自动改写。\nOpenAI 后台设置独立保留，切换提供方后可编辑。";
         _backgroundEnabled.text=(config.OpenAIBackgroundEnabled?"开启":"关闭")+"  ▾";_backgroundModel.text=ModelLabel(config.OpenAIBackgroundModel)+"  ▾";
-        _backgroundEffort.text=EffortLabel(config.OpenAIBackgroundEffort)+"  ▾";_backgroundBudget.text=config.UsesChatGPT?"由 ChatGPT 计划决定":config.OpenAIBackgroundMaxTokens+" token（含思考）  ▾";
+        _backgroundEffort.text=DisplayEffort(config,config.OpenAIBackgroundEffort)+"  ▾";_backgroundBudget.text=config.UsesChatGPT?"由 ChatGPT 计划决定":config.OpenAIBackgroundMaxTokens+" token（含思考）  ▾";
         _backgroundBudget.transform.parent.GetComponent<Button>().interactable=!config.UsesChatGPT;
         if(DateTimeOffset.UtcNow-_storyStatusAt>TimeSpan.FromSeconds(1)){_storyStatus.text=PreviousStoryArchive.Status(config);_storyStatusAt=DateTimeOffset.UtcNow;}
         _storyConsent.text=config.StoryDataConsent?"已允许作品片段供给 · 点击停用":"我已了解外发范围 · 启用作品资料";
@@ -320,7 +359,6 @@ internal sealed partial class NativeOpenAISettings
         if(config.IsLocal)return;
         _keyState.text=OpenAICredentialStore.Exists(config.DataDirectory)?"密钥已加密保存 · 不回显":"尚未配置 OpenAI 密钥";
         _consent.text=config.OpenAIDataConsent?"已允许发送相处资料 · 点击停用":"我已了解费用与数据流 · 允许发送相处资料";
-        if(_catalogTask is {IsCompleted:true}){try{_available=_catalogTask.GetAwaiter().GetResult();_status.text=config.OpenAIModel+(_available.Contains(config.OpenAIModel)?" 在账户模型列表中。":" 未在账户模型列表中，请核对权限。");}catch(Exception e){ShowNetworkError(e);}_catalogTask=null;}
         if(_testTask is {IsCompleted:true}){try{_status.text=_testTask.GetAwaiter().GetResult();}catch(Exception e){ShowNetworkError(e);}_testTask=null;}
     }
     private void ShowNetworkError(Exception e)=>_status.text=e is InvalidOperationException?e.Message:e is OpenAIProtocolException p?p.Message:e is OperationCanceledException?"请求超时或已取消，没有自动重试。":"请求失败，请检查网络、密钥与账户权限。";
@@ -345,15 +383,73 @@ internal sealed partial class NativeOpenAISettings
         if(!PreviousStoryArchive.IsAvailable(preview)){_status.text="本地第一作库不可读，请检查资料安装；当前选择和许可未改动。";return;}
         StoryChange("file",path);
     }
-    private void SaveKey(){if(!_config.IsOpenAI)return;try{OpenAICredentialStore.Save(_config.DataDirectory,_key.text);_config=ConfigStore.Refresh();_status.text="密钥已加密保存，可核对账户模型或进行极短试连。";}catch{_status.text="密钥未保存，请检查输入或 Windows 加密权限。";}finally{_key.text="";Refresh(_config);}}
-    private void DeleteKey(){if(!_config.IsOpenAI)return;try{OpenAICredentialStore.Delete(_config.DataDirectory);ConfigStore.SetOpenAIOption("allow_runtime_data","false");_config=ConfigStore.Refresh();_status.text="密钥已删除，相处资料发送已停用。";Refresh(_config);}catch{_status.text="删除未完成，请检查文件权限。";}}
+    private void SaveKey(){if(!_config.IsOpenAI)return;try{OpenAICredentialStore.Save(_config.DataDirectory,_key.text);ClearApiCatalog();_config=ConfigStore.Refresh();_status.text="密钥已加密保存，可核对账户模型或进行极短试连。";}catch{_status.text="密钥未保存，请检查输入或 Windows 加密权限。";}finally{_key.text="";Refresh(_config);}}
+    private void DeleteKey(){if(!_config.IsOpenAI)return;try{OpenAICredentialStore.Delete(_config.DataDirectory);ClearApiCatalog();ConfigStore.SetOpenAIOption("allow_runtime_data","false");_config=ConfigStore.Refresh();_status.text="密钥已删除，相处资料发送已停用。";Refresh(_config);}catch{_status.text="删除未完成，请检查文件权限。";}}
     private void StartNetwork(){_network?.Dispose();_network=new CancellationTokenSource(TimeSpan.FromSeconds(35));_status.text="正在请求 OpenAI，不发送相处资料…";}
-    private void FetchModels(){if(!_config.IsOpenAI)return;if(_config.UsesChatGPT){BeginChatGPTModels(false);return;}if(Busy)return;StartNetwork();_catalogTask=OpenAISettings.FetchModelsAsync(_config.DataDirectory,_network!.Token);}
+    private void ClearApiCatalog()
+    {
+        if(_catalogTask!=null){_network?.Cancel();Observe(_catalogTask);_catalogTask=null;}
+        _catalogSource=null;
+        _available=null;
+    }
+    private void FetchModels()
+    {
+        if(!ApiModelCatalog.IsApi(_config))return;
+        if(ChatGPTBusy){_status.text="正在处理另一项账户请求，请稍后再试。";return;}
+        if(string.IsNullOrWhiteSpace(_config.ApiKey)){_status.text="请先在「密钥与隐私」保存 OpenAI API 密钥。";return;}
+        var selected=_config;
+        _catalogSource=selected;
+        StartNetwork();
+        var token=_network!.Token;
+        _status.text="正在读取 API 模型目录，不生成内容，也不发送相处资料。";
+        _catalogTask=Task.Run(()=>OpenAISettings.FetchApiCatalogAsync(selected.DataDirectory,token,selected),token);
+    }
+    private void RefreshApiCatalog(BridgeConfig config)
+    {
+        bool api=ApiModelCatalog.IsApi(config);
+        if(_catalogSource!=null&&!ApiModelCatalog.SameAccount(_catalogSource,config))
+        { ClearApiCatalog(); CloseChoices(); }
+        if(_catalogTask is {IsCompleted:true})
+        {
+            try
+            {
+                var ids=_catalogTask.GetAwaiter().GetResult();
+                var models=ApiModelCatalog.Candidates(ids);
+                if(models.Length==0)_status.text="未找到通用对话候选，保留原列表与选择。";
+                else
+                {
+                    _available=models;
+                    _status.text="API 已刷新，共 "+models.Length+" 个对话候选。请点击对话或后台模型选择。"
+                        +(ids.Contains(config.OpenAIModel)?"":"当前对话模型未在目录中。");
+                }
+            }
+            catch(OperationCanceledException){_status.text="刷新已取消或超时，保留原列表与选择。";}
+            catch{_status.text="刷新失败，请检查网络和 API 密钥。已保留原列表与选择。";}
+            _catalogTask=null;
+        }
+        void Place(TMP_Text model,TMP_Text button)
+        {
+            var box=model.transform.parent.GetComponent<RectTransform>();
+            var size=new Vector2(api?316:440,38);
+            if(box.sizeDelta!=size)
+            {
+                box.anchoredPosition=new Vector2(api?51:113,94);
+                box.sizeDelta=size;
+                model.rectTransform.sizeDelta=size-new Vector2(24,0);
+            }
+            button.transform.parent.gameObject.SetActive(api);
+            if(!api)return;
+            button.text=_catalogTask==null?"刷新列表":"刷新中…";
+            button.transform.parent.GetComponent<Button>().interactable=_catalogTask==null;
+        }
+        Place(_model,_mainRefresh);
+        Place(_backgroundModel,_backgroundRefresh);
+    }
     private void TestConnection(){if(_config.UsesChatGPT){BeginChatGPTModels(false);return;}if(!_config.IsOpenAI){_status.text="请先选择 OpenAI 提供方及模型；此按钮测试 OpenAI API。";return;}if(Busy)return;StartNetwork();_testTask=OpenAISettings.TestSelectedConnectionAsync(_config,_network!.Token);}
     private void DeepSeekTaskChoices(string task)
     {
         if(_config.ModelProvider!="deepseek")return;
-        string control=task=="reflection"?"DeepSeekReflectionModel":"DeepSeekMemoryModel";
+        string control=task=="reflection"?"DeepSeekReflectionModel":"DeepSeekRepairModel";
         string selected=task=="reflection"?_config.ReflectionModel:_config.AuxModel;
         Choose(control,DeepSeekModels.Choices(_config),DeepSeekModels.SelectionId(selected),value=>
         {

@@ -12,11 +12,19 @@ internal sealed partial class MemoryStore
 {
     internal const string B1File = "v4-b1-continuity-v1.json";
     private B1Document? _b1;
-    private Dictionary<string, MemoryTurn> _b1ReadTurns = new(StringComparer.Ordinal);
+    private B1ReadTable _b1ReadTurns = new(new(StringComparer.Ordinal), null);
     private ExperienceValidationView? _b1BorrowedArchive;
     private Func<DaySourceDependency, bool> _b1Permission = _ => false;
-    private Dictionary<string, B1Resolution> _b1ResolutionMemo = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, bool> _b1FoundMemo = new(StringComparer.Ordinal);
+    // No composite string allocation on each recursive lookup. Version
+    // chooses the bucket only. Equality includes kind, digest and purpose.
+    private sealed class B1MemoComparer : IEqualityComparer<B1Ref>
+    {
+        public bool Equals(B1Ref? x, B1Ref? y) => x == y;
+        public int GetHashCode(B1Ref item) => item.Version?.GetHashCode() ?? 0;
+    }
+    private static readonly B1MemoComparer B1MemoKeys = new();
+    private Dictionary<B1Ref, B1Resolution> _b1ResolutionMemo = new(B1MemoKeys);
+    private Dictionary<B1Ref, bool> _b1FoundMemo = new(B1MemoKeys);
     private List<B1Entry>? _b1IndexedEntries;
     private Dictionary<string, B1Entry> _b1Index = new(StringComparer.Ordinal);
     private Dictionary<string, HashSet<string>> _b1SearchIndex = new(StringComparer.Ordinal);
@@ -30,10 +38,17 @@ internal sealed partial class MemoryStore
     {
         if (!ReferenceEquals(_b1IndexedEntries, doc.Entries))
         {
+            // Source closure needs only a version lookup. Borrowed reads restore
+            // the caller's search indexes, so building them here for every
+            // source batch would discard the same work over and over. The
+            // explicit empty-id warmups for ranking still build all indexes.
+            if (id.Length != 0 && CurrentSourceValidation is { } read)
+                return read.FindB1Version(doc, id);
+            using var building = PreparationTiming.Measure("b1.search_index");
             _b1Index = doc.Entries.ToDictionary(e => e.Version, StringComparer.Ordinal);
-            _b1SearchIndex = doc.Entries.ToDictionary(e => e.Version, e => B1SearchTokens(e.Text + " " + e.Scope), StringComparer.Ordinal);
+            _b1SearchIndex = doc.Entries.ToDictionary(e => e.Version, e => WordsFor(e).Body, StringComparer.Ordinal);
             _b1MeaningSearchIndex = doc.Entries.ToDictionary(e => e.Version,
-                e => B1SearchTokens(B1DiscoveryText(e)), StringComparer.Ordinal);
+                e => WordsFor(e).Meaning, StringComparer.Ordinal);
             // Discovery hints may include legacy declared sources. This never
             // backfills semantic object anchors or strengthens historical provenance.
             _b1SourceSearchIndex = doc.Entries.ToDictionary(e => e.Version,
@@ -79,7 +94,70 @@ internal sealed partial class MemoryStore
         _b1ResolutionMemo.Clear();
         _b1FoundMemo.Clear();
         _b1BorrowedArchive=borrowArchive?GetExperienceValidationView():null;
-        var archive=borrowArchive?Enumerable.Empty<MemoryTurn>():ReadExperiences(true);
+        _b1ReadTurns = B1TurnMap(Enumerable.Empty<MemoryTurn>(),
+            borrowArchive ? null : GetExperienceValidationView().DetachedB1Archive);
+        BuildRawSourceCorrectionReadView();
+        _b1Permission = CreateMaterialPermissionEvaluator(borrowArchive);
+        if(_b1ReadSession){_b1ReadSessionBuilt=true;_b1ReadSessionBorrowed=borrowArchive;}
+    }
+
+    // The archive template has no permission decisions. Its rows are detached
+    // under the experience lock and never returned, even to a B1 reader.
+    // A normal read gets its own copies on first access. The live overlay
+    // (including corrections) is rebuilt with the original last-wins order.
+    private sealed class B1ReadTable
+    {
+        private readonly Dictionary<string, MemoryTurn> _overlay;
+        private readonly Dictionary<string, MemoryTurn>? _archive;
+        private readonly Dictionary<string, MemoryTurn> _copies = new(StringComparer.Ordinal);
+        internal B1ReadTable(Dictionary<string, MemoryTurn> overlay, Dictionary<string, MemoryTurn>? archive)
+        { _overlay = overlay; _archive = archive; }
+
+        internal bool TryGetValue(string key, out MemoryTurn? turn)
+        {
+            if (_overlay.TryGetValue(key, out turn)) return true;
+            if (_archive == null || !_archive.TryGetValue(key, out var source)) return false;
+            turn = Detached(key, source);
+            return true;
+        }
+
+        private MemoryTurn Detached(string key, MemoryTurn source)
+        {
+            lock (_copies)
+            {
+                if (!_copies.TryGetValue(key, out var copy)) _copies[key] = copy = source.Copy();
+                return copy;
+            }
+        }
+
+        // Only the three pure identity/role filters for B1 projection use
+        // this iterator. A shadowing overlay keeps the archive key's slot.
+        internal IEnumerable<MemoryTurn> Matching(Func<MemoryTurn, bool> include)
+        {
+            var result = new List<MemoryTurn>();
+            if (_archive != null)
+            {
+                lock (_copies)
+                foreach (var pair in _archive)
+                {
+                    if (_overlay.TryGetValue(pair.Key, out var overlay))
+                    {
+                        if (include(overlay)) result.Add(overlay);
+                        continue;
+                    }
+                    _copies.TryGetValue(pair.Key, out var existing);
+                    if (include(existing ?? pair.Value)) result.Add(existing ?? Detached(pair.Key, pair.Value));
+                }
+            }
+            foreach (var pair in _overlay)
+                if (_archive?.ContainsKey(pair.Key) != true && include(pair.Value)) result.Add(pair.Value);
+            return result;
+        }
+    }
+
+    private B1ReadTable B1TurnMap(IEnumerable<MemoryTurn> archive,
+        Dictionary<string, MemoryTurn>? detached = null)
+    {
         var map = new Dictionary<string, MemoryTurn>(StringComparer.Ordinal);
         void Collect(IEnumerable<MemoryTurn> items)
         {
@@ -94,12 +172,9 @@ internal sealed partial class MemoryStore
         Collect(_autonomous);
         Collect(_profile);
         Collect(_summaries);
-        Collect(_native);
-        Collect(_events);
-        _b1ReadTurns = map;
-        BuildRawSourceCorrectionReadView(_b1BorrowedArchive);
-        _b1Permission = CreateMaterialPermissionEvaluator(borrowArchive);
-        if(_b1ReadSession){_b1ReadSessionBuilt=true;_b1ReadSessionBorrowed=borrowArchive;}
+        Collect(SceneRows(_native));
+        Collect(SceneRows(_events));
+        return new(map, detached);
     }
 
     private long _sourceMutationStamp = 1;
@@ -113,43 +188,36 @@ internal sealed partial class MemoryStore
         internal long MutationStamp;
         internal B1Document? Doc;
         internal ExperienceValidationView? BorrowedArchive;
-        internal Dictionary<string, MemoryTurn> ReadTurns = null!;
+        internal B1ReadTable ReadTurns = null!;
         internal Dictionary<string, List<string>> ExactCorrections = null!;
-        internal Dictionary<string, List<string>> PossibleCorrections = null!;
-        internal string RawCorrectionSignature = "";
         internal Func<DaySourceDependency, bool> Permission = null!;
+    }
+    private BorrowedB1ReadBasis CaptureB1Basis(B1Document? doc) => new()
+    {
+        MutationStamp = ContextMutationStamp, Doc = doc,
+        BorrowedArchive = _b1BorrowedArchive, ReadTurns = _b1ReadTurns,
+        ExactCorrections = _readSourceCorrections, Permission = _b1Permission
+    };
+    private void RestoreB1Basis(BorrowedB1ReadBasis basis)
+    {
+        _b1BorrowedArchive = basis.BorrowedArchive;
+        _b1ReadTurns = basis.ReadTurns;
+        _readSourceCorrections = basis.ExactCorrections;
+        _b1Permission = basis.Permission;
     }
     private B1Document? BeginBorrowedB1ReadInScope()
     {
         var scope = SourcePermissionScope.Current;
-        long stamp = Volatile.Read(ref _sourceMutationStamp);
+        long stamp = ContextMutationStamp;
         if (scope != null && scope.BorrowedB1Bases.TryGetValue(this, out var raw)
             && raw is BorrowedB1ReadBasis basis && basis.MutationStamp == stamp)
         {
-            _b1BorrowedArchive = basis.BorrowedArchive;
-            _b1ReadTurns = basis.ReadTurns;
-            _readSourceCorrections = basis.ExactCorrections;
-            _readPossibleSourceCorrections = basis.PossibleCorrections;
-            _rawCorrectionReadSignature = basis.RawCorrectionSignature;
-            _b1Permission = basis.Permission;
+            RestoreB1Basis(basis);
             return basis.Doc;
         }
         BeginB1Read(borrowArchive: true);
         var doc = ReadB1Storage(initializeMissing: false);
-        if (scope != null)
-        {
-            scope.BorrowedB1Bases[this] = new BorrowedB1ReadBasis
-            {
-                MutationStamp = Volatile.Read(ref _sourceMutationStamp),
-                Doc = doc,
-                BorrowedArchive = _b1BorrowedArchive,
-                ReadTurns = _b1ReadTurns,
-                ExactCorrections = _readSourceCorrections,
-                PossibleCorrections = _readPossibleSourceCorrections,
-                RawCorrectionSignature = _rawCorrectionReadSignature,
-                Permission = _b1Permission
-            };
-        }
+        if (scope != null) scope.BorrowedB1Bases[this] = CaptureB1Basis(doc);
         return doc;
     }
 
@@ -159,18 +227,18 @@ internal sealed partial class MemoryStore
     private IDisposable BeginBorrowedB1BooleanRead()
     {
         var turns=_b1ReadTurns;var archive=_b1BorrowedArchive;var permission=_b1Permission;
-        var corrections=_readSourceCorrections;var possibleCorrections=_readPossibleSourceCorrections;var correctionSignature=_rawCorrectionReadSignature;
-        var memo=_b1ResolutionMemo;var document=_b1MemoDocument;
+        var corrections=_readSourceCorrections;
+        var memo=_b1ResolutionMemo;var found=_b1FoundMemo;var document=_b1MemoDocument;
         bool session=_b1ReadSession,built=_b1ReadSessionBuilt;
         var entries=_b1IndexedEntries;var index=_b1Index;var search=_b1SearchIndex;
         var meaning=_b1MeaningSearchIndex;var sourceSearch=_b1SourceSearchIndex;var discovery=_b1DiscoveryIndex;
         _b1ReadSession=false;_b1ReadSessionBuilt=false;_b1MemoDocument=null;
-        _b1ResolutionMemo=new(StringComparer.Ordinal);
+        _b1ResolutionMemo=new(B1MemoKeys);_b1FoundMemo=new(B1MemoKeys);
         return new MentionScope(()=>
         {
             _b1ReadTurns=turns;_b1BorrowedArchive=archive;_b1Permission=permission;
-            _readSourceCorrections=corrections;_readPossibleSourceCorrections=possibleCorrections;_rawCorrectionReadSignature=correctionSignature;
-            _b1ResolutionMemo=memo;_b1MemoDocument=document;
+            _readSourceCorrections=corrections;
+            _b1ResolutionMemo=memo;_b1FoundMemo=found;_b1MemoDocument=document;
             _b1ReadSession=session;_b1ReadSessionBuilt=built;
             _b1IndexedEntries=entries;_b1Index=index;_b1SearchIndex=search;
             _b1MeaningSearchIndex=meaning;_b1SourceSearchIndex=sourceSearch;_b1DiscoveryIndex=discovery;
@@ -197,9 +265,9 @@ internal sealed partial class MemoryStore
         if(_b1ReadTurns.TryGetValue(kind+":"+id,out var overlay))return overlay;
         return _b1BorrowedArchive!=null&&_b1BorrowedArchive.TryGetUnique(id,out var raw)&&B1Kind(raw)==kind?raw:null;
     }
-    private static IEnumerable<B1Ref> B1DisplayFootprint(B1Packet packet) => packet.Materials
+    private IEnumerable<B1Ref> B1DisplayFootprint(B1Packet packet) => packet.Materials
         .SelectMany(m => m.DisplayedReplyFragments ?? Array.Empty<B1Delivery>())
-        .Where(d => d.Text.Length > 0).Select(d => new B1Ref("utterance", d.EventId, B1Hash(d.Text), "permission"));
+        .Where(d => d.Text.Length > 0).Select(d => new B1Ref("utterance", d.EventId, B1SourceTextHash(d.Text), "permission"));
 
     internal IEnumerable<B1Ref> B1EntryPermissionFootprint(B1Entry e)
     {
@@ -220,15 +288,15 @@ internal sealed partial class MemoryStore
                 || suppressed.Contains(turn.SourceEventId)
                 || SuppressedTextMatches(turn.Text, turn.Timestamp)
                 || !IsMentionAllowed(turn)
-                || (r.Sha256.Length > 0 && r.Sha256 != B1Hash(turn.Text));
+                || (r.Sha256.Length > 0 && r.Sha256 != B1SourceTextHash(turn.Text));
         });
     }
 
     private B1Resolution ResolveB1(B1Ref reference, B1Document doc, HashSet<string> visiting, bool needMaterial = true)
     {
-        using var diagnostic=PreparationTiming.Measure("b1.resolve");
+        using var diagnostic=PreparationTiming.MeasureResolve();
         if(_b1ReadSession&&!ReferenceEquals(_b1MemoDocument,doc)){_b1ResolutionMemo.Clear();_b1FoundMemo.Clear();_b1MemoDocument=doc;}
-        string key = reference.Key + "|" + reference.Purpose + "|" + reference.Sha256;
+        var key = reference;
         if (_b1ResolutionMemo.TryGetValue(key, out var known)) return known;
         if (!needMaterial && _b1FoundMemo.TryGetValue(key, out bool found))
             return found ? new(true, reference.Purpose) : new(false, "memo_not_found");
@@ -240,6 +308,49 @@ internal sealed partial class MemoryStore
         }
         return result;
     }
+    // Only the digest of an immutable string. No read authority follows it.
+    private string B1SourceTextHash(string text) => text.Length > 8192 ? B1Hash(text)
+        : _sourceTextDigests.GetValue(text, static value => new RawDigest(B1Hash(value))).Value;
+
+    // Plain utterances have no mutable dependency elements. The key covers
+    // each byte-bearing scalar of DayDependencyWithCorrections + SourceVersion.
+    // Timestamp.Equals alone ignores a change in offset, which JSON preserves.
+    private readonly record struct RawIdentity(string EventId, int Revision, string Text, string Role, string Origin,
+        string Kind, string Delivery, string Parent, DateTimeOffset Timestamp, TimeSpan Offset, string Session,
+        long Sequence, int Provenance, string InputPrefix, string Lifecycle, string Validity);
+    // Locked solely by _experienceLock. The weak key is an archive row, never its event ID.
+    private sealed record RawVersion(RawIdentity Identity, string Digest);
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<MemoryTurn, RawVersion> _rawVersions = new();
+
+    private string B1SourceFingerprint(string kind, MemoryTurn t)
+    {
+        if (kind != "utterance" ||
+            !System.Threading.Monitor.IsEntered(_experienceLock) ||
+            t.SourceEventIds is not { Length: 0 } || t.SourceDayIds is not { Length: 0 } ||
+            t.SourceNoteIds is not { Length: 0 } || t.SourceDependencies is not { Length: 0 } ||
+            t.ContextDependencies is not { Length: 0 } || t.Text.Length > 8192 ||
+            _autonomous.Any(a => a.RequestKind == "correct" && IsAuthoritativeStoredCorrection(a)
+                && a.SourceEventIds.Contains(t.EventId)))
+            return SourceVersion(kind, t).Fingerprint;
+
+        var key = new RawIdentity(t.EventId, t.Revision, t.Text, t.Role, t.Origin, t.Kind, t.DeliveryState,
+            t.SourceEventId, t.Timestamp, t.Timestamp.Offset, t.SessionId, t.Sequence, t.DayProvenanceVersion,
+            UtteranceAttribution.InputEvidence(t) == null ? "" : t.RequestKind + "|", t.LifecycleState, t.Validity);
+        // Detached copies have a new identity on every read. Use the archive
+        // row only as a weak cache slot, never as the source of the calculation.
+        // All inputs above and below are still those of the resolved live turn.
+        var slot = _experienceValidationView != null && _experienceValidationView.TryGetUnique(t.EventId, out var row) ? row : t;
+        if (_rawVersions.TryGetValue(slot, out var old) && old.Identity == key) return old.Digest;
+        var result = SourceVersion(kind, t).Fingerprint;
+        _rawVersions.Remove(slot);
+        _rawVersions.Add(slot, new(key, result));
+        return result;
+    }
+
+    private bool B1TurnIsCurrent(MemoryTurn t) => AssessMaterialSupply(t).Current
+        && !HasUnincorporatedCorrection(new MemoryTurn { SourceEventIds = new[] { t.EventId } })
+        && !HasRawSourceCorrection(t.EventId);
+
     private B1Resolution ResolveB1Core(B1Ref reference, B1Document doc, HashSet<string> visiting, bool needMaterial = true)
     {
         if (reference.Purpose is not ("current" or "history" or "permission")) return new(false, "purpose_required");
@@ -251,11 +362,11 @@ internal sealed partial class MemoryStore
                 var e = FindB1(doc, reference.Version);
                 if (doc.DeletedVersions.Contains(reference.Version) || B1ManagementState(doc, reference.Version) is "deleting" or "deleted") return new(false, "deleted");
                 if (e == null) return new(false, "version_missing");
-                if (reference.Sha256.Length > 0 && reference.Sha256 != B1Hash(e.Text)) return new(false, "fragment_mismatch");
+                if (reference.Sha256.Length > 0 && reference.Sha256 != B1SourceTextHash(e.Text)) return new(false, "fragment_mismatch");
                 if (!IsMentionTextAllowed(e.Text + " " + e.Scope) || SuppressedTextMatches(e.Text, e.At)
                     || SuppressedExperienceIds().Contains(e.Version)) return new(false, "permission_denied");
                 foreach (var r in e.Sources.Concat(e.ObjectAnchors).Concat(B1EntryPermissionFootprint(e)).Concat(B1DisplayFootprint(e.Packet)))
-                    if (!ResolveB1(r with { Purpose = "permission" }, doc, visiting, needMaterial: false).Found)
+                    if (!ResolveB1(r.Purpose == "permission" ? r : r with { Purpose = "permission" }, doc, visiting, needMaterial: false).Found)
                         return new(false, "source_permission_denied");
                 if (!needMaterial && reference.Purpose != "current") return new(true, reference.Purpose);
                 bool objectQualified = e.AnchorStatus is not ("turn_only" or "unbound_limited" or "legacy_turn_only");
@@ -273,22 +384,25 @@ internal sealed partial class MemoryStore
                 string? head = doc.Current.GetValueOrDefault(e.LogicalId);
                 if (reference.Purpose == "current" && !current) return new(false, objectQualified ? "not_current" : e.AnchorStatus);
                 if (!needMaterial) return new(true, current ? "current" : "historical");
-                return new(true, current ? "current" : "historical", new(reference with { Sha256 = B1Hash(e.Text) }, e.Text, e.Scope,
+                return new(true, current ? "current" : "historical", new(reference with { Sha256 = B1SourceTextHash(e.Text) }, e.Text, e.Scope,
                     e.At, e.GeneratedBy switch { "b1_reconsideration" => "reconsideration_retained_result_not_utterance",
-                        _ => "main_model_retained_result_not_utterance" }, !objectQualified ? e.AnchorStatus + "_retained_not_object_assertion"
-                        : current ? "current_retained_not_endorsement"
-                        : IsB1SettledState(mgmtState) ? "historical_retained_settled" : "historical_retained",
-                    B1Hash(JsonSerializer.Serialize(e) + "|management=" + B1ManagementState(doc, e.Version)
-                        + (reference.Purpose == "current" ? "|" + head : "")),
+                        _ => "main_model_retained_result_not_utterance" },
+                    // Temporal status survives even when the object is unbound and
+                    // the successor does not fit. AnchorStatus remains independent.
+                    IsB1SettledState(mgmtState) ? "historical_retained_settled"
+                        : head != null && head != e.Version ? "historical_retained"
+                        : !objectQualified ? e.AnchorStatus + "_retained_not_object_assertion"
+                        : current ? "current_retained_not_endorsement" : "historical_retained",
+                    B1Entry.EntryDigest.Get(e,mgmtState,reference.Purpose == "current",head),
                     doc.Deliveries.Where(d => d.StepId == e.StepId && d.Text.Length > 0
-                        && ResolveB1(new("utterance", d.EventId, B1Hash(d.Text), "permission"), doc, visiting, needMaterial: false).Found).ToList(),
+                        && ResolveB1(new("utterance", d.EventId, B1SourceTextHash(d.Text), "permission"), doc, visiting, needMaterial: false).Found).ToList(),
                     Relation: e.Relation, Target: e.Target, LogicalId: e.LogicalId, Revision: e.Revision,
                     Nature: e.Nature, Conditions: e.Conditions, AnchorStatus: e.AnchorStatus)
                     { OriginKeys = B1Origins(doc, e) });
             }
             MemoryTurn? t = B1Turn(reference.Kind, reference.Version);
             if (t == null || t.SchemaVersion != 1) return new(false, "version_missing");
-            if (reference.Sha256.Length > 0 && reference.Sha256 != B1Hash(t.Text)) return new(false, "fragment_mismatch");
+            if (reference.Sha256.Length > 0 && reference.Sha256 != B1SourceTextHash(t.Text)) return new(false, "fragment_mismatch");
             var suppressed = SuppressedExperienceIds();
             if (suppressed.Contains(t.EventId) || suppressed.Contains(t.SourceEventId) || SuppressedTextMatches(t.Text, t.Timestamp)
                 || !IsMentionAllowed(t) || !IsNativeSupplyAllowed(t)) return new(false, "permission_denied");
@@ -304,14 +418,14 @@ internal sealed partial class MemoryStore
             if (reference.Kind == "utterance" && (t.Role is not ("user" or "assistant")
                 || t.Origin is not ("user" or "model" or "game" or LocalFallbackOrigin))) return new(false, "source_identity_unknown");
             if (!needMaterial && reference.Purpose != "current") return new(true, reference.Purpose);
-            bool isCurrent = AssessMaterialSupply(t).Current && !HasUnincorporatedCorrection(new MemoryTurn { SourceEventIds = new[] { t.EventId } })
-                && !HasRawSourceCorrection(t.EventId);
+            bool isCurrent = B1TurnIsCurrent(t);
             if (reference.Purpose == "current" && !isCurrent) return new(false, "not_current");
             if (!needMaterial) return new(true, "current");
-            return new(true, isCurrent ? "current" : "historical", new(reference with { Sha256 = B1Hash(t.Text) }, t.Text,
+            return new(true, isCurrent ? "current" : "historical", new(reference with { Sha256 = B1SourceTextHash(t.Text) }, t.Text,
                 "source_kind=" + t.Kind + ";role=" + t.Role + ";delivery=" + t.DeliveryState + ";" + NaturalMemoryContext(t),
-                t.Timestamp, t.Origin, isCurrent ? "current" : "historical", SourceVersion(reference.Kind, t).Fingerprint,
-                InputSource: UtteranceAttribution.InputSource(t)));
+                t.Timestamp, t.Origin, isCurrent ? "current" : "historical", B1SourceFingerprint(reference.Kind, t),
+                InputSource: UtteranceAttribution.InputSource(t))
+                { SubmissionLabel = UtteranceAttribution.InputEvidence(t) });
         }
         finally { visiting.Remove(reference.Key); }
     }
@@ -460,6 +574,8 @@ internal sealed partial class MemoryStore
             BeginB1Read();
             var doc = ReadB1Storage(initializeMissing: false);
             if (doc == null || packet.Availability != "ready" || packet.ReadQueryPurpose != readQueryPurpose) return false;
+            if (packet.SearchMode == "association_driven_b1_retrospective"
+                && !ReflectionSpeechUnchanged(packet, doc)) return false;
             foreach (var material in packet.Materials)
             {
                 if (material.Ref.Kind == "b1" && B1ManagementState(doc, material.Ref.Version)
@@ -495,7 +611,8 @@ internal sealed partial class MemoryStore
             using var mention = BeginMentionRequest(query);
             BeginB1Read();
             var doc = LoadB1();
-            return doc != null && packet.Materials.All(m => ResolveB1(m.Ref with { Purpose = "permission" }, doc, new(), needMaterial: false).Found)
+            return doc != null && RejoinedB1Current(doc, packet)
+                && packet.Materials.All(m => ResolveB1(m.Ref with { Purpose = "permission" }, doc, new(), needMaterial: false).Found)
                 && packet.Footprint.Concat(B1DisplayFootprint(packet)).All(r => ResolveB1(r with { Purpose = "permission" }, doc, new(), needMaterial: false).Found);
         }
     }
@@ -745,6 +862,10 @@ internal sealed partial class MemoryStore
                     changed |= removed.Add(entry.Version);
             } while (changed);
             var steps = doc.Entries.Where(e => removed.Contains(e.Version)).Select(e => e.StepId).ToHashSet(StringComparer.Ordinal);
+            // Return the affected B1 version closure, including a prior
+            // incomplete purge, so parked reflections can be removed too.
+            ids.UnionWith(removed);
+            ids.UnionWith(doc.DeletedVersions);
             var stopped = new B1Document { Entries = doc.Entries, Current = doc.Current, Receipts = doc.Receipts, Deliveries = doc.Deliveries };
             CopyB1State(doc, stopped);
             foreach (var entry in doc.Entries.Where(e => removed.Contains(e.Version))) stopped.Management[entry.Version] = "deleting";

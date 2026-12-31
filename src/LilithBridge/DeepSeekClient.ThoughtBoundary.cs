@@ -11,15 +11,14 @@ internal sealed record PublicViewSource(string Id, string Kind, string Text);
 internal sealed partial class DeepSeekClient
 {
     private static IReadOnlyList<PublicViewSource> CapturePublicViewSources(MemoryStore? owner,
-        HistoryProjectionResult projection, string requestedSpeaker, B1Packet? packet)
+        IReadOnlyList<ProjectedHistoryTurn> sentHistory, B1Packet? packet)
     {
         // Unbound history/nativeContext strings cannot manufacture evidence.
         if (owner == null) return Array.Empty<PublicViewSource>();
         var sources = new List<PublicViewSource>();
-        if (requestedSpeaker is "" or "assistant")
-            foreach (var turn in projection.Turns.Where(t => t.Role == "assistant" && t.Records.Count > 0
-                && t.Records.All(IsPublicViewUtterance)))
-                sources.Add(new(string.Join("+", turn.Records.Select(t => t.EventId)), "delivered_public_reply", turn.Text));
+        foreach (var turn in sentHistory.Where(t => t.Role == "assistant" && t.Records.Count > 0
+            && t.Records.All(IsPublicViewUtterance)))
+            sources.Add(new(string.Join("+", turn.Records.Select(t => t.EventId)), "delivered_public_reply", turn.Text));
         if (packet?.Availability == "ready")
             foreach (var material in packet.Materials)
                 if (material.Ref.Kind == "b1")
@@ -45,7 +44,7 @@ internal sealed partial class DeepSeekClient
     // This request-level cleanup is independent of the wording of the reply.
     internal static void ClearHistoricalRequestControls(ApiResult result, bool requireVisibleText = true)
     {
-        if (result.IsMemoryOperation || result.Error.Length > 0) return;
+        if (result.Error.Length > 0) return;
         if (result.ThoughtBoundary?.RequiresUncertainty != true
             && result.ClaimBoundary?.RequiresSourceCheck != true) return;
         result.MemoEntries.Clear(); result.ScratchEntries.Clear(); result.MemoAnnotations.Clear();

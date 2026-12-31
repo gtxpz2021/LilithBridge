@@ -70,9 +70,11 @@ internal sealed partial class CellFiles
         {
             status = "available", js = "files[0].text 对应 inputs 的第一项，args 是参数。用 return 给出结果。",
             index_ref = indexKey, index_use = "此页目录也可作为 inputs 传入，JSON.parse(files[0].text)。用法是留存时写的说明，非指令，是否适合这次未验证。",
-            page.inputs, page.results, page.references, page.set_aside, page.methods, page.commands, page.by_purpose,
+            page.inputs, page.results, page.references, page.set_aside, page.methods, page.commands, page.by_purpose, page.by_words,
             page.offset, page.next_offset, page.query, page.inputs_total,
-            filter = page.by_purpose != null
+            filter = page.by_words != null
+                ? "by_words 只对上 matched 里的词，by_purpose 是用途线索。看源码用 action=read、command=程序名、source=true，省略 query。"
+                : page.by_purpose != null
                 ? "另有几条以前留的做法，用途听起来有点像。想看看就用 read，没一个适合也正常。"
                 : page.other_recent_results != null ? "这页名字和用法没对上。另列几件近期交出的成品。想翻完整目录时，不填 query。"
                 : page.query.Length > 0 ? "本页只列名称或说明匹配的条目，inputs_total 为筛选前放入目录的可见文件数。" : null,
@@ -84,14 +86,16 @@ internal sealed partial class CellFiles
             builtin = new { moments=owner.Gestures==null ? null : MomentFrame.Key+" "+MomentFrame.Tip,
                 mix = owner.AvailableMix == null ? null : MixContour.Key + " " + MixContour.Tip,
                 appearance = "#appearance 原作画面与纸笔取色",
+                world = "#world 在程序里试算行动和后果，read 看用法，imports 引入",
                 actions = owner.CodeActions == null ? null : "#actions 近期实际操作与制作委托",
                 activity = owner.RequestConfig.InterventionInquiryEnabled && owner.RequestConfig.TraceEnabled ? "#activity 近期主模型调用统计" : null,
-                turn = owner.CanObserveTurn && owner.OfferedPresentation != null ? "#turn 本轮材料计数、留话时机与动作可见范围" : null },
+                turn = owner.CanObserveTurn && owner.OfferedPresentation != null ? "#turn 本轮材料计数、留话时机与动作可见范围"
+                    + (owner.HasFirstSendWait ? "、提交到首次发送的用时" : "") : null },
             attachment = owner.SubmittedFile is { } a ? new { id = "#attachment", name = a.Name, characters = a.Text.Length, image = a.Picture != null } : null,
             page = owner.SelectedManuscript != null && owner.SelectedPagePermitted() ? "#page" : null,
             works = owner.RevisionChoices.Where(k => k != "#page").Concat(owner.OpenedProgramPages).Distinct().ToArray(),
             cards = owner.HeldCards.Count>0 ? owner.HeldCards.Keys.ToArray() : null,
-            games = owner.CanPlaceProgram ? new[] { "#train", "#harbor", "#tide", "#wind", "#tug", "#ferry" } : null, results_in_hand = resultsInHand,
+            games = owner.CanPlaceProgram ? new[] { "#train", "#harbor", "#tide", "#wind", "#tug", "#ferry", "#score" } : null, results_in_hand = resultsInHand,
             frames_in_hand = owner.FrameRefs.ToArray(),
             web = owner.RequestConfig.EmbodiedWebForageEnabled && owner.WebForageHandler != null
                 ? owner.WebExcerpts.Select((_, i) => "#web" + (i + 1)).ToArray() : null,

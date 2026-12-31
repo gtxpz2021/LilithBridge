@@ -138,8 +138,30 @@ namespace LilithBridge
         {
             if (left == null || right == null) return false;
             if (leftOffset < 0 || rightOffset < 0 || count < 0
-                || leftOffset + count > left.Length || rightOffset + count > right.Length) return false;
-            for (int i = 0; i < count; i++) if (left[leftOffset + i] != right[rightOffset + i]) return false;
+                || leftOffset > left.Length - count || rightOffset > right.Length - count) return false;
+            int i = 0;
+#if MONO
+            // Unity's 64-bit Windows player allows unaligned word reads.
+            // Only pin for the comparison, never during file I/O. Include the
+            // entire tail, even when a shared source block splits a word.
+            if (count >= 32 && IntPtr.Size == 8 && BitConverter.IsLittleEndian)
+            {
+                unsafe
+                {
+                    fixed (byte* a = left, b = right)
+                    {
+                        for (; i <= count - 32; i += 32)
+                        {
+                            ulong* x = (ulong*)(a + leftOffset + i);
+                            ulong* y = (ulong*)(b + rightOffset + i);
+                            if (((x[0] ^ y[0]) | (x[1] ^ y[1]) |
+                                 (x[2] ^ y[2]) | (x[3] ^ y[3])) != 0) return false;
+                        }
+                    }
+                }
+            }
+#endif
+            for (; i < count; i++) if (left[leftOffset + i] != right[rightOffset + i]) return false;
             return true;
         }
 

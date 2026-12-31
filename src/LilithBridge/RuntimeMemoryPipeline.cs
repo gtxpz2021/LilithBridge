@@ -46,6 +46,12 @@ public sealed class RuntimeProposalResult
 /// </summary>
 public sealed class RuntimeMemoryPipeline
 {
+    internal static RuntimeMemoryPipeline Create(MemoryStore memory, BridgeConfig config) => new(
+        () => memory.GetAutonomousMemoryTextsReadOnly(),
+        config.MemoryUserWriteEnabled ? MemoryWriteAuthority.Create(memory.CreateApprovedMemoryTarget()) : null,
+        config.MemoryUserWriteEnabled ? new[] { "identity", "preference", "relationship", "event", "boundary", "goal", "promise", "vulnerability" } : null,
+        verifyUserEvidence: memory.VerifyUserEvidence);
+
     private readonly CandidateLifecycleStore _lifecycle = new();
     private readonly ProgramAuthority _authority = new();
     private readonly LegacyOutputSink _legacySink = new();

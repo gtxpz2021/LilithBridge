@@ -17,7 +17,7 @@ internal static class ParticipationPrompt
     // This reuses an existing opportunity. It starts no new clock or request.
     internal static bool IsOwnTime(string? kind, bool idleEnabled) => idleEnabled
         && kind is "quiet_presence" or "own_draft" or "mid_session_linger" or "craft_ready" or "craft_return"
-            or "own_discovery" or "reflection_idea";
+            or "own_discovery" or "reflection_idea" or "open_time";
 
     internal const string OwnTimeContract = "[自己的时间] 没有新消息，也没有人在等你交差。眼前是你所处的环境、你们的历史和你能使用的东西。"
         + "想做的事可以在这里发生，做到哪儿由你。"

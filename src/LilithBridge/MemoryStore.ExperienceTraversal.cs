@@ -9,7 +9,14 @@ namespace LilithBridge;
 
 // Shared read-only traversal. The message tool exposes only exchange/before/after;
 // a traversal is a reading plan, not a claim of one semantic episode.
-internal sealed record ExperienceTraversalOptions(string Scope = "connected", string Cursor = "", int PageBytes = 16384);
+internal sealed record ExperienceTraversalOptions(string Scope = "connected", string Cursor = "", int PageBytes = 16384)
+{
+    // Set only by the owner resolving the short reference, never from tool JSON.
+    [System.Text.Json.Serialization.JsonIgnore] internal string AnchorVersion { get; init; } = "";
+    // Automatic pointers identify displayed speech, never a generation attempt.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShownOnly { get; init; }
+}
 internal sealed record ExperienceTraversalLink(string From, string To, string Kind, string Qualification);
 internal sealed record ExperienceTraversalNode(string Reference, string Exchange, LogicalDialogueUnit? Unit, GeneratedReplySnapshot? Generated)
 {
@@ -56,7 +63,10 @@ internal sealed record ExperienceTraversalNode(string Reference, string Exchange
 }
 internal sealed record ExperienceTraversalGraph(string Root,string Session,string PermissionQuery,string Anchor,string Scope,
     string Fingerprint,IReadOnlyList<ExperienceTraversalNode> Nodes,IReadOnlyList<ExperienceTraversalLink> Links,
-    LogicalMessageReadPacket LogicalMessages,int QualifiedCatalogNodes,int UnreadableRecords);
+    LogicalMessageReadPacket LogicalMessages,int QualifiedCatalogNodes,int UnreadableRecords)
+{
+    internal bool ShownOnly { get; init; }
+}
 internal sealed record ExperienceTraversalPage(ExperienceTraversalGraph Graph,IReadOnlyList<object> Entries,string NextCursor,
     int EntryStart,int OffsetStart,int PageBytes)
 {
@@ -75,6 +85,7 @@ internal sealed record ExperienceTraversalPage(ExperienceTraversalGraph Graph,IR
                     yield return t;
         }
     }
+    internal PersonalReading? PersonalReading { get; init; }
     internal string Json => Render();
     internal string Render(bool omitted=false) => ReviewContext.Serialize(new {
         status=omitted?"body_omitted":NextCursor.Length>0?"traversal_page":"selected_traversal_exhausted",mode="message",
@@ -84,7 +95,8 @@ internal sealed record ExperienceTraversalPage(ExperienceTraversalGraph Graph,IR
         organization="exact_question_response_groups;available_order_and_explicit_correction_links;not_semantic_episode_certification",
         qualified_catalog_nodes=Graph.QualifiedCatalogNodes,selected_source_nodes=Graph.Nodes.Count,selected_links=Graph.Links.Count,
         unreadable_or_omitted_records=Graph.UnreadableRecords,entry_start=EntryStart,body_offset_start=OffsetStart,
-        page_utf8_limit=PageBytes,entries=omitted?Array.Empty<object>():Entries,
+        page_utf8_limit=PageBytes,entries=omitted ? Array.Empty<object>()
+            : PersonalReading == null ? Entries : Entries.Append(PersonalReading.Projection()).ToArray(),
         next_cursor=omitted?Graph.Fingerprint+":"+EntryStart+":"+OffsetStart:NextCursor,more=omitted||NextCursor.Length>0,
         next_read="Continue mode=message with the same message_ref/message_scope and traversal_cursor=next_cursor. Other returned references can be new anchors; unread neighbours remain unknown.",
         completeness_note="Exhaustion means this selected available traversal only, not complete experience or all archive. Available order is not cause, same topic is not same event, source correction is user report not independently certified truth. Unread text and non-displayed generated text are not speech or player knowledge. Read-only locators grant no write authority."
@@ -92,25 +104,53 @@ internal sealed record ExperienceTraversalPage(ExperienceTraversalGraph Graph,IR
 }
 internal sealed partial class MemoryStore
 {
+    private static bool SameTraversalWindow(LogicalDialogueUnit a, LogicalDialogueUnit b) =>
+        Math.Abs((a.Timestamp - b.Timestamp).TotalMinutes) <= 30;
+
+    // Only an address on the complete displayed answer. The next readable
+    // exchange need not answer it. Never search ahead for a likely response.
+    internal LogicalDialogueUnit? OpenAfterReply(B1Packet packet, B1Material head,
+        IReadOnlyList<RequestSourceBody> verified, string query, BridgeConfig config)
+    {
+        if (packet.Diagnostic == "view_partial_budget" || !TrailAllowed(config, query, false)
+            || BreaksCue(query) || MemorySemantics.SkipAutomaticRecall(query)) return null;
+        lock (_experienceLock)
+        {
+            using var mention = BeginMentionRequest(query, true);
+            using var native = BeginNativeDialogueRequest(query, true, config);
+            var catalog = CurrentLogicalMessageCatalog();
+            if (catalog.FindByEvent(head.Ref.Version) is not { } answer || answer.AnchorEventId != head.Ref.Version
+                || !answer.Members.All(t => packet.Materials.Any(m => m.Ref.Version == t.EventId && m.Text == t.Text
+                    && m.DependencyRole == "returned_speech" && m.SuppliedRanges == null && m.State == "current"))
+                || catalog.FindByEvent(answer.SourceEventId) is not { } input
+                || !IsPassagePlayer(input) || !IsPassageReply(input, answer)
+                || NextTrailInput(catalog, answer) is not { } next || !SameTraversalWindow(input, next)
+                || !CanContinueWith(next, packet.UserEventId) || packet.Materials.Any(m => m.Ref.Version == next.AnchorEventId)
+                || verified.Any(body => body.EventId == next.AnchorEventId) || !PassageAllowed(input, answer, next)) return null;
+            return answer;
+        }
+    }
+
     // One immutable read view within an existing source-lock hold. Never cached
     // across operations: each final permission check captures a fresh view.
     private sealed record ExperienceTraversalInput(LogicalDialogueCatalog Catalog,
-        IReadOnlyList<GeneratedReplySnapshot> Generated,IReadOnlyList<MemoryTurn> Corrections);
-    private ExperienceTraversalInput CaptureExperienceTraversalInput(string query,BridgeConfig config)
+        IReadOnlyList<GeneratedReplySnapshot> Generated,IReadOnlyList<(string Old, string Later)> Corrections);
+    private ExperienceTraversalInput CaptureExperienceTraversalInput(string query,BridgeConfig config,bool shownOnly=false)
     {
         using var mention=BeginMentionRequest(query,true);
         using var native=BeginNativeDialogueRequest(query,true,config);
-        return new(CurrentLogicalMessageCatalog(),GetQualifiedGeneratedReplies(query,config),ReadExperiences(includeSuppressed:true));
+        return new(CurrentLogicalMessageCatalog(),shownOnly ? Array.Empty<GeneratedReplySnapshot>()
+            : GetQualifiedGeneratedReplies(query,config),RecordedSourceLinks().ToArray());
     }
     private ExperienceTraversalGraph? BuildExperienceTraversal(string permissionQuery,string anchor,BridgeConfig config,string scope,
-        CancellationToken token,out string reason,ExperienceTraversalInput? traversalInput=null)
+        CancellationToken token,out string reason,ExperienceTraversalInput? traversalInput=null,bool shownOnly=false)
     {
         reason="";
         if(scope is not ("exchange" or "connected" or "timeline" or "before" or "after")){reason="invalid_traversal_scope";return null;}
         if(!LogicalMessageReadAllowed(permissionQuery,config,crossSession:true)){reason="traversal_not_allowed";return null;}
         using var mention=BeginMentionRequest(permissionQuery,true);
         using var native=BeginNativeDialogueRequest(permissionQuery,true,config);
-        traversalInput??=CaptureExperienceTraversalInput(permissionQuery,config);
+        traversalInput??=CaptureExperienceTraversalInput(permissionQuery,config,shownOnly);
         var catalog=traversalInput.Catalog;
         var generated=traversalInput.Generated;
         string Exchange(LogicalDialogueUnit u) => u.Role=="user"?u.Key:
@@ -128,20 +168,21 @@ internal sealed partial class MemoryStore
                 "stored_source_id_same_session;not_semantic_cause_or_agreement"));
             if(n.Generated is {} g)
                 foreach(var shown in g.ShownRanges)
-                    if(catalog.FindByEvent(shown.EventId) is {} view)
+                    // Only a display belonging to this generation can link back
+                    // to an utterance. A copied raw fingerprint alone cannot move
+                    // another request's bubble. Match RecordGeneratedDisplay.
+                    if(shown.EventId==g.RequestId+":"+shown.ChunkIndex
+                        && catalog.FindByEvent(shown.EventId) is { Role:"assistant" } view
+                        && view.SessionId==g.SessionId && view.SourceEventId==g.SourceUserId)
                         links.Add(new(n.Reference,view.Key,"exact_generated_display_view",
                             "stored_event_fingerprint_mapping;not_another_occurrence;not_full_view_coverage_or_player_reading"));
         }
-        // Reuse the existing exact-complete-utterance correction binding. No
-        // semantic similarity, LLM verdict or fixed lexical threshold invents a link.
-        var rawCorrections=traversalInput.Corrections;
-        foreach(var input in rawCorrections.Where(t=>t.Role=="user"&&t.Origin=="user"&&t.DeliveryState=="received"))
+        // Both ends must still be in this authorized catalog. Only a stored
+        // binding can add an edge, including when paging through an old archive.
+        foreach (var link in traversalInput.Corrections)
         {
             token.ThrowIfCancellationRequested();
-            var intent=ParseRawSourceCorrection(input.Text);if(intent==null)continue;
-            var targets=RawCorrectionTargets(input,intent,rawCorrections,true);
-            if(targets.Count==1&&catalog.FindByEvent(targets[0].EventId) is {} old
-                &&catalog.FindByEvent(input.EventId) is {} correction)
+            if (catalog.FindByEvent(link.Old) is {} old && catalog.FindByEvent(link.Later) is {} correction)
                 links.Add(new(old.Key,correction.Key,"exact_user_source_correction",
                     "existing_unique_complete_old_utterance_binding;historical_user_report;not_external_truth"));
         }
@@ -157,7 +198,12 @@ internal sealed partial class MemoryStore
             // available exchanges, never the whole historical session. The
             // half-hour boundary and capacity are host limits, not topic/cause
             // labels; restricted/missing intervening originals remain unknown.
-            var order=all.Values.Where(n=>n.Unit is {Role:"user"}&&n.Session==seed.Session)
+            // A displayed opening of her own has no question to borrow
+            // a position from. Give that exchange a place in readable order;
+            // never infer a response edge to the following submission.
+            var order=all.Values.Where(n=>n.Session==seed.Session && (n.Unit is {Role:"user"}
+                || n.Unit is {Role:"assistant",Origin:"model",SourceEventId.Length:0,HeadKnown:true,HasGaps:false}
+                    && n.Exchange==n.Reference && (n==seed || UtteranceAttribution.ProgramOpportunity(n.Unit)!=null)))
                 .OrderBy(n=>n.Unit!.FirstSequence).ThenBy(n=>n.Reference,StringComparer.Ordinal).ToArray();
             int at=Array.FindIndex(order,n=>n.Reference==seed.Exchange);
             if(at>=0)
@@ -165,7 +211,7 @@ internal sealed partial class MemoryStore
                 {
                     int next=at+(scope=="before"?-distance:distance);
                     if(next<0||next>=order.Length)break;
-                    if(Math.Abs((order[next].Unit!.Timestamp-order[at].Unit!.Timestamp).TotalMinutes)>30)break;
+                    if(!SameTraversalWindow(order[next].Unit!, order[at].Unit!))break;
                     AddExchange(order[next].Exchange);
                 }
         }
@@ -201,20 +247,30 @@ internal sealed partial class MemoryStore
             .OrderBy(l=>l.Kind,StringComparer.Ordinal).ThenBy(l=>l.From,StringComparer.Ordinal).ThenBy(l=>l.To,StringComparer.Ordinal).ToArray();
         var packet=LogicalMessagePacket(nodes.Where(n=>n.Unit!=null).Select(n=>n.Unit!).ToArray(),true,false);
         string fingerprint=SemanticTextHash(JsonSerializer.Serialize(new {
-            schema="experience-traversal-prototype-v1",root=_root,session=_sessionId,permissionQuery,anchor,scope,
+            schema=shownOnly ? "experience-traversal-displayed-v1" : "experience-traversal-prototype-v1",root=_root,session=_sessionId,permissionQuery,anchor,scope,
             nodes=nodes.Select(n=>new {n.Reference,n.Exchange,n.Version}).ToArray(),links=selectedLinks,
             source_contexts=packet.SourceContexts.OrderBy(p=>p.Key,StringComparer.Ordinal).ToArray()
         },DialogueMaterialEnvelope.DataJson));
         return new(_root,_sessionId,permissionQuery,anchor,scope,fingerprint,nodes,selectedLinks,packet,all.Count,
-            _experienceReadFailures+_experienceMalformedRecords+catalog.Omissions.Count);
+            _experienceReadFailures+_experienceMalformedRecords+catalog.Omissions.Count) { ShownOnly=shownOnly };
     }
     internal ExperienceTraversalPage? CaptureExperienceTraversal(string permissionQuery,string anchor,BridgeConfig config,
         ExperienceTraversalOptions options,CancellationToken token,out string reason)
     {
         lock(_experienceLock) lock(_generatedRepliesLock)
         {
-            var graph=BuildExperienceTraversal(permissionQuery,anchor,config,options.Scope,token,out reason);
-            if(graph==null)return null;
+            var graph=BuildExperienceTraversal(permissionQuery,anchor,config,options.Scope,token,out reason,shownOnly:options.ShownOnly);
+            return graph==null?null:PageExperienceTraversal(graph,options,token,out reason);
+        }
+    }
+    // Pagination is pure. The owner keeps both source locks until the entire
+    // page and its cursor have been checked against this newly constructed graph.
+    private static ExperienceTraversalPage? PageExperienceTraversal(ExperienceTraversalGraph graph,
+        ExperienceTraversalOptions options,CancellationToken token,out string reason)
+    {
+            reason="";
+            if (options.AnchorVersion.Length > 0 && !graph.Nodes.Any(n => n.Reference == graph.Anchor && n.Version == options.AnchorVersion))
+            { reason="traversal_source_changed"; return null; }
             int entry=0,offset=0;
             if(options.Cursor.Length>0)
             {
@@ -231,7 +287,20 @@ internal sealed partial class MemoryStore
             var accepted = new List<ExperienceTraversalPage.Range>();
             ExperienceTraversalPage Packet(int e,int o)=>new(graph,entries.ToArray(),Cursor(e,o),start,startOffset,limit)
                 { Returned = accepted.ToArray() };
-            int Bytes(object value,int e,int o){entries.Add(value);try{return Encoding.UTF8.GetByteCount(Packet(e,o).Json);}finally{entries.RemoveAt(entries.Count-1);}}
+            // ReviewContext emits compact JSON. Count only the new entry and its
+            // comma against the real empty-array envelope for the proposed cursor.
+            // The final entry also changes status and more. Never reuse source
+            // bytes or a permission decision across pages or revalidation gates.
+            int entriesBytes=0;
+            bool TryAppend(object value,int e,int o)
+            {
+                var envelope=new ExperienceTraversalPage(graph,Array.Empty<object>(),Cursor(e,o),start,startOffset,limit);
+                int added=Encoding.UTF8.GetByteCount(ReviewContext.Serialize(value))+(entries.Count==0?0:1);
+                if(entriesBytes+added+Encoding.UTF8.GetByteCount(envelope.Json)>limit)return false;
+                entries.Add(value);
+                entriesBytes+=added;
+                return true;
+            }
             while(entry<graph.Nodes.Count+graph.Links.Count)
             {
                 token.ThrowIfCancellationRequested();
@@ -239,8 +308,8 @@ internal sealed partial class MemoryStore
                 {
                     var l=graph.Links[entry-graph.Nodes.Count];var wire=new {entry_kind="link",from=l.From,to=l.To,kind=l.Kind,qualification=l.Qualification,
                         from_body_in_selection=graph.Nodes.Any(n=>n.Reference==l.From),to_body_in_selection=graph.Nodes.Any(n=>n.Reference==l.To)};
-                    if(Bytes(wire,entry+1,0)>limit){if(entries.Count==0){reason="traversal_metadata_exceeds_page";return null;}break;}
-                    entries.Add(wire);entry++;continue;
+                    if(!TryAppend(wire,entry+1,0)){if(entries.Count==0){reason="traversal_metadata_exceeds_page";return null;}break;}
+                    entry++;continue;
                 }
                 var n=graph.Nodes[entry];int chars=Math.Min(12000,n.Body.Length-offset);
                 if(chars>0&&offset+chars<n.Body.Length&&char.IsHighSurrogate(n.Body[offset+chars-1]))chars--;
@@ -248,9 +317,8 @@ internal sealed partial class MemoryStore
                 {
                     int next=offset+chars;int nextEntry=next==n.Body.Length?entry+1:entry,nextOffset=next==n.Body.Length?0:next;
                     var wire=n.Slice(offset,chars);
-                    if(Bytes(wire,nextEntry,nextOffset)<=limit)
+                    if(TryAppend(wire,nextEntry,nextOffset))
                     {
-                        entries.Add(wire);
                         if (chars > 0) accepted.Add(new(n, offset, next));
                         entry=nextEntry; offset=nextOffset; break;
                     }
@@ -263,7 +331,38 @@ internal sealed partial class MemoryStore
                 }
             }
             return Packet(entry,offset);
+    }
+
+    // A preview still discovers the entire catalog. Revalidation needs all
+    // exchanges of the selected graph (including omitted pages), not all drafts
+    // ever written. No valid result or bytes are trusted from an earlier gate.
+    private ExperienceTraversalInput? TraversalRecheckInput(ExperienceTraversalGraph old,BridgeConfig config)
+    {
+        if (old.ShownOnly || old.Scope is not ("exchange" or "before" or "after")
+            || !old.Nodes.Any(n => n.Reference == old.Anchor && n.Unit != null)) return null;
+        // Navigation and corrections expand via the live logical catalog only.
+        // If that set changes, the full node/link fingerprint below must change.
+        // Generated entries can join via their source input, or via an incoming
+        // display link whose raw event id names their request. Storage keys bind
+        // these ids. Re-read every relevant group (including newly created files,
+        // all revisions, current canonical links and live source permissions).
+        var inputs = new HashSet<string>(StringComparer.Ordinal);
+        var requests = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var node in old.Nodes)
+        {
+            if (node.Generated is { } draft) requests.Add(draft.RequestId);
+            if (node.Unit is not { } unit) continue;
+            foreach (var span in unit.SourceSpans)
+            {
+                inputs.Add(span.EventId);
+                int separator = span.EventId.LastIndexOf(':');
+                if (separator > 0) requests.Add(span.EventId[..separator]);
+            }
         }
+        using var mention = BeginMentionRequest(old.PermissionQuery,true);
+        using var native = BeginNativeDialogueRequest(old.PermissionQuery,true,config);
+        return new(CurrentLogicalMessageCatalog(), GetWindowedGeneratedReplies(old.PermissionQuery,config,inputs,requests),
+            RecordedSourceLinks().ToArray());
     }
     internal bool TryUseExperienceTraversal(ExperienceTraversalPage page,string permissionQuery,BridgeConfig config,Func<bool> use)
     {
@@ -271,16 +370,27 @@ internal sealed partial class MemoryStore
         {
             var g=page.Graph;
             if(g.Root!=_root||g.Session!=_sessionId||g.PermissionQuery!=permissionQuery)return false;
-            var fresh=BuildExperienceTraversal(permissionQuery,g.Anchor,config,g.Scope,CancellationToken.None,out _);
+            if(!LogicalMessageReadAllowed(permissionQuery,config,crossSession:true))return false;
+            var input=TraversalRecheckInput(g,config);
+            var fresh=BuildExperienceTraversal(permissionQuery,g.Anchor,config,g.Scope,CancellationToken.None,out _,input,g.ShownOnly);
             if(fresh==null||fresh.Fingerprint!=g.Fingerprint)return false;
             string cursor=g.Fingerprint+":"+page.EntryStart+":"+page.OffsetStart;
-            var exact=CaptureExperienceTraversal(permissionQuery,g.Anchor,config,new(g.Scope,cursor,page.PageBytes),CancellationToken.None,out _);
-            if(exact==null)return false;
             // The whole qualified catalog count is a capture-time diagnostic,
             // not part of this selected graph. An unrelated append may change
             // it without changing any supplied entry, link, range or version.
             // Compare all other rendered fields exactly, including omissions.
-            var comparable=exact with { Graph=exact.Graph with { QualifiedCatalogNodes=g.QualifiedCatalogNodes } };
+            var comparable=PageExperienceTraversal(fresh with { QualifiedCatalogNodes=g.QualifiedCatalogNodes },
+                new(g.Scope,cursor,page.PageBytes) { ShownOnly=g.ShownOnly },CancellationToken.None,out _);
+            if(comparable==null)return false;
+            if (page.PersonalReading is {} saved)
+            {
+                var current = WithPersonalLink(comparable, permissionQuery, config, saved.ExcludedEventId);
+                if (current.PersonalReading is not {} live || live.Note.Fingerprint != saved.Note.Fingerprint
+                    || live.Note.NoteVersion != saved.Note.NoteVersion || !live.Note.EventIds.SequenceEqual(saved.Note.EventIds)
+                    || !live.Note.UnitKeys.SequenceEqual(saved.Note.UnitKeys)
+                    || !TryUseLogicalMessageRead(saved.Other, permissionQuery, config, () => true)) return false;
+                comparable = current;
+            }
             if(comparable.Json!=page.Json)return false;
             // Fail closed if public body/display metadata or correction context
             // changed after capture. This does not claim to erase prior exposure.

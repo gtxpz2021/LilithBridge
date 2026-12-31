@@ -30,8 +30,12 @@ internal sealed record FutureEntry(string Key, string Occasion, string Text, Dat
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public KeptReading? Reading { get; init; }
     internal PrivateLineDependency? KeptDraft => FromQuiet?.Edition ?? AttachedDraft;
-    internal bool OffersPage => After == "talk" && (FromQuiet != null || AttachedDraft != null || Reading != null);
+    internal bool OffersPage => After == "talk" && (FirstLook || FromQuiet != null || AttachedDraft != null || Reading != null);
     public string After { get; init; } = "";
+    // The order of reading is chosen afresh for each edition. Older readers
+    // still see an ordinary folded talk page, even without a manuscript.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FirstLook { get; init; }
     // Kept separate from After so a prior build can still read this book.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool TryOnce { get; init; }
@@ -40,13 +44,15 @@ internal sealed record FutureEntry(string Key, string Occasion, string Text, Dat
             line.OriginRequest, line.Dependencies ?? Array.Empty<PrivateLineDependency>(), line.ReflectionBasis, closed)
         {
             TryOnce = line.AfterEvidence == "try",
+            FirstLook = line.FirstLook,
             After = line.AfterEvidence == "try" ? "" : line.AfterEvidence,
             AttachedDraft = line.ChosenDraft,
             Reading = line.AfterEvidence is "talk" or "try" ? line.ChosenReading : null
         };
     internal SessionState.PrivateLine Line => new(Text, WrittenAt, "next_exchange", Origin)
     {
-        OriginRequest = OriginRequest, OriginSession = OriginSession, Dependencies = Dependencies, ReflectionBasis = ReflectionBasis, AfterEvidence=After
+        OriginRequest = OriginRequest, OriginSession = OriginSession, Dependencies = Dependencies,
+        ReflectionBasis = ReflectionBasis, AfterEvidence = After, FirstLook = FirstLook
     };
 }
 internal sealed record FutureMeeting(string AtEntry, string Session, string Request, string Input,
@@ -71,6 +77,9 @@ internal sealed record FutureView(FutureThread Thread, SessionState.PrivateLine 
 
 internal sealed partial class DialogueRequest
 {
+    internal List<DayArtifactReadItem> DayExcerptsForLine { get; } = new();
+    internal string FutureFailureReason { get; set; } = "";
+    internal FutureFailure? ShownFutureFailure { get; set; }
     internal bool FutureAvailable { get; set; }
     internal bool FutureSettled { get; set; }
     internal FutureView? Future { get; set; }
@@ -98,6 +107,12 @@ internal sealed partial class DialogueRequest
     // actual reply must still have become a source of this writing.
     internal bool CanMoveTry => CanReadPreviousConversation &&
         Future is { Via: "try_back", Thread.Head.TryOnce: true, Thread.Chance: not null, NextWord.Length: > 0 };
+    // Shared by parsing and settlement. A move edits the page in hand.
+    // A plain revise keeps the occasion but doesn't renew a first look.
+    internal bool IsTalkTarget(string when, string after) =>
+        (Future == null || Future.Thread.Head.After == "talk")
+        && (Future != null && when == "revise" ? after is "" or "talk"
+            : after == "talk" && MemoryStore.IsOccasion(when));
     internal bool HasBasisForFuture(SessionState.PrivateLine proposed, PrivateLineDependency[] deps)
     {
         if (proposed.When == "shelve" && Future != null) return true;
@@ -138,8 +153,34 @@ internal sealed partial class DialogueRequest
     }
 }
 
+// One process-local receipt. No failed text, topic, reference, or retry.
+internal sealed record FutureFailure(DateTimeOffset At, string Reason);
+
 internal sealed partial class MemoryStore
 {
+    private FutureFailure? _lastFutureFailure;
+
+    internal void ReportFutureFailure(string reason) =>
+        _lastFutureFailure = new(DateTimeOffset.UtcNow, reason);
+
+    internal string FutureFailureContext(DialogueRequest owner)
+    {
+        if (!owner.FutureAvailable || owner.ReviewStore != this || _lastFutureFailure is not { } failure) return "";
+        owner.ShownFutureFailure = failure;
+        string why = failure.Reason switch
+        {
+            "duplicate" => "已有相同的留话",
+            "commit_failed" or "book_unavailable" => "留话簿读写未完成",
+            _ => "来源、权限或当时的条件未通过复核"
+        };
+        return "\\n[私下] " + failure.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + " 那次留话没能保存，" + why + "。";
+    }
+
+    internal void AcknowledgeFutureFailure(DialogueRequest owner)
+    {
+        if (ReferenceEquals(_lastFutureFailure, owner.ShownFutureFailure)) _lastFutureFailure = null;
+    }
+
     private readonly object _futureLock = new();
     private FutureBook? _futureBook;
     private bool _futureUnavailable;
@@ -159,9 +200,13 @@ internal sealed partial class MemoryStore
         }
     }
 
-    internal static bool IsOccasion(string? s) => s != null && s.Length is >= 3 and <= 112
-        && s == s.Trim() && !s.Any(char.IsControl) && s.Any(c => char.IsLetter(c))
-        && (s.Any(c => c > 127) || s.Contains(' '));
+    // Preserve the exact two written characters. No padding or inferred wording.
+    private static bool ShortHanOccasion(string? s) => s is { Length: 2 }
+        && s[0] is >= '\u4e00' and <= '\u9fff' && s[1] is >= '\u4e00' and <= '\u9fff';
+
+    internal static bool IsOccasion(string? s) => ShortHanOccasion(s)
+        || s != null && s.Length is >= 3 and <= 112 && s == s.Trim() && !s.Any(char.IsControl)
+            && s.Any(c => char.IsLetter(c)) && (s.Any(c => c > 127) || s.Contains(' '));
 
     internal static bool IsNewThread(SessionState.PrivateLine line) => line.When is not ("quiet" or "next_exchange");
     internal static bool IsEdit(SessionState.PrivateLine line) => line.When is "revise" or "shelve";
@@ -232,20 +277,32 @@ internal sealed partial class MemoryStore
     internal bool AlreadyDeferred(string request) => request.Length > 0
         && OpenFutureBook()?.Threads.Any(t => t.Leaves[0].FromQuiet?.FromRequest == request) == true;
 
-    private bool EntryReadable(FutureEntry e, BridgeConfig cfg, string room)
+    private bool EntryReadable(FutureEntry e, BridgeConfig cfg, string room) =>
+        EntryProblem(e, cfg, room).Length == 0;
+
+    private string EntryProblem(FutureEntry e, BridgeConfig cfg, string room)
     {
+        if (e.FirstLook && e.After != "talk") return "invalid_first_look";
         var l = e.Line;
         if (e.FromQuiet is { } move && (e.After != "talk" || !Guid.TryParseExact(move.FromRequest, "N", out _)
-            || e.AttachedDraft != null)) return false;
+            || e.AttachedDraft != null)) return "invalid_transfer";
         if (e.KeptDraft is { } page && (e.After != "talk" || !PrivateLineSourceGuard.IsDraftEdition(page)
-            || e.Dependencies?.Contains(page) != true)) return false;
-        return IsMentionTextAllowed(e.Occasion) && !IsTextSuppressedAt(e.Occasion, l.WrittenAt)
-            && !ParaphrasesPermanentlyRetractedSource(e.Occasion) && PrivateSourcesAllowed(l, cfg)
-            && PrivateLineSourceGuard.Evaluate(l, this, room).Validity == PrivateLineValidity.Valid;
+            || e.Dependencies?.Contains(page) != true)) return "draft_unavailable";
+        return FutureSourceProblem(e.Occasion, l, cfg, room);
+    }
+
+    internal string FutureSourceProblem(string occasion, SessionState.PrivateLine line, BridgeConfig cfg, string room)
+    {
+        if (!IsMentionTextAllowed(occasion) || IsTextSuppressedAt(occasion, line.WrittenAt)
+            || ParaphrasesPermanentlyRetractedSource(occasion)) return "occasion_withheld";
+        if (!PrivateSourcesAllowed(line, cfg)) return "private_source_disabled";
+        var check = PrivateLineSourceGuard.Evaluate(line, this, room);
+        return check.Validity == PrivateLineValidity.Valid ? "" : check.Reason;
     }
 
     private static bool PrivateSourcesAllowed(SessionState.PrivateLine l, BridgeConfig cfg) =>
         !((l.ReflectionBasis != null && !B1CapabilityOwner.ReflectionEnabled(cfg))
+            || (!cfg.MemoryDreamsEnabled && l.Dependencies?.Any(d => d.Kind == "day") == true)
             || (!cfg.SealedEncounterEnabled && l.Dependencies?.Any(d => d.Kind is "encounter_draft" or "draft_clip") == true)
             || (!cfg.EmbodiedWebForageEnabled && l.Dependencies?.Any(d => d.Kind == "draft_clip") == true)
             || (!B1CapabilityOwner.Enabled(cfg) && l.Dependencies?.Any(d => d.Kind == "trail_idea") == true)
@@ -271,6 +328,9 @@ internal sealed partial class MemoryStore
     internal static double OccasionMatch(string query, string cue, double semantic)
     {
         string a = query.Trim(), b = cue.Trim();
+        // A short cue can surface a topic only by exact contiguous text.
+        // Negation is still a mention, never proof that the occasion occurred.
+        if (ShortHanOccasion(b)) return a.IndexOf(b, StringComparison.Ordinal) >= 0 ? 3 : 0;
         if (a.Length < 3 || b.Length < 3) return 0;
         if (a.IndexOf(b, StringComparison.OrdinalIgnoreCase) >= 0) return 3;
         var tokens = MemorySemantics.MatchingTokens(a);
@@ -309,7 +369,8 @@ internal sealed partial class MemoryStore
         var cfg = owner.RequestConfig;
         if (!owner.CanSeekFuture || !ThreadsEnabled(cfg) || OpenFutureBook() is not { } book) return null;
         // An unqualified open after a cue must not substitute an unrelated page.
-        if (subject.Length == 0 && owner.AfterThisTurn is { Head.OffersPage: true } waiting)
+        if (subject.Length == 0 && owner.AfterThisTurn is { Head.OffersPage: true } waiting
+            && (!waiting.Head.FirstLook || owner.OpeningFirstLook))
             return book.Threads.Contains(waiting) && EntryReadable(waiting.Head, cfg, room)
                 ? AfterView(waiting, owner, waiting.Head.Line, false) : null;
         string needle = subject.Length > 0 ? subject : question;
@@ -402,9 +463,10 @@ internal sealed partial class MemoryStore
             if (h.Closed || h.Line.Origin.Length > 0 && h.Line.Origin == owner.UserEventId) continue;
             if(h.After.Length>0)
             {
-                // No automatic preview. She may explicitly open the page after
-                // the player speaks, or look back after this turn succeeds.
+                // Match only the occasion. A first look also needs a live
+                // witness before the sender can take this particular page.
                 if (!alone && owner.CanReadPreviousConversation && h.After == "talk"
+                    && (!h.FirstLook || owner.SupportsFirstLook)
                     && !t.Meetings.Any(m => m.AtEntry == h.Key && m.Witness != null))
                 {
                     double closeness=semantic && result!.OccasionScores.TryGetValue(h.Key,out var hit) ? hit : 0;
@@ -428,7 +490,7 @@ internal sealed partial class MemoryStore
                 {
                     if (alone && !once.LookedBack) ranked.Add((1.5, t, once, "try_back"));
                 }
-                else if (!alone && q.Length >= 3)
+                else if (!alone && (q.Length >= 3 || ShortHanOccasion(h.Occasion)))
                 {
                     double related = semantic && result!.OccasionScores.TryGetValue(h.Key, out var found) ? found : 0;
                     double chance = OccasionMatch(q, h.Occasion, related);
@@ -443,7 +505,7 @@ internal sealed partial class MemoryStore
             if (!alone && last==null && owner.CanCompute && h.Instrument is { } instrument
                 && owner.Gestures?.FreshTouches(this,h.WrittenAt)==true && instrument.Current(_root,IsMentionTextAllowed))
                 ranked.Add((0.05, t, null, "touches"));
-            if (q.Length < 3) continue;
+            if (q.Length < 3 && !ShortHanOccasion(h.Occasion)) continue;
             if (last != null && people.Any(m => m.EventId == last.Input)) continue;
             double sim = semantic && result!.OccasionScores.TryGetValue(h.Key, out var score) ? score : 0;
             double fit = OccasionMatch(q, h.Occasion, sim);
@@ -482,35 +544,49 @@ internal sealed partial class MemoryStore
         => AddFuture(occasion, basis, cfg, room, null);
 
     private bool AddFuture(string occasion, SessionState.PrivateLine basis, BridgeConfig cfg, string room, UsedInstrument? instrument,
-        QuietTransfer? transfer = null)
+        QuietTransfer? transfer = null, DialogueRequest? owner = null)
     {
-        if (!ThreadsEnabled(cfg) || !IsOccasion(occasion) || OpenFutureBook() is not { } book) return false;
+        bool Failed(string reason)
+        {
+            if (owner != null) owner.FutureFailureReason = reason;
+            return false;
+        }
+        if (!ThreadsEnabled(cfg) || !IsOccasion(occasion) || OpenFutureBook() is not { } book) return Failed("book_unavailable");
         var line = basis with { When = "next_exchange", WaitForPlayer = false };
         var entry = FutureEntry.Create(occasion, line) with { Instrument = instrument };
         if (transfer != null) entry = entry with { FromQuiet = transfer, AttachedDraft = null };
-        if (!EntryReadable(entry, cfg, room)
-            || book.Threads.Any(t => !t.Head.Closed && t.Head.Occasion == occasion && t.Head.Line.Text == line.Text)) return false;
-        return CommitFuture(book, null, new(new[] { entry }, Array.Empty<FutureMeeting>()));
+        string problem = EntryProblem(entry, cfg, room);
+        if (problem.Length != 0) return Failed(problem);
+        if (book.Threads.Any(t => !t.Head.Closed && t.Head.Occasion == occasion && t.Head.Line.Text == line.Text))
+            return Failed("duplicate");
+        return CommitFuture(book, null, new(new[] { entry }, Array.Empty<FutureMeeting>())) || Failed("commit_failed");
     }
 
     internal string RecordFuture(DialogueRequest owner, SessionState.PrivateLine? staged, string request,
         BridgeConfig cfg, string room)
     {
-        if (!ThreadsEnabled(cfg) || OpenFutureBook() is not { } book) return "disabled";
-        if (owner.Future is { } prior && !FutureCurrent(prior, cfg, room)) return "missing";
+        owner.FutureFailureReason = "";
+        string Refuse(string reason, string status = "not_kept")
+        {
+            owner.FutureFailureReason = reason;
+            return status;
+        }
+        if (!ThreadsEnabled(cfg)) return Refuse("thread_disabled", "disabled");
+        if (OpenFutureBook() is not { } book) return Refuse("book_unavailable", "disabled");
+        if (owner.Future is { } prior && !FutureCurrent(prior, cfg, room)) return Refuse("page_changed", "missing");
         if (staged != null && IsNewThread(staged))
         {
             bool trying = staged.AfterEvidence == "try" || owner.Future?.Thread.Head.TryOnce == true;
             if (staged.ChosenReading is { } method && (!cfg.EmbodiedCodeEnabled || !cfg.EmbodiedVerbsEnabled
                 || !owner.CanCompute || method.Resolve(owner) == null
-                || trying && (!method.NeedsReading || method.UsesEdition))) return "not_kept";
-            if ((staged.ChosenDraft != null || staged.ChosenReading != null)
+                || trying && (!method.NeedsReading || method.UsesEdition))) return Refuse("reading_changed");
+            if ((staged.FirstLook || staged.ChosenDraft != null || staged.ChosenReading != null)
                 && (!cfg.PreviousSessionOnDemandEnabled || !owner.CanReadPreviousConversation
-                || (trying ? staged.ChosenDraft != null || owner.Future != null && !owner.CanMoveTry
-                    : owner.Future == null ? staged.AfterEvidence != "talk"
-                    : staged.When != "revise" || owner.Future.Thread.Head.After != "talk")
+                || staged.FirstLook && (staged.AfterEvidence != "talk" || !owner.SupportsFirstLook || cfg.IsLocal || cfg.IsOpenAI)
+                || (trying ? staged.FirstLook || staged.ChosenDraft != null || owner.Future != null && !owner.CanMoveTry
+                    : !owner.IsTalkTarget(staged.When, staged.AfterEvidence))
                 || !owner.HasBasisForFuture(staged, staged.Dependencies ?? Array.Empty<PrivateLineDependency>())))
-                return "not_kept";
+                return Refuse("choice_unavailable");
             var line = staged with { OriginSession = _sessionId, OriginRequest = request, When = "next_exchange",
                 ReflectionBasis = owner.DraftAtHand?.ReflectionBasis };
             if (!IsEdit(staged) && owner.Future == null)
@@ -520,31 +596,34 @@ internal sealed partial class MemoryStore
                 {
                     if (!owner.CanDeferQuiet || staged.AfterEvidence != "talk" || !cfg.PreviousSessionOnDemandEnabled
                         || AlreadyDeferred(held.OriginRequest) || !owner.HasBasisForFuture(staged, staged.Dependencies ?? Array.Empty<PrivateLineDependency>()))
-                        return "not_kept";
+                        return Refuse("quiet_transfer_unavailable");
                     transfer = new(held.OriginRequest, staged.ChosenDraft);
                 }
-                return AddFuture(staged.When, line, cfg, room, owner.InstrumentFor(staged.When,line.Text), transfer) ? "opened" : "not_kept";
+                return AddFuture(staged.When, line, cfg, room, owner.InstrumentFor(staged.When,line.Text), transfer, owner) ? "opened" : "not_kept";
             }
-            if (owner.Future is not { } view) return "missing";
+            if (owner.Future is not { } view) return Refuse("page_missing", "missing");
             var t = view.Thread;
             string occasion = t.Head.Occasion;
             if (!IsEdit(staged))
             {
-                if (!owner.CanMoveTry || !IsOccasion(staged.When) || !owner.HasBasisForFuture(staged,
-                    staged.Dependencies ?? Array.Empty<PrivateLineDependency>())) return "not_kept";
+                bool moveTalk = cfg.PreviousSessionOnDemandEnabled && owner.CanReadPreviousConversation
+                    && owner.IsTalkTarget(staged.When, staged.AfterEvidence);
+                if (!(owner.CanMoveTry || moveTalk) || !IsOccasion(staged.When) || !owner.HasBasisForFuture(staged,
+                    staged.Dependencies ?? Array.Empty<PrivateLineDependency>())) return Refuse("move_unavailable");
                 occasion = staged.When;
             }
             // Revise keeps the occasion, not the prior decision to open a draft or use a program.
             var entry = FutureEntry.Create(occasion, line with { AfterEvidence = t.Head.TryOnce ? "try" : t.Head.After }, staged.When == "shelve")
                 with { Instrument = owner.InstrumentFor(occasion, line.Text), TryOnce = t.Head.TryOnce };
-            if (!EntryReadable(entry, cfg, room)) return "not_kept";
+            string problem = EntryProblem(entry, cfg, room);
+            if (problem.Length != 0) return Refuse(problem);
             var meetingsAtEdit = t.Meetings.Select(m => m == view.Meeting ? m with { LookedBack = true } : m).ToList();
             if (view.Via == "unfold_now" && view.Meeting is { } openedNow)
                 meetingsAtEdit.Add(openedNow with { LookedBack = true, Request = request });
             if (!entry.TryOnce && !owner.IsAutonomousImpulse && owner.UserEventId.Length > 0)
                 meetingsAtEdit.Add(new FutureMeeting(entry.Key, _sessionId, request, owner.UserEventId, DateTimeOffset.UtcNow));
             var after = t with { Leaves = t.Leaves.Append(entry).ToArray(), Meetings = meetingsAtEdit.TakeLast(40).ToArray() };
-            return CommitFuture(book, t, after) ? entry.Closed ? "put_away" : "revised" : "not_kept";
+            return CommitFuture(book, t, after) ? entry.Closed ? "put_away" : "revised" : Refuse("commit_failed");
         }
         if (owner.Future is not { } offered) return "none";
         var original = offered.Thread;

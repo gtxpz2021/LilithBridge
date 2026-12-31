@@ -157,7 +157,7 @@ internal static class StageAirlockPolicy
         InitScript(true, Guid.TryParseExact(key, "N", out _) ? key : "");
 
     private const string GameScript = @"
-const {play,cards,keep,discard,shade} = (function(proof){
+const {play,cards,keep,discard,shade,restoreSheet} = (function(proof){
   const bridge=window.chrome.webview, send=bridge.postMessage.bind(bridge),
       clock=performance.now.bind(performance), pack=JSON.stringify, later=window.setTimeout.bind(window);
   let until=-1, count=0, pending=null, opening=null, bookClick=null;
@@ -213,8 +213,10 @@ const {play,cards,keep,discard,shade} = (function(proof){
     const a=e.data;
     if(a && a.kind==='cards_result')finishBook(a.id,a.result);
   });
-  function book(op,value){
+  function book(op,value,sheet){
     if(opening || document.hidden || window!==window.top || typeof value!=='string' || value.length>1024)
+      return Promise.resolve(none());
+    if(sheet!==undefined && (op!=='keep'||typeof sheet!=='string'||sheet.length>9024))
       return Promise.resolve(none());
     if(op!=='cards'){
       if(!bookClick || bookClick.eventPhase===0 || clock()>until)return Promise.resolve(none());
@@ -224,8 +226,8 @@ const {play,cards,keep,discard,shade} = (function(proof){
     return new Promise(resolve=>{
       opening={id,resolve};
       try{
-        const raw=pack([op,value]);
-        if(!raw || raw.length>4096)return finishBook(id,null);
+        const raw=pack(sheet===undefined?[op,value]:[op,value,sheet]);
+        if(!raw || raw.length>(sheet===undefined?4096:13124))return finishBook(id,null);
         send('!book:'+proof+':'+id+':'+raw);
         later(()=>finishBook(id,null),5000);
       }catch(_){finishBook(id,null);}
@@ -251,7 +253,8 @@ const {play,cards,keep,discard,shade} = (function(proof){
     const a=e.data;
     if(a && a.kind==='sunlight' && typeof window.__sunlight==='function')window.__sunlight(a.frame);
   });
-  return {play,shade, cards:(offset=0)=>book('cards',String(offset)), keep:text=>book('keep',text), discard:id=>book('discard',id)};
+  return {play,shade, cards:(offset=0)=>book('cards',String(offset)), keep:(text,sheet)=>book('keep',text,sheet),
+          discard:id=>book('discard',id), restoreSheet:id=>book('sheet',id)};
 })('KEY');
 ";
     // A public single-file work can emit a generic event while revealing a random
@@ -320,7 +323,7 @@ window.addEventListener('click',function(e){
             (publicStage ? PublicChanges : "") +
             "var lastResizeAt = 0;" +
             "window.lilithStage = Object.freeze({play:play," +
-            (publicStage && gameKey.Length == 32 ? "cards,keep,discard,shade," : "") +
+            (publicStage && gameKey.Length == 32 ? "cards,keep,discard,shade,restoreSheet," : "") +
             "  emit: function(event, detail){" +
             (publicStage ? "emitSeq++;" : "") +
             "    post({ kind: 'stage_event', event: String(event || '').slice(0, 80), detail: detail == null ? '' : String(detail).slice(0, 600) });" +

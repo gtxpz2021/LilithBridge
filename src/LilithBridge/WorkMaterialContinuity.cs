@@ -64,7 +64,7 @@ internal sealed partial class DeepSeekClient
                 var withMaterial = new List<object>(messages);
                 withMaterial.Insert(1, message);
                 var prospective = new Dictionary<string, object>(payload) { ["messages"] = withMaterial.ToArray() };
-                string wire = AdaptHistoryBudgetPayload(config, SerializeTimed(prospective));
+                string wire = AdaptHistoryBudgetPayload(config, SerializeTimed(prospective), request:request);
                 long bytes = Encoding.UTF8.GetByteCount(wire);
                 if (!request.ChatHistoryRequestFits(HistoryBudget.Charge(wire, bytes))
                     || config.FinalOutboundMaxUtf8Bytes > 0 && bytes > Math.Max(16384, config.FinalOutboundMaxUtf8Bytes)) continue;

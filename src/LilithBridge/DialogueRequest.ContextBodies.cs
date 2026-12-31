@@ -13,6 +13,10 @@ internal sealed record DialoguePresentation(bool LegacyShaping, bool EverydaySty
 {
     [System.Text.Json.Serialization.JsonIgnore]
     internal WordingSources? Words { get; init; }
+
+    // Separate from the lexical/semantic render. Null = no block, zero =
+    // the block was included without a matching historical utterance.
+    internal int? ClaimRecords { get; init; }
 }
 
 
@@ -44,6 +48,7 @@ internal sealed partial class DialogueRequest
     private readonly List<ExperienceBodyView> _contextBodyViews = new();
     internal void BindContextSourceBodies(ExperienceBodyView view)
     {
+        if (view.MappedCopies != null) { BindMappedCopies(view); return; }
         if (view.Block.Length == 0 || view.ProgramBlockId.Length == 0 || view.Units.Count == 0 || view.Bodies.Count == 0) return;
         lock (_b1Ownership)
             if (!_contextBodyViews.Any(v => v.Block == view.Block && v.ProgramBlockId == view.ProgramBlockId))
@@ -62,6 +67,18 @@ internal sealed partial class DialogueRequest
                     && context.Contains(other.Block, StringComparison.Ordinal))) continue;
             yield return view;
         }
+    }
+
+    // A stale view may still occur in a pasted older turn. It must belong to
+    // the current context and survive uniquely in the outgoing envelope.
+    internal bool HasComparisonCues(string context, string material, string prior, string current)
+    {
+        LogicalDialogueUnit[] supplied;
+        lock (_b1Ownership)
+            supplied = PresentViews(context).Intersect(PresentViews(material))
+                .Where(v => v.ProgramBlockId is "lexical" or "semantic")
+                .SelectMany(v => v.Units).ToArray();
+        return MemoryStore.HasComparisonCues(prior, current, supplied);
     }
 
     // These are the supplied logical messages, not the number of retrieval

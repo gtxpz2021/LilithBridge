@@ -158,6 +158,9 @@ internal sealed class MemoryTurn
     // Selection-only projection of a request-bound terminal receipt. Never persisted as speech.
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool ReflectionExchangeComplete { get; set; }
+    // Recovery for a retained short-term session without a delivery ledger.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LocalManagementInput { get; set; }
     public int SchemaVersion { get; set; } = 1;
     public string EventId { get; set; } = "";
     public string SourceEventId { get; set; } = "";
@@ -184,6 +187,10 @@ internal sealed class MemoryTurn
     // A settle-only pass changes an existing note, rather than creating an
     // artifact with OperationId. Keep its work identity in that same atomic file.
     public string ReflectionSettlementOperationId { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReflectionLateInputStamp { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReflectionReadAheadStamp { get; set; }
     public int Revision { get; set; } = 1;
     public string SessionId { get; set; } = "";
     public long Sequence { get; set; }
@@ -191,6 +198,8 @@ internal sealed class MemoryTurn
     // Session-only evidence, not part of chat text, retention or indexing.
     [System.Text.Json.Serialization.JsonIgnore]
     internal LookupReceipt Lookup { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? OldWordsReceipt { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ManuscriptReference? PageReference { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -323,8 +332,6 @@ internal sealed partial class MemoryStore
         _longTermEnabled = effectiveConfig.LongTermMemoryEnabled;
         _retrospectiveLessons = effectiveConfig.RetrospectiveLessonsEnabled;
         _indexOccasions = ThreadsEnabled(effectiveConfig);
-        _naturalMemoryEnabled = effectiveConfig.MemoryUserWriteEnabled && effectiveConfig.AutonomousMemoryEnabled
-            && effectiveConfig.AutonomousMemoryExtractEveryTurn;
         _dreamsEnabled = effectiveConfig.MemoryDreamsEnabled;
         _resetShortTermOnStart = effectiveConfig.ResetShortTermOnStart;
         _memoryLifecycleEnabled = effectiveConfig.MemoryLifecycleEnabled;
@@ -389,20 +396,31 @@ internal sealed partial class MemoryStore
         }
     }
 
+    // Short scene lists are appended on the game thread, including while
+    // reflection is reading. Snapshot only their order and membership.
+    // Never take the archive lock, do I/O or run permission checks inside.
+    private static MemoryTurn[] SceneRows(List<MemoryTurn> rows)
+    {
+        lock (rows) return rows.ToArray();
+    }
+
     public void AddNative(string role, string text, string action = "")
     {
         text = Clean(text);
         if (text.Length == 0)
             return;
-        if (_native.LastOrDefault() is { } last
-            && last.Text == text
-            && last.Role == role
-            && last.Action == action)
+        lock (_native)
         {
-            return;
+            if (_native.LastOrDefault() is { } last
+                && last.Text == text
+                && last.Role == role
+                && last.Action == action)
+            {
+                return;
+            }
+            _native.Add(new MemoryTurn { Role = role, Text = text, Action = action, Kind = "dialogue" });
+            Trim(_native, MaxNativeTurns);
         }
-        _native.Add(new MemoryTurn { Role = role, Text = text, Action = action, Kind = "dialogue" });
-        Trim(_native, MaxNativeTurns);
         SaveList("v4-native-context.json", _native);
         NativeEventLog.Trace("native.dialogue", "game", role, text, action);
     }
@@ -413,16 +431,19 @@ internal sealed partial class MemoryStore
         if (text.Length == 0)
             return;
         string full = string.IsNullOrWhiteSpace(details) ? text : text + " [" + details + "]";
-        if (_events.LastOrDefault() is { } last && last.Text == full && last.Kind == kind)
-            return;
-        _events.Add(new MemoryTurn
+        lock (_events)
         {
-            Role = role,
-            Text = full,
-            Action = "",
-            Kind = kind
-        });
-        Trim(_events, MaxEvents);
+            if (_events.LastOrDefault() is { } last && last.Text == full && last.Kind == kind)
+                return;
+            _events.Add(new MemoryTurn
+            {
+                Role = role,
+                Text = full,
+                Action = "",
+                Kind = kind
+            });
+            Trim(_events, MaxEvents);
+        }
         SaveList("v4-native-events.json", _events);
         NativeEventLog.Trace(kind, "game", role, text, details);
     }
@@ -433,15 +454,18 @@ internal sealed partial class MemoryStore
         if (text.Length == 0)
             return;
         string full = string.IsNullOrWhiteSpace(details) ? text : text + " [" + details + "]";
-        if (_events.LastOrDefault() is { } last && last.Text == full && last.Kind == "native.memory")
-            return;
-        _events.Add(new MemoryTurn
+        lock (_events)
         {
-            Role = role,
-            Text = full,
-            Kind = "native.memory"
-        });
-        Trim(_events, MaxEvents);
+            if (_events.LastOrDefault() is { } last && last.Text == full && last.Kind == "native.memory")
+                return;
+            _events.Add(new MemoryTurn
+            {
+                Role = role,
+                Text = full,
+                Kind = "native.memory"
+            });
+            Trim(_events, MaxEvents);
+        }
         SaveList("v4-native-events.json", _events);
         NativeEventLog.Trace("native.memory", "game", role, text, details);
     }
@@ -457,19 +481,22 @@ internal sealed partial class MemoryStore
             full += "（" + areaName + "）";
         if (!string.IsNullOrWhiteSpace(details))
             full += " [" + details + "]";
-        if (_events.LastOrDefault() is { } last
-            && last.Text == full
-            && last.Kind == "interaction.memory")
+        lock (_events)
         {
-            return;
+            if (_events.LastOrDefault() is { } last
+                && last.Text == full
+                && last.Kind == "interaction.memory")
+            {
+                return;
+            }
+            _events.Add(new MemoryTurn
+            {
+                Role = "lilith",
+                Text = full,
+                Kind = "interaction.memory"
+            });
+            Trim(_events, MaxEvents);
         }
-        _events.Add(new MemoryTurn
-        {
-            Role = "lilith",
-            Text = full,
-            Kind = "interaction.memory"
-        });
-        Trim(_events, MaxEvents);
         SaveList("v4-native-events.json", _events);
         NativeEventLog.Trace("interaction.memory", "game", "lilith", text,
             areaName + ";" + details);
@@ -514,6 +541,9 @@ internal sealed partial class MemoryStore
             observedAtUtc, preserveDisplayedText, UtteranceAttribution.OpportunityAtDisplay(reply),
             attributable && owner!.RequestConfig.InterventionInquiryEnabled ? lookup : LookupReceipt.Unknown,
             deliveredWorks: attributable ? owner!.GivenWithReply() : null);
+        if (turn != null && attributable && AnswerConditions.Capture(reply)?.EarlierWords is { Length: >0 }
+            && _history.LastOrDefault() is {} shown && shown.EventId == turn.EventId)
+            shown.OldWordsReceipt = turn.OldWordsReceipt = GeneratedKey(reply);
         if (turn != null && (lookup & (LookupReceipt.Requested | LookupReceipt.Material)) != 0)
             owner!.ReviewBudget?.AcknowledgeDisplay(owner.UserEventId);
         return turn;
@@ -537,12 +567,13 @@ internal sealed partial class MemoryStore
         {
             MemoryTurn last = _history[^1];
             if (last.Role == "user" && last.Kind == "chat" && last.SessionId == _sessionId
-                && last.ResultReference == resultReference && last.PageReference == pageReference && last.RequestKind == requestKind && string.Equals(last.Text, text, StringComparison.Ordinal))
-            {
-                last.Timestamp = observedAtUtc ?? DateTimeOffset.UtcNow;
-                SaveList("sessions\\v4-native-chat.json", _history);
-                return last;
-            }
+                && last.ResultReference == resultReference && last.PageReference == pageReference && last.RequestKind == requestKind
+                && string.Equals(last.Text, text, StringComparison.Ordinal)
+                // Automatic transport retries already keep the same request. Only a
+                // failed send can offer this identical, still unanswered draft again.
+                && ReflectionDeliveries().TryGetValue(last.EventId, out var failed) && failed.SessionId == _sessionId
+                && failed.Outcome is "failed" or "not_started" && failed.ShownChunks == 0)
+                return last; // keep the originally received time in both archives
         }
         var turn = new MemoryTurn
         {
@@ -767,7 +798,7 @@ internal sealed partial class MemoryStore
             return Array.Empty<MemoryTurn>();
         HashSet<string> suppressed = SuppressedExperienceIds();
         var eligible = _history.Where(turn => !suppressed.Contains(turn.EventId) && !suppressed.Contains(turn.SourceEventId)
-                && IsMentionAllowed(turn) && HistoryBoundary.DisplayedOrLegacyRecord(turn))
+                && !IsLocalManagementInput(turn) && IsMentionAllowed(turn) && HistoryBoundary.DisplayedOrLegacyRecord(turn))
             .ToList();
         var deduped = new List<MemoryTurn>(eligible.Count);
         for (int i = 0; i < eligible.Count; i++)
@@ -776,6 +807,7 @@ internal sealed partial class MemoryStore
                 && eligible[i].Role == "user" && eligible[i].Kind == "chat"
                 && eligible[i + 1].Role == "user" && eligible[i + 1].Kind == "chat"
                 && eligible[i].SessionId == eligible[i + 1].SessionId
+                && eligible[i].EventId == eligible[i + 1].EventId
                 && eligible[i].RequestKind == eligible[i + 1].RequestKind
                 && eligible[i].ResultReference == eligible[i + 1].ResultReference
                 && eligible[i].PageReference == eligible[i + 1].PageReference
@@ -859,6 +891,7 @@ internal sealed partial class MemoryStore
         !suppressed.Contains(turn.EventId)
         && !suppressed.Contains(turn.SourceEventId)
         && !SuppressedTextMatches(turn.Text)
+        && !IsLocalManagementInput(turn)
         && HistoryBoundary.DisplayedOrLegacyRecord(turn)
         && IsMentionAllowed(turn)
         && IsNativeSupplyAllowed(turn);
@@ -890,13 +923,14 @@ internal sealed partial class MemoryStore
 
     public IReadOnlyList<MemoryTurn> GetRecallCandidates(string? query, int max)
     {
+        var corrections = ActiveCorrectionList();
         if (_recallIsolationEnabled)
         {
             // Production Recall Isolation:
             // only Authority-approved AutonomousMemory can enter normal recall.
             // No profile / dream / summary / history / lifecycle mutation.
             var isolated = _autonomous
-                .Where(turn => IsActiveLifecycle(turn) && IsDerivedMemoryVisible(turn)
+                .Where(turn => IsActiveLifecycle(turn) && CurrentRecallFact(turn, corrections) && IsDerivedMemoryVisible(turn)
                     && (!_memoryLifecycleEnabled
                     || !MemoryLifecycle.IsStale(turn, DateTimeOffset.UtcNow)))
                 .ToList();
@@ -921,8 +955,9 @@ internal sealed partial class MemoryStore
         // but must not be re-injected as "remembered facts", otherwise an early
         // hallucination reinforces itself from turn to turn.
         candidates.AddRange(_history.Where(turn => turn.Role == "user" && turn.Origin == "user"
-            && turn.Kind == "chat" && turn.DeliveryState == "received" && turn.RequestKind != "choice:clicked").TakeLast(40));
-        return RankWithNaturalRevisions(candidates.Where(t => IsDerivedMemoryVisible(t) && IsNativeSupplyAllowed(t)).ToList(), query, max);
+            && !IsLocalManagementInput(turn) && turn.Kind == "chat" && turn.DeliveryState == "received" && turn.RequestKind != "choice:clicked").TakeLast(40));
+        return RankWithNaturalRevisions(candidates.Where(t => CurrentRecallFact(t, corrections)
+            && IsDerivedMemoryVisible(t) && IsNativeSupplyAllowed(t)).ToList(), query, max);
     }
 
     internal const string ReflectionDeliveryUsageKind = "reflection_delivery_usage";
@@ -1050,53 +1085,6 @@ internal sealed partial class MemoryStore
         }
     }
 
-    public bool CreateDreamForDay(DateTimeOffset day)
-    {
-        if (!_memoryLifecycleEnabled
-            || !_derivedWriteEnabled
-            || _history.Count == 0)
-            return false;
-        var dayHistory = _history
-            .Where(turn => turn.Timestamp != default
-                && turn.Timestamp.Date == day.Date)
-            .ToList();
-        if (dayHistory.Count == 0)
-            return false;
-        if (_dreams.Any(turn => turn.UpdatedAt != default
-            && turn.UpdatedAt.Date == day.Date))
-        {
-            return false;
-        }
-        string text = MemorySemantics.DreamForDay(dayHistory, day, 360);
-        if (text.Length == 0)
-            return false;
-        _dreams.Add(new MemoryTurn
-        {
-            Role = "lilith",
-            Text = text,
-            Kind = "dream",
-            Tier = "archival",
-            Category = "memory",
-            Origin = "dream_weaver",
-            Timestamp = day,
-            UpdatedAt = DateTimeOffset.UtcNow
-        });
-        // Keep day receipts and referenced day identities; trimming this shared
-        // list would otherwise erase processing coverage and provenance.
-        var oldLocalDreams = _dreams.Where(t => t.Kind == "dream").SkipLast(100).ToList();
-        foreach (MemoryTurn oldDream in oldLocalDreams) _dreams.Remove(oldDream);
-        SaveList("v4-native-dreams.json", _dreams);
-        NativeEventLog.Trace(
-            "memory.dream",
-            "mod",
-            "lilith",
-            "quiet consolidation wrote a day-level memory",
-            "day=" + day.LocalDateTime.ToString("yyyy-MM-dd")
-            + ";turns=" + dayHistory.Count
-            + ";chars=" + text.Length);
-        return true;
-    }
-
     private void CompressHistoryIfNeeded(int threshold, int keep)
     {
         // Default retain_raw never replaces original history with generated or
@@ -1220,7 +1208,7 @@ internal sealed partial class MemoryStore
         int count = Math.Max(0, max);
         return count == 0
             ? Array.Empty<MemoryTurn>()
-            : _native.Where(IsDerivedMemoryVisible).TakeLast(count).ToList();
+            : SceneRows(_native).Where(IsDerivedMemoryVisible).TakeLast(count).ToList();
     }
 
     public IReadOnlyList<MemoryTurn> GetRecentMemories(int max)
@@ -1228,7 +1216,7 @@ internal sealed partial class MemoryStore
         int count = Math.Max(0, max);
         return count == 0
             ? Array.Empty<MemoryTurn>()
-            : _events
+            : SceneRows(_events)
                 .Where(turn => !IsLegacyAssistantReplyEcho(turn))
                 .Where(IsDerivedMemoryVisible)
                 .Where(turn => turn.Kind == "native.memory"
@@ -1641,13 +1629,16 @@ internal sealed partial class MemoryStore
         if (text.Length == 0)
             return;
         string full = string.IsNullOrWhiteSpace(details) ? text : text + " [" + details + "]";
-        _events.Add(new MemoryTurn
+        lock (_events)
         {
-            Role = "lilith",
-            Text = full,
-            Kind = "native.reflection"
-        });
-        Trim(_events, MaxEvents);
+            _events.Add(new MemoryTurn
+            {
+                Role = "lilith",
+                Text = full,
+                Kind = "native.reflection"
+            });
+            Trim(_events, MaxEvents);
+        }
         SaveList("v4-native-events.json", _events);
         NativeEventLog.Trace("memory.reflection", "model", "lilith", text, details);
     }
@@ -1657,7 +1648,7 @@ internal sealed partial class MemoryStore
         int count = Math.Max(0, max);
         return count == 0
             ? Array.Empty<MemoryTurn>()
-            : _events
+            : SceneRows(_events)
                 .Where(turn => turn.Kind == "native.reflection")
                 .TakeLast(count)
                 .ToList();
@@ -1818,36 +1809,6 @@ internal sealed partial class MemoryStore
                 || normalized.Contains(MemoryLifecycle.NormalizeMemory(turn.Text), StringComparison.Ordinal)));
     }
 
-    public void CaptureProfile(string text)
-    {
-        if (!_longTermEnabled
-            || !_profileCaptureEnabled
-            || string.IsNullOrWhiteSpace(text))
-            return;
-        string naturalProse = StructuredInputHygiene.ExtractNaturalPlayerProse(text);
-        if (string.IsNullOrWhiteSpace(naturalProse))
-            return;
-        text = Clean(naturalProse);
-
-        Match name = Regex.Match(
-            text,
-            @"(?:我的名字(?:是)?|你可以?叫我|以后叫我|记住我叫|叫我)\s*[:：]?\s*([^\s，。！？,!?]{1,24})");
-        if (name.Success)
-            AddProfile("name", name.Groups[1].Value.Trim());
-
-        Match habit = Regex.Match(
-            text,
-            @"(?:请记住|记住|以后|我平时|我习惯|我经常|我一般)\s*(.+?)(?:[。！？.!?]|$)");
-        if (habit.Success)
-            AddProfile("habit", habit.Groups[1].Value.Trim());
-
-        Match favorite = Regex.Match(
-            text,
-            @"(?:记住)?我(?:比较|特别|真的)?喜欢\s*(.+?)(?:[。！？.!?]|$)");
-        if (favorite.Success)
-            AddProfile("preference", favorite.Groups[1].Value.Trim());
-    }
-
     private static string AreaName(string value)
     {
         return value.ToLowerInvariant() switch
@@ -1894,16 +1855,26 @@ internal sealed partial class MemoryStore
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
-    private void AddProfile(string key, string value)
+    private UserMemoryOperationResult ApplyProfileField(MemoryTurn input, UserMemoryCommand command)
     {
-        value = Clean(value);
-        if (value.Length == 0)
-            return;
-        _profile.RemoveAll(t => t.Role == key);
-        _profile.Add(new MemoryTurn { Role = key, Text = value, Kind = "profile", Tier = "core" });
-        Trim(_profile, 24);
-        if (_longTermEnabled)
-            SaveList("v4-native-profile.json", _profile);
+        lock (_experienceLock)
+        {
+            if (!_profileCaptureEnabled || !_longTermEnabled)
+                return new(false, "profile_disabled", "个人资料记录未开启，未改动。");
+            if (!VerifyUserEvidence(input.EventId, input.Text))
+                return new(false, "source_unavailable", "没有保存操作来源，个人资料未改动。");
+            if (_profile.Any(t => t.OperationId == input.EventId))
+                return new(true, "already_applied", "这条个人资料已记录。");
+            var next = _profile.Where(t => t.Role != command.Target).ToList();
+            next.Add(new MemoryTurn { Role = command.Target, Text = command.Text, Kind = "profile", Tier = "core",
+                OperationId = input.EventId, SourceEventId = input.EventId, SourceEventIds = new[] { input.EventId } });
+            Trim(next, 24);
+            if (!SaveList("v4-native-profile.json", next))
+                return new(false, "persistence_failed", "个人资料没有保存成功。");
+            _profile.Clear();
+            _profile.AddRange(next);
+            return new(true, "applied", "已更新这项个人资料。");
+        }
     }
 
     private void ApplyAutonomousLifecycle()

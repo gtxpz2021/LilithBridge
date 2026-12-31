@@ -41,9 +41,11 @@ internal sealed partial class MemoryStore
         => SelectAvailableDayArtifacts(max, null);
 
     private IReadOnlyList<MemoryTurn> SelectAvailableDayArtifacts(int max,
-        IReadOnlyDictionary<string, MemoryTurn>? restoredNotes)
+        IReadOnlyDictionary<string, MemoryTurn>? restoredNotes, HashSet<string>? requested = null)
     {
-        if (restoredNotes == null && TryGetCachedDayArtifacts(out var cached))
+        // Never read or publish a partial selection as the full directory.
+        bool fullRead = restoredNotes == null && requested == null;
+        if (fullRead && TryGetCachedDayArtifacts(out var cached))
             return cached.TakeLast(Math.Max(0, max)).Select(t => t.Copy()).ToList();
         List<MemoryTurn> available;
         lock (_experienceLock)
@@ -51,11 +53,20 @@ internal sealed partial class MemoryStore
             var materialPermitted = CreateMaterialPermissionEvaluator();
             var isDayCurrent = CreateDayArtifactCurrentEvaluator(materialPermitted, restoredNotes);
             var isCurrent = CreateCurrentBasisEvaluator(restoredNotes: restoredNotes, dayCurrent: isDayCurrent);
+            // Currentness is memoized by id across notes and days. When
+            // identities collide, preserve the complete original visit order.
+            if (requested != null)
+            {
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                if (_dreams.Concat(_reflectionNotes).Any(t => !seen.Add(t.EventId)))
+                    requested = null;
+            }
             available = _dreams.Where(t => t.Kind is DayConsolidationKind or DayDreamKind)
+                .Where(t => requested == null || requested.Contains(t.EventId))
                 .Where(t => IsMentionAllowed(t) && IsActiveLifecycle(t) && isDayCurrent(t) && isCurrent(t))
                 .ToList();
         }
-        if (restoredNotes == null) CacheDayArtifacts(available);
+        if (fullRead) CacheDayArtifacts(available);
         return available.TakeLast(Math.Max(0, max)).Select(t => t.Copy()).ToList();
     }
 
@@ -69,7 +80,7 @@ internal sealed partial class MemoryStore
         {
             if (!_longTermEnabled || !_experienceArchiveEnabled) return 0;
             HashSet<string> covered = DayCoveredIds();
-            return ReadExperiences().Count(t => !covered.Contains(t.EventId));
+            return ReadExperiences().Count(t => !covered.Contains(t.EventId) && !IsLocalManagementInput(t));
         }
     }
 
@@ -115,7 +126,7 @@ internal sealed partial class MemoryStore
                         "legacy target exceeds one bounded batch and stays pending",
                         "necessary=" + necessary.Count + ";targets=" + targets.Count);
                     targets = new List<MemoryTurn>();
-                    var uncoveredFallback = raw.Values.Where(t => !covered.Contains(t.EventId)).ToList();
+                    var uncoveredFallback = raw.Values.Where(t => !covered.Contains(t.EventId) && !IsLocalManagementInput(t)).ToList();
                     evidence = uncoveredFallback.Take(uncoveredFallback.Count > 96 ? 80 : 48).Select(t => t.Copy()).ToList();
                 }
                 else
@@ -139,7 +150,7 @@ internal sealed partial class MemoryStore
             }
             else
             {
-                var uncoveredOrdinary = raw.Values.Where(t => !covered.Contains(t.EventId)).ToList();
+                var uncoveredOrdinary = raw.Values.Where(t => !covered.Contains(t.EventId) && !IsLocalManagementInput(t)).ToList();
                 evidence = uncoveredOrdinary.Take(uncoveredOrdinary.Count > 96 ? 80 : 48).Select(t => t.Copy()).ToList();
             }
             if (evidence.Count == 0 || (targets.Count == 0 && evidence.Count < 4)) return null;
@@ -419,12 +430,20 @@ internal sealed partial class MemoryStore
             .GroupBy(t => t.EventId).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
         var validDepMemo = new Dictionary<string, bool>(StringComparer.Ordinal);
         var depCache = new Dictionary<string, DaySourceDependency>(StringComparer.Ordinal);
+        // Keep each graph's identity, correction and permission checks. A
+        // different source stamp, policy, or restored graph cannot borrow.
+        var rawHashes = restoredNotes == null &&
+            TryGetRequestReadMemo<Dictionary<MemoryTurn, DaySourceDependency>>("reflection_raw_day_hashes", out var hashes)
+            ? hashes : null;
         var activeCorrections = ActiveCorrectionList();
         DaySourceDependency GetDep(string kind, MemoryTurn t)
         {
             string cacheKey = kind + ":" + t.EventId + "@" + t.Revision + ":" + t.DayProvenanceVersion;
             if (depCache.TryGetValue(cacheKey, out var cachedDep)) return cachedDep;
+            if (kind == "utterance" && rawHashes != null && rawHashes.TryGetValue(t, out var prior))
+                return depCache[cacheKey] = prior;
             var created = DayDependencyWithCorrections(kind, t, activeCorrections);
+            if (kind == "utterance" && rawHashes != null) rawHashes[t] = created;
             depCache[cacheKey] = created;
             return created;
         }

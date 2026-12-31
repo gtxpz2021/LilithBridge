@@ -4,7 +4,10 @@ using System.Linq;
 
 namespace LilithBridge;
 
-internal sealed record LiveTailMessage(string Role, string Content);
+internal sealed record LiveTailMessage(string Role, string Content)
+{
+    internal int TurnCount { get; init; } = 1;
+}
 
 internal sealed record HybridTailSplit(
     IReadOnlyList<ProjectedHistoryTurn> EnvelopeHistory,
@@ -13,15 +16,29 @@ internal sealed record HybridTailSplit(
     internal IReadOnlyList<LiveTailMessage> LiveTailMessages { get; } = Coalesce(TailTurns);
     internal string? SeparateDelivery { get; init; }
 
-    // Provider messages can combine adjacent turns. Keep the actual source
-    // turns as well: a message count is not a history offset.
+    // A coalesced assistant slot alone says nothing about who it answered.
+    internal bool FollowsDisplayedExchange(MemoryTurn current)
+    {
+        if (TailTurns.Count < 2 || TailTurns[^2].Role != "user" || TailTurns[^1].Role != "assistant")
+            return false;
+        var question = TailTurns[^2].Records;
+        var answer = TailTurns[^1].Records;
+        return question.Count == 1 && question[0] is { Origin: "user", DeliveryState: "received", EventId.Length: > 0 } q
+            && q.SessionId.Length > 0 && q.SessionId == current.SessionId
+            && answer.Count > 0 && answer.All(r => r is { Origin: "model", DeliveryState: "delivered" }
+                && r.SessionId == q.SessionId && r.SourceEventId == q.EventId);
+    }
+
+    // Adjacent player submissions can straddle an expression, an interrupted
+    // response or a change of mind. A newline inside one submission is different.
+    // Keep a single mapping for both B1 locators and local assistant work.
     internal static IReadOnlyList<LiveTailMessage> Coalesce(IEnumerable<ProjectedHistoryTurn> turns)
     {
         var result = new List<LiveTailMessage>();
         foreach (var turn in turns)
         {
-            if (result.Count > 0 && result[^1].Role == turn.Role)
-                result[^1] = new(turn.Role, result[^1].Content + "\n" + turn.Text);
+            if (result.Count > 0 && turn.Role == "assistant" && result[^1].Role == turn.Role)
+                result[^1] = new(turn.Role, result[^1].Content + "\n" + turn.Text) { TurnCount = result[^1].TurnCount + 1 };
             else
                 result.Add(new(turn.Role, turn.Text));
         }

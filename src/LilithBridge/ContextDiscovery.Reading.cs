@@ -10,11 +10,13 @@ namespace LilithBridge;
 internal sealed partial record ContextDiscoverySnapshot
 {
     internal bool Reading { get; init; }
+    internal ArchiveClue? Clue { get; init; }
+    internal bool FollowingClue => Clue != null;
     internal IReadOnlyDictionary<string, string>? ShortRefs { get; init; }
 
     // Room for all handles in one request, including during byte fitting.
     private string ShortRef(ContextDiscoveryItem item) =>
-        ShortRefs?.GetValueOrDefault(item.Reference) ?? "#999999";
+        ShortRefs?.GetValueOrDefault(item.Reference) ?? (FollowingClue ? "#v00000000" : "#999999");
 
     private static DateTimeOffset At(ContextDiscoveryItem i) =>
         i.Unit?.Timestamp ?? i.Generated!.ReadMetadata.CapturedAtUtc;
@@ -28,6 +30,9 @@ internal sealed partial record ContextDiscoverySnapshot
             ["ref"] = ShortRef(item), ["time"] = At(item).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
             ["speaker"] = UtteranceAttribution.ArchiveSpeaker(u), ["text"] = item.Text
         };
+        if (FollowingClue && (item.Offset != 0 || item.Text != item.Body)) row.Remove("ref");
+        if (FollowingClue && u is { IsMessage: true, TailKnown: false })
+            row["end"] = "只含已展示的部分，末尾可能有缺口";
         if (item.ProgramOpportunity != null) row["program_opportunity"] = item.ProgramOpportunity;
         if (u is { HasGaps: true })
         {
@@ -84,9 +89,18 @@ internal sealed partial record ContextDiscoverySnapshot
         string status = omitted ? "body_omitted" : Items.Count == 0 ? "no_candidates_in_available_snapshot"
             : NextCursor.Length > 0 ? "candidate_page" : "candidate_snapshot_exhausted";
         var ordered = Items.OrderBy(At).ThenBy(i => i.Unit?.FirstSequence ?? 0).ToArray();
+        if (FollowingClue)
+            return ReviewContext.Serialize(new
+            {
+                status = omitted ? "body_omitted" : Items.Count == 0 ? "no_matches" : "possible_connections",
+                mode = "discover", query = SearchQuery,
+                reading_order = omitted ? "这一页没有放进来。" : Items.Count == 0 ? "这次没找到，可以换词另查。"
+                    : "顺着原词找到的几处旧话，按时间列出，可能说的是不同的事。可凭编号回到当时，或换词另找。",
+                candidates = omitted ? Array.Empty<object>() : ordered.Select(ReadingRow).ToArray()
+            });
         bool more = omitted ? Start < CandidateCount : NextCursor.Length > 0;
         string reading = omitted ? "这一页没有放进来。"
-            : "从可翻的旧话里按相关性取了一页，页内按时间读。回到那一轮可用 archive_search 和旁边的 ref。"
+            : "从可翻的旧话里按相关性取了一页，页内按时间读。用 archive_search 的 ref 翻那一轮，编号前加 before: 或 after: 看前后。"
             + (ordered.Any(i => i.Generated != null) ? "生成稿和显示记录可能是同一回。写过的话不一定送到。" : "")
             + (more ? "想看下一页可用 continue_last。" : "");
         return ReviewContext.Serialize(new

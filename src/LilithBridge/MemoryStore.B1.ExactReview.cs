@@ -108,6 +108,24 @@ internal sealed partial class MemoryStore
                 if(start+count<row.Text.Length)break;
                 position=end;
             }
+            // original_time dates the writing, not the conversation supplied.
+            // Use only the saved scene, not today's neighbours or permission footprint.
+            string extent = "";
+            if (HasTrailWindow(entry))
+            {
+                var edge = rows.LastOrDefault(r => r.Kind == "saved_formation_supply"
+                    && r.Material.Ref.Kind == "utterance"
+                    && r.Material.DependencyRole is "trigger" or "context" or FollowingRole);
+                if (!string.IsNullOrEmpty(edge.Text) && edge.Material.At != default)
+                {
+                    var last = edge.Material;
+                    extent = " original_time 是写下想法的时间。当时这段交谈的材料止于 "
+                        + last.At.ToString("O") + (last.Origin == "user" ? " 的来话。" : " 的答话。");
+                    if (last.DependencyRole == FollowingRole)
+                        extent += entry.Sources.Any(s => s.Key == last.Ref.Key && s.Sha256 == last.Ref.Sha256)
+                            ? "这句来话也列在引文里。" : "这句来话随材料送到，未列入直接引文。";
+                }
+            }
             int total=rows.Sum(r=>r.Text.Length+1);
             int? nextOffset=next<total?next:null;
             return Result(new { status=offset>total?"invalid_offset":nextOffset.HasValue?"truncated":"ok", mode="read",
@@ -115,7 +133,7 @@ internal sealed partial class MemoryStore
                 relation=entry.Relation, target=entry.Target, revision=entry.Revision, generated_by=entry.GeneratedBy,
                 selected_head=doc.Current.GetValueOrDefault(entry.LogicalId), management=B1ManagementState(doc,version),
                 current_qualification=ResolveB1(new("b1",version,"","current"),doc,new()).Reason,
-                meaning="Stored opinion and actual finite supplied formation material; not current endorsement, external truth, or complete private reasoning. Selection is not authorship.",
+                meaning="Stored opinion and actual finite supplied formation material; not current endorsement, external truth, or complete private reasoning. Selection is not authorship." + extent,
                 formation_status=entry.Packet.Materials.Count==0?"no_material_recorded":"recorded_finite_supply",
                 packet_id=entry.Packet.Id, packet_protocol=entry.Packet.ProtocolVersion,
                 omitted_material_count=entry.Packet.Omissions.Count,

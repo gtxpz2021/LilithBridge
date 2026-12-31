@@ -102,18 +102,9 @@ internal sealed class ProactivePacingState
 
 internal sealed partial class DialogueRequest
 {
-    internal bool HasNewDraftText { get; set; }
-
-    // A new source can justify another visit even if the reminder stays the same.
-    // Ignore automatic context matches and new edition IDs for identical text.
-    internal bool HasNewWorkForTimer(SessionState.PrivateLine previous, SessionState.PrivateLine next)
-    {
-        if (LeftCraftToReturnTo || HasPlacedPage || HasNewDraftText) return true;
-        var known = previous.Dependencies ?? Array.Empty<PrivateLineDependency>();
-        return (next.Dependencies ?? Array.Empty<PrivateLineDependency>()).Any(d =>
-            d.Fingerprint.Length == 64 && (d == next.ChosenDraft || PrivateLineToolDependencies.Contains(d))
-            && !known.Any(old => old.Kind == d.Kind && old.Fingerprint == d.Fingerprint));
-    }
+    // The occasion can be spent even if the page itself never enters the request.
+    // Never expose this slot as DraftAtHand or as authority to replace its contents.
+    internal SessionState.LineSlot? UnreadQuietSlot { get; set; }
 }
 
 internal sealed partial class BridgeController
@@ -138,15 +129,9 @@ internal sealed partial class BridgeController
         _proactivePacing.ObservePlayerReply(now, _config);
         _selfOpportunityUsed = false;
         _nextSelfCheckAt = 0;
-        _timerOnlyDelaySeconds = 0;
         _playerSubmittedThisSession = true;
-        var slot = _sessionState.CurrentLineSlot;
-        if (slot.Value is { WaitForPlayer: true } held)
-        {
-            var ready = held with { WaitForPlayer = false };
-            if (_sessionState.ReplaceLine(slot, ready) && _config.PersistedSelfDraftEnabled)
-                PersistedSelfDraftStore.Save(DataPaths.Root(), ready);
-        }
+        if (_sessionState.ResumeLines() && _config.PersistedSelfDraftEnabled)
+            _memory.SaveSelfLines(_sessionState);
     }
 
     // Ordinary participation keeps the original timer, context and read-only B1
@@ -174,26 +159,69 @@ internal sealed partial class BridgeController
     private bool _persistedSelfDraftLoadedThisSession;
     private bool _playerSubmittedThisSession;
 
-    private SessionState.LineSlot RestorePrivateLine(BridgeConfig config, string roomRoot)
+    private void RestorePrivateLines(BridgeConfig config, string roomRoot)
     {
-        var slot = _sessionState.CurrentLineSlot;
-        if (slot.Value != null || !config.PersistedSelfDraftEnabled || _persistedSelfDraftLoadedThisSession)
-            return slot;
-        _persistedSelfDraftLoadedThisSession = true;
-        var restored = PersistedSelfDraftStore.LoadValidated(DataPaths.Root(), _memory, roomRoot);
-        if (restored is { When: "quiet" } && _memory.AlreadyDeferred(restored.OriginRequest))
-            return slot; // book committed just before a shutdown or failed slot cleanup
-        if (restored != null)
-        {
-            bool resume = restored.WaitForPlayer && _playerSubmittedThisSession;
-            if (resume) restored = restored with { WaitForPlayer = false };
-            if (_sessionState.ReplaceLine(slot, restored) && resume)
-                PersistedSelfDraftStore.Save(DataPaths.Root(), restored);
-        }
-        return _sessionState.CurrentLineSlot;
+        if (_persistedSelfDraftLoadedThisSession) return;
+        _persistedSelfDraftLoadedThisSession = config.PersistedSelfDraftEnabled;
+        _memory.OpenSelfLines(_sessionState, config.PersistedSelfDraftEnabled, roomRoot);
+        if (config.PersistedSelfDraftEnabled && _playerSubmittedThisSession && _sessionState.ResumeLines())
+            _memory.SaveSelfLines(_sessionState);
     }
 
-    private SessionState.LineSlot? _lastDispatchedLine;
+    // Pick only among entries which fit this invitation. A temporary
+    // boundary is local to one entry. No preview, count or list in context.
+    private (SessionState.LineSlot? Slot, bool Open) FindPrivateLine(BridgeConfig config, string roomRoot, string when,
+        DateTimeOffset now, Func<SessionState.PrivateLine, bool> fits, bool preflight = false)
+    {
+        var choices = _sessionState.PrivateLines.Where(slot => slot.Available && slot.Value is { } line
+            && line.When == when && line.Due(now)
+            && CanSupplyIdea(config, line) && fits(line));
+        // A booked occasion that is not due cannot block an ordinary thought.
+        // Once due, oldest appointment first. Equal times retain list order.
+        if (preflight) choices = choices.OrderBy(x => x.Value!.NotBeforeUtc ?? DateTimeOffset.MaxValue);
+        var offered = choices.ToArray();
+        if (offered.Length == 0) return default;
+
+        // Reuse one native view for the whole selection. Actual invitations
+        // already have that scope when binding the line to the request.
+        List<SessionState.LineSlot>? withheld = null;
+        using (preflight ? _memory.BeginNativeDialogueRequest(ParticipationPrompt.UserText, false, config) : null)
+        {
+            foreach (var slot in offered)
+            {
+                var guard = PrivateLineSourceGuard.Evaluate(slot.Value!, _memory, roomRoot);
+                if (guard.Validity == PrivateLineValidity.Valid) return (slot, false);
+                if (guard.Validity == PrivateLineValidity.PermanentlyInvalidated)
+                {
+                    if (_sessionState.DropLines(x => ReferenceEquals(x, slot)) && config.PersistedSelfDraftEnabled)
+                        _memory.SaveSelfLines(_sessionState);
+                }
+                else if (preflight && !_selfOpportunityUsed && IsReflectionLine(slot.Value!))
+                    (withheld ??= new()).Add(slot);
+            }
+        }
+        // Keep the time only if a reflection passed the ordinary eligibility
+        // check and was unavailable solely under the native request policy.
+        if (withheld != null)
+            foreach (var slot in withheld)
+                if (PrivateLineSourceGuard.Evaluate(slot.Value!, _memory, roomRoot).Validity == PrivateLineValidity.Valid)
+                    return (slot, true);
+        return default;
+    }
+
+    private static bool IsReflectionLine(SessionState.PrivateLine line) =>
+        line.ProposedAct.Length > 0 || line.ReflectionBasis != null && line.OriginRequest.Length == 0;
+
+    private SessionState.LineSlot? _quietCandidate;
+
+    // A completed job alone does not spend an opening. A job which
+    // actually carried a booked line must participate in the same clock.
+    private void MarkDispatchedOpportunity(string dispatchedKind)
+    {
+        if (dispatchedKind is "mid_session_linger" or "own_draft" or "quiet_presence" or "reflection_idea" or "open_time"
+            || dispatchedKind == "craft_return" && _activeDialogue is { ReturningToCraft: true, LineAtStart.Value.When: "quiet" })
+            MarkSelfOpportunityDispatched();
+    }
 
     // Called only after a real dispatch. Keep the in-flight slot identity so
     // cancellation cannot commit a new line and normal settlement can consume it.
@@ -201,11 +229,10 @@ internal sealed partial class BridgeController
     {
         _midSessionLingerFiredSincePlayerActivity = true;
         _selfOpportunityUsed = true;
-        if (_activeDialogue?.LineAtStart is not { Value: { When: "quiet" } line } delivered
-            || !ReferenceEquals(delivered, _sessionState.CurrentLineSlot)) return;
-        _lastDispatchedLine = delivered;
-        if (_config.PersistedSelfDraftEnabled)
-            PersistedSelfDraftStore.Save(DataPaths.Root(), line with { WaitForPlayer = true });
+        if (_activeDialogue?.LineAtStart is not { } delivered
+            || !_sessionState.SpendQuietOpening(delivered, _activeDialogue.UnreadQuietSlot, new DateTimeOffset(LocalNow()),
+                _activeProactiveKind is "own_draft" or "craft_return" ? Math.Max(30, _config.ProactiveCooldownSeconds) : 0)) return;
+        if (_config.PersistedSelfDraftEnabled) _memory.SaveSelfLines(_sessionState);
     }
 
     // Restore eligibility, never replay a payload. A later idle opportunity
@@ -217,7 +244,7 @@ internal sealed partial class BridgeController
         if (result.DialogueRequest is not { IsAutonomousImpulse: true, IsCancelled: false, HttpAttempts: 1,
                 LineAtStart: { Value: { When: "quiet", RetryAfterUtc: null } line } slot } owner
             || result.RequestId != owner.Id || owner.ReviewStore != _memory || owner.ReviewDataRoot != DataPaths.Root()
-            || !ReferenceEquals(slot, _lastDispatchedLine) || !ReferenceEquals(slot, _sessionState.CurrentLineSlot)
+            || !slot.Dispatched || !ReferenceEquals(slot, _sessionState.CurrentLineSlot)
             || result.SuccessfulModelRequests != 0 || result.PreviousTransportAttempts.Count != 0
             || result.Text.Length > 0 || result.NoteSupplement.Count != 0 || response.ContentChars != 0
             || response.TextDeltaChars != 0 || response.StreamEvents != 0 || response.FinishReason != "missing"
@@ -226,7 +253,7 @@ internal sealed partial class BridgeController
             return false;
         var retry = line with { RetryAfterUtc = DateTimeOffset.UtcNow.AddSeconds(Math.Max(30, _config.ProactiveCooldownSeconds)) };
         if (!_sessionState.ReplaceLine(slot, retry)) return false;
-        if (_config.PersistedSelfDraftEnabled) PersistedSelfDraftStore.Save(DataPaths.Root(), retry);
+        if (_config.PersistedSelfDraftEnabled) _memory.SaveSelfLines(_sessionState);
         return true;
     }
 
@@ -235,18 +262,21 @@ internal sealed partial class BridgeController
         get
         {
             if (!_config.EmbodiedVerbsEnabled || !_config.EmbodiedIdleLifeEnabled || !_config.ProactiveEnabled) return false;
-            var slot = _sessionState.CurrentLineSlot;
-            if (slot.Value == null)
-                return !_selfOpportunityUsed && !_persistedSelfDraftLoadedThisSession && _config.PersistedSelfDraftEnabled;
-            // An unrelated opportunity may have run while this draft wasn't
-            // due. Only the slot actually supplied can have been spent.
-            return slot.Value is { When: "quiet", WaitForPlayer: false }
-                && (!_selfOpportunityUsed || !ReferenceEquals(slot, _lastDispatchedLine));
+            return _sessionState.HasQuietLine
+                || !_selfOpportunityUsed && !_persistedSelfDraftLoadedThisSession && _config.PersistedSelfDraftEnabled;
         }
     }
     private bool _selfOpportunityUsed;
     private float _nextSelfCheckAt;
-    private float _timerOnlyDelaySeconds;
+    // Same progression as own_time. Only genuine renewals enter this pace.
+    internal static float RenewalDelaySeconds(int renewals) => renewals switch
+    {
+        <= 1 => 0,
+        2 => 1800,
+        3 => 3600,
+        4 => 7200,
+        _ => 14400
+    };
 
     // A fresh invitation is still one-shot. Only a new line with a chosen
     // time can request a further occasion without a player message.
@@ -261,7 +291,7 @@ internal sealed partial class BridgeController
             || !_proactivePacing.IsGlobalReady(now) || now < _nextQuietIdleCheckAt
             || now - _systemReadyAt < IdleLifeDirector.MinQuietCoexistenceSeconds) return null;
         _nextQuietIdleCheckAt = now + 60f;
-        if (occupied || _sessionState.CurrentLineSlot.Value is { When: "quiet" }) return null;
+        if (occupied) return null;
         if (!_idleLifeDirector.TryClaimPresence(_config, idleSeconds, quietSeconds,
             false, false, false, _sessionState.PocketDiscovery, utc)) return null;
         _nextQuietIdleCheckAt = float.PositiveInfinity;
@@ -277,21 +307,17 @@ internal sealed partial class BridgeController
             || idleSeconds >= IdleLifeDirector.MaxHumanIdleSecondsForPresence || double.IsNaN(quietSeconds)
             || double.IsInfinity(quietSeconds) || quietSeconds < wait || now - _systemReadyAt < wait
             || !_proactivePacing.IsGlobalReady(now)) return null;
-        using var scope = _memory.BeginMentionRequest("", false);
         string roomRoot = _roomSandbox?.RootPath ?? Path.Combine(DataPaths.Root(), "LilithRoom");
-        var slot = RestorePrivateLine(_config, roomRoot);
-        if (slot.Value is not { When: "quiet", WaitForPlayer: false } line
-            || !CanSupplyIdea(_config, line) || (utc - line.WrittenAt).TotalSeconds < wait
-            || line.NotBeforeUtc > utc || line.RetryAfterUtc > utc
-            || (_config.EmbodiedRoomEnabled && _craftWorker?.AwaitingFor(line.OriginRequest) == true)) return null;
+        using var scope = _memory.BeginMentionRequest("", false);
+        RestorePrivateLines(_config, roomRoot);
         _nextSelfCheckAt = now + 30;
-        var guard = PrivateLineSourceGuard.Evaluate(line, _memory, roomRoot);
-        if (guard.Validity == PrivateLineValidity.PermanentlyInvalidated
-            && _sessionState.ReplaceLine(slot, null) && _config.PersistedSelfDraftEnabled)
-            PersistedSelfDraftStore.Save(DataPaths.Root(), null);
-        if (guard.Validity != PrivateLineValidity.Valid) return null;
-        if (line.ProposedAct.Length > 0 || line.ReflectionBasis != null && line.OriginRequest.Length == 0)
-            return new InitiativeCandidate("reflection_idea", "有一段空闲。你在回看时给自己留过一行。", SelfDraftPriority);
+        var (selected, open) = FindPrivateLine(_config, roomRoot, "quiet", utc, choice =>
+            (utc - choice.WrittenAt).TotalSeconds >= wait
+            && (!_config.EmbodiedRoomEnabled || _craftWorker?.AwaitingFor(choice.OriginRequest) != true), preflight: true);
+        _quietCandidate = selected;
+        if (selected?.Value is not { } line) return null;
+        if (IsReflectionLine(line))
+            return new InitiativeCandidate(open ? "open_time" : "reflection_idea", "有一段空闲。", SelfDraftPriority);
         return new InitiativeCandidate("own_draft", line.NotBeforeUtc != null
             ? "到了你给自己留的再看时间。"
             : "这段空闲里有你自己留下的旧稿。", SelfDraftPriority);
@@ -301,45 +327,47 @@ internal sealed partial class BridgeController
     internal string PrivateLineForTurn(DialogueRequest owner)
     {
         if (owner.IsCancelled || !owner.SupportsPrivateLine || owner.SharedTurn != null) return "";
-        // An internal opportunity cannot consume a draft reserved for the player.
-        owner.LineAtStart = null;
+        // A refresh must keep the original choice, including an empty slot.
+        var previous = owner.LineAtStart;
         string extra = owner.IsAutonomousImpulse && owner.UnifiedRoomHandler != null
             ? "\n私下的动作不需要配台词。" : "";
         string roomRoot = _roomSandbox?.RootPath ?? Path.Combine(DataPaths.Root(), "LilithRoom");
         using var mentionScope = _memory.BeginMentionRequest(owner.ReviewCurrentText, !owner.IsAutonomousImpulse);
-        var slot = RestorePrivateLine(owner.RequestConfig, roomRoot);
+        RestorePrivateLines(owner.RequestConfig, roomRoot);
+        var now = new DateTimeOffset(LocalNow());
+        bool own = owner.IsAutonomousImpulse && _activeProactiveKind is "own_draft" or "reflection_idea";
+        bool Matches(SessionState.PrivateLine item)
+        {
+            if (previous != null) return ReferenceEquals(previous.Value, item);
+            if (!owner.IsAutonomousImpulse)
+                return !IsReflectionLine(item) || !MemorySemantics.SkipAutomaticRecall(owner.ReviewCurrentText);
+            if (owner.ReturningToCraft)
+                return !string.IsNullOrEmpty(item.OriginRequest)
+                    && owner.ConsumedCraftReveal is { ReturnWhenReady: true } supplied
+                    && supplied.ReturnRequest == item.OriginRequest && item.OriginSession == _memory.ReviewSessionIdentity;
+            return own && ReferenceEquals(_quietCandidate?.Value, item)
+                && (!_config.EmbodiedRoomEnabled || _craftWorker?.AwaitingFor(item.OriginRequest) != true);
+        }
+        var (selected, _) = FindPrivateLine(owner.RequestConfig, roomRoot,
+            owner.IsAutonomousImpulse ? "quiet" : "next_exchange", now, item => Matches(item)
+                && (item.ChosenDraft == null || owner.PersonalTime && owner.ScopedParticipationRead
+                    && owner.EncounterWorkspace != null));
+        if (owner.IsAutonomousImpulse && _activeProactiveKind is "open_time" or "reflection_idea" or "own_draft")
+        {
+            // A permission change between preflight and binding can also leave
+            // the time free. Keep the opaque identity off the readable slot.
+            if (previous == null && selected == null && _quietCandidate?.Value is { } due && IsReflectionLine(due))
+                owner.UnreadQuietSlot = _quietCandidate;
+            _quietCandidate = null;
+        }
+        if (previous != null && (!ReferenceEquals(previous, _sessionState.CurrentLineSlot)
+            || previous.Value != null && !ReferenceEquals(previous, selected)))
+            throw new SemanticMaterialException("self_line_changed");
+        var slot = previous ?? _sessionState.BindLine(selected);
         var line = slot.Value;
-        // A held draft for a different time must not monopolize her attention.
-        // If that draft is due, it takes precedence over associative material.
-        bool reserved = line != null && (line.WaitForPlayer || line.When != (owner.IsAutonomousImpulse ? "quiet" : "next_exchange")
-            || line.NotBeforeUtc > new DateTimeOffset(LocalNow()));
-        if (line == null || reserved) extra += PrepareFuture(owner, roomRoot);
+        if (line == null) extra += PrepareFuture(owner, roomRoot) + _memory.FutureFailureContext(owner);
         if (line != null)
         {
-            var guard = PrivateLineSourceGuard.Evaluate(line, _memory, roomRoot);
-            if (guard.Validity == PrivateLineValidity.PermanentlyInvalidated)
-            {
-                if (!_sessionState.ReplaceLine(slot, null)) return extra;
-                if (owner.RequestConfig.PersistedSelfDraftEnabled)
-                    PersistedSelfDraftStore.Save(DataPaths.Root(), null);
-                owner.LineAtStart = _sessionState.CurrentLineSlot;
-                return extra;
-            }
-            // Only this job's own note can follow it back. A selected time,
-            // player-reserved line, or unrelated later draft keeps its turn.
-            bool returning = owner.ReturningToCraft && !string.IsNullOrEmpty(line.OriginRequest)
-                && owner.ConsumedCraftReveal is { ReturnWhenReady: true } supplied
-                && supplied.ReturnRequest == line.OriginRequest && line.OriginSession == _memory.ReviewSessionIdentity;
-            // A different occasion or temporary mention pause neither reads nor destroys the pending draft.
-            if (line.WaitForPlayer || line.RetryAfterUtc > new DateTimeOffset(LocalNow()) || line.When != (owner.IsAutonomousImpulse ? "quiet" : "next_exchange")
-                || (line.NotBeforeUtc is { } due && ((!returning && _activeProactiveKind != "own_draft") || due > new DateTimeOffset(LocalNow())))
-                || (owner.IsAutonomousImpulse && !returning && (_activeProactiveKind is not ("own_draft" or "reflection_idea")
-                    || (_config.EmbodiedRoomEnabled && _craftWorker?.AwaitingFor(line.OriginRequest) == true)))
-                || guard.Validity == PrivateLineValidity.TemporarilyWithheld) return extra;
-            if (!CanSupplyIdea(owner.RequestConfig, line)) return extra;
-            // Never consume a choice in an interval where its page cannot be opened.
-            if (line.ChosenDraft != null && (!owner.PersonalTime || !owner.ScopedParticipationRead
-                || owner.EncounterWorkspace == null)) return extra;
             var store = _memory;
             owner.PrivateLinePermission = () =>
             {
@@ -354,8 +382,17 @@ internal sealed partial class BridgeController
                 _ => "你先前留给自己的一行，未公开的旧稿，可放下"
             };
             extra += "\n[" + label + "] " + ReviewContext.Serialize(new { at = line.WrittenAt.ToLocalTime(), text = line.Text });
+            if (line.When == "next_exchange")
+                extra += "\n这是 next_exchange 的一次提示。本轮正常结束未续留就收起，之后不能按页翻这行。";
             if (line.NotBeforeUtc is { } earliest)
+            {
                 extra += "\n当时给自己留的最早再看时间 " + earliest.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + "，并无截止时间。";
+                var until = line.OpeningAfterUtc;
+                if (line.Pace is { } pace && (until == null || pace.EarliestUtc > until))
+                    until = pace.EarliestUtc;
+                if (until is { } end && end > earliest)
+                    extra += "\n程序为连续独处留出的间隔到 " + end.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + " 才结束。";
+            }
         }
         owner.LineAtStart = slot;
         if (line != null && _activeProactiveKind == "own_draft" && owner.IsAutonomousImpulse)
@@ -384,6 +421,21 @@ internal sealed partial class BridgeController
         if (result.IsAfterbeat || result.IsLocalFallback || result.Error.Length > 0 ||
             result.DialogueRequest is not { IsCancelled: false } owner) return;
         _memory.FinishAnswerQuestion(owner, result, _config);
+        // Quiet settlement can occur later than dispatch. Keep the same
+        // short floor for nearby appointments on either side of a restart.
+        if (owner.IsAutonomousImpulse && owner.LineAtStart is { Dispatched: true } sent
+            && (_activeProactiveKind == "own_draft" || owner.ReturningToCraft)
+            && _sessionState.KeepOpeningFloor(sent, new DateTimeOffset(LocalNow()).AddSeconds(Math.Max(30, _config.ProactiveCooldownSeconds)))
+            && owner.RequestConfig.PersistedSelfDraftEnabled)
+            _memory.SaveSelfLines(_sessionState);
+        if (owner.StagedLine?.When == DialogueRequest.SetAside)
+        {
+            if (owner.LineAtStart is { Value: { } original } held && owner.PrivateLinePermission?.Invoke() == true
+                && _sessionState.ReplaceLine(held, original with { WaitForPlayer = true })
+                && owner.RequestConfig.PersistedSelfDraftEnabled)
+                _memory.SaveSelfLines(_sessionState);
+            return;
+        }
         if (SettleFuture(owner, result) || owner.StagedLine?.When == DialogueRequest.AfterReply
             || owner.LineAtStart is not { } slot) return;
         var next = owner.StagedLine;
@@ -405,22 +457,19 @@ internal sealed partial class BridgeController
         if (slot.Value == null && next == null) return;
         float delay = 0;
         if (next is { When: "quiet", NotBeforeUtc: not null } && owner.IsAutonomousImpulse
-            && ReferenceEquals(slot, _lastDispatchedLine)
-            && slot.Value is { When: "quiet", NotBeforeUtc: not null } previous
-            && !owner.HasNewWorkForTimer(previous, next))
+            && slot.Dispatched && slot.Value is { When: "quiet", NotBeforeUtc: not null })
         {
-            // Preserve an unchanged appointment until the next player message.
-            // A changed reminder can still continue in solitude, less often.
-            if (next.Text == previous.Text)
-                next = next with { WaitForPlayer = true };
-            else
-                delay = Math.Clamp(_timerOnlyDelaySeconds * 2, 1800f, 14400f);
+            // Concurrent self-renewals share a progression. Charge only the
+            // new appointment, never move the time of an unrelated first visit.
+            var now = new DateTimeOffset(LocalNow()).ToUniversalTime();
+            var pace = _sessionState.ReserveRenewal(now, _config.ProactiveCooldownSeconds);
+            delay = (float)(pace.EarliestUtc - now).TotalSeconds;
+            var floor = now.AddSeconds(Math.Max(30, _config.ProactiveCooldownSeconds));
+            next = next with { Pace = pace, OpeningAfterUtc = next.NotBeforeUtc < floor ? floor : null };
         }
         if (!_sessionState.ReplaceLine(slot, next)) return;
-        _timerOnlyDelaySeconds = delay;
-        if (delay > 0) _nextSelfCheckAt = RuntimeClock() + delay;
         string persistence = !owner.RequestConfig.PersistedSelfDraftEnabled ? "off"
-            : PersistedSelfDraftStore.Save(DataPaths.Root(), next) ? "ok" : "failed";
+            : _memory.SaveSelfLines(_sessionState) ? "ok" : "failed";
         NativeEventLog.Trace("continuity.self_line", "mod", "lilith", next == null ? "released" : "held",
             $"persist={persistence};read={slot.Value != null};from={(owner.IsAutonomousImpulse ? "quiet" : "dialogue")};to={next?.When ?? "none"};chars={next?.Text.Length ?? 0};wait_player={next?.WaitForPlayer == true};timer_backoff_s={delay:0}");
     }
@@ -433,18 +482,8 @@ internal sealed partial class BridgeController
                 "proactive request skipped because another request is pending", "kind=" + kind);
             return false;
         }
-        try
-        {
-            if (reason.StartsWith("玩家现在正在使用：", StringComparison.Ordinal))
-            {
-                string category = _sessionState.ForegroundApp?.Category ?? "unknown";
-                AppAwareRemarkGate.MarkRemarked(SystemSensor.LocalTime, category);
-            }
-        }
-        catch
-        {
-            // Native cooldown tracking is optional.
-        }
+        string? category = reason.StartsWith("玩家现在正在使用：", StringComparison.Ordinal)
+            ? _sessionState.ForegroundApp?.Category ?? "unknown" : null;
         _proactiveRequest = true;
         _activeProactiveKind = kind;
         _currentUserText = ParticipationPrompt.UserText;
@@ -456,15 +495,22 @@ internal sealed partial class BridgeController
         string proactiveExtra = _config.EmbodiedVerbsEnabled && _config.EmbodiedIdleLifeEnabled
             ? ParticipationPrompt.OwnTimeContext(reason, _proactivePacing.ConsecutiveUnansweredSpeeches)
             : ParticipationPrompt.BuildContextWithPacing(reason, _proactivePacing.ConsecutiveUnansweredSpeeches);
+        int sensorySeq = 0;
         if (_config.SensoryEnabled && _sensoryClient.Latest is { Available: true } sensorySnap && sensorySnap.TailText.Length > 0)
         {
             proactiveExtra += System.Environment.NewLine + sensorySnap.TailText;
-            if (sensorySnap.MaxBufferSeq > 0)
-                _sensoryClient.AcknowledgeConsumed(_config, sensorySnap.MaxBufferSeq);
+            sensorySeq = sensorySnap.MaxBufferSeq;
         }
         SubmitRequest(
             _currentUserText,
             extraContext: proactiveExtra, userEventId: "", suppliedDiscovery: suppliedDiscovery);
+        if (category != null) WhenParticipationPrepared(() =>
+        {
+            try { AppAwareRemarkGate.MarkRemarked(SystemSensor.LocalTime, category); }
+            catch { } // Native cooldown tracking is optional.
+        });
+        if (sensorySeq > 0)
+            WhenParticipationPrepared(() => _sensoryClient.AcknowledgeConsumed(_config, sensorySeq));
         return true;
     }
 
@@ -475,7 +521,7 @@ internal sealed partial class BridgeController
     {
         bool inGame = result.DialogueRequest is { SharedTurn.PlayTurn:true, AnsweredInGame:true }
             && result.Response.Outcome == "accepted_tool_call";
-        bool quietOrPaperOnly = inGame || result.ExplicitEmptyText || result.NoteSupplement.Count > 0
+        bool quietOrPaperOnly = inGame || result.QuietDecision?.Reserved == true || result.ExplicitEmptyText || result.NoteSupplement.Count > 0
             || result.StandaloneEmotion.Length > 0;
         bool allowedRequestOwner = result.DialogueRequest == null || result.DialogueRequest.IsAutonomousImpulse;
         if (!_proactiveRequest || !allowedRequestOwner
@@ -512,8 +558,11 @@ internal sealed partial class BridgeController
         CommitDeliveredRoomChanges(result);
 
         // Queuing reserves time, never evidence of delivery or of being read.
-        string outcome = (inGame ? "in_game" : choices ? "choices" : "quiet") + (savedNote ? "_note"
-            : queued > 0 ? "_note_queued" : requested > 0 ? "_note_skipped" : "");
+        string note = savedNote ? "_note" : queued > 0 ? "_note_queued" : requested > 0 ? "_note_skipped" : "";
+        string outcome = (inGame ? "in_game" : choices ? "choices" : result.QuietDecision?.Outcome ?? "quiet") + note;
+        if (!inGame && choices && _choiceDirector.WatchPendingDisplay(
+            shown => result.DeliveryOutcome = (shown ? "choices" : "quiet") + note))
+            outcome = "choices_queued" + note;
         FinishNativeLinkage(result, outcome);
         _requestPending = false;
         _proactiveRequest = false;

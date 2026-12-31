@@ -63,13 +63,14 @@ internal sealed partial class MemoryStore
                 {
                     int end = Math.Min(u.Text.Length, 420);
                     if (end > 0 && char.IsHighSurrogate(u.Text[end - 1])) --end;
-                    return new { 时间 = u.Timestamp.ToLocalTime(), 原话 = u.Text.Substring(0, end), 后文省略 = end < u.Text.Length };
+                    return new { 时间 = u.Timestamp.ToLocalTime(), 来源 = UtteranceAttribution.ArchiveSpeaker(u),
+                        内容 = u.Text.Substring(0, end), 后文省略 = end < u.Text.Length };
                 }
                 later = new
                 {
-                    那时对方说 = Show(scene[0]), 你当时发出 = Show(scene[1]),
-                    对方接下来的一句 = next.Length == 0 ? "这里没有连着的下一句"
-                        : next == owner.UserEventId ? "就是眼前这句" : Show(scene[2])
+                    当时的输入 = Show(scene[0]), 你当时发出 = Show(scene[1]),
+                    紧接着的输入 = next.Length == 0 ? "这里没有连着的下一条输入"
+                        : next == owner.UserEventId ? "就是眼前这次输入" : Show(scene[2])
                 };
             }
             return new FutureView(t, line, "try_back", met, prev) { Later = later, NextWord = next };

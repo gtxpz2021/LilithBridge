@@ -7,9 +7,6 @@ internal sealed record NormalUseResult(BridgeConfig Config, string Notice);
 internal static class NormalUseSetup
 {
     internal const string BackgroundModel = "gpt-6.1-terra";
-    internal static bool BackgroundEnabled(BridgeConfig c) => c.LongTermMemoryEnabled
-        && c.AutonomousMemoryEnabled && c.MemoryUserWriteEnabled && c.AutonomousMemoryExtractEveryTurn
-        && c.ReflectionEnabled && (!c.IsOpenAI || c.OpenAIBackgroundEnabled);
     private static JsonObject Object(JsonObject owner, string key)
     {
         if (!owner.ContainsKey(key)) owner[key] = new JsonObject();
@@ -29,7 +26,8 @@ internal static class NormalUseSetup
         Missing(memory, "derived_write_enabled", JsonValue.Create(true)!);
         var b1 = Object(doc, "b1");
         Missing(b1, "enabled", JsonValue.Create(true)!);
-        Missing(b1, "reflection_reconsideration_enabled", JsonValue.Create(true)!);
+        if (!b1.ContainsKey("retrospective_development_enabled"))
+            Missing(b1, "reflection_reconsideration_enabled", JsonValue.Create(true)!);
         Missing(b1, "proactive_read_only_enabled", JsonValue.Create(true)!);
         // v0.5.1 daily continuity: new installs already default these on; this
         // makes an older config that lacks the keys explicit as well. Existing
@@ -67,8 +65,8 @@ internal static class NormalUseSetup
                 }
                 string main = background["model"]?.GetValue<string>() ?? "";
                 string back = background["background_model"]?.GetValue<string>() ?? "";
-                if (main.Length > 0) Missing(background, "reasoning_effort", JsonValue.Create(OpenAIProtocol.NormalizeEffort(main, "low"))!);
-                if (back.Length > 0) Missing(background, "background_reasoning_effort", JsonValue.Create(OpenAIProtocol.NormalizeEffort(back, "low"))!);
+                if (main.Length > 0) Missing(background, "reasoning_effort", JsonValue.Create(OpenAIProtocol.NormalizeEffort(main, "low", chatGPT: true))!);
+                if (back.Length > 0) Missing(background, "background_reasoning_effort", JsonValue.Create(OpenAIProtocol.NormalizeEffort(back, "low", chatGPT: true))!);
             }
             // API defaults already resolve to Terra / low. Preserve all stored
             // custom models, efforts, budgets, background switches and timeouts.
@@ -84,28 +82,21 @@ internal static class NormalUseSetup
     }
     private static void Unselected(JsonObject owner, string key, string value)
     { if (!owner.ContainsKey(key) || owner[key] is JsonValue v && v.TryGetValue<string>(out var s) && string.IsNullOrWhiteSpace(s)) owner[key] = value; }
-    internal static void SetBackground(JsonObject doc, BridgeConfig current, bool enabled)
-    {
-        // This separate, explicit button may change prior choices. The normal
-        // recommendation above deliberately does not override any stored false.
-        Object(doc, "memory")["autonomous_memory_enabled"] = enabled;
-        if (enabled)
-        {
-            Object(doc, "memory")["user_write_enabled"] = true;
-            Object(doc, "memory")["extract_every_turn"] = true;
-        }
+    // Reflection has its own switch. Never grant memory writes or provider
+    // background access as a side effect of changing it.
+    internal static void SetReflection(JsonObject doc, bool enabled) =>
         Object(doc, "meta")["reflection_enabled"] = enabled;
-        if (current.IsOpenAI)
-        {
-            var open = Object(doc, "openai");
-            Object(open, current.UsesChatGPT ? "chatgpt" : "background")[current.UsesChatGPT ? "background_enabled" : "enabled"] = enabled;
-        }
-    }
+
+    internal static void SetOrdinaryMemory(JsonObject doc, bool enabled) =>
+        Object(doc, "memory")["autonomous_memory_enabled"] = enabled;
+
     internal static string Notice(BridgeConfig c, string[] models)
     {
         string text = "已补齐推荐缺省；日用连续性缺失项已按默认补齐。已有选择和关闭项保留。";
         if (c.IsOpenAI && !c.OpenAIDataConsent) text += "资料发送仍按原设置关闭。";
-        if (!BackgroundEnabled(c)) text += "后台仍有原关闭项。";
+        if (!c.AutonomousMemoryEnabled) text += "普通记忆仍关闭。";
+        if (!c.ReflectionEnabled) text += "反思仍关闭。";
+        if (c.IsOpenAI && !c.OpenAIBackgroundEnabled) text += "提供方后台任务仍关闭。";
         text += B1CapabilityOwner.Enabled(c) ? "理解保存可用。" : "理解保存仍有关闭项。";
         text += ReviewContextModes.Normalize(c.ReviewContextMode) switch
         {
@@ -123,7 +114,7 @@ internal static class NormalUseSetup
 internal static partial class ConfigStore
 {
     internal static NormalUseResult SetNormalUse(BridgeConfig selected, string? binding = null,
-        string[]? catalog = null, bool? background = null)
+        string[]? catalog = null, bool? reflection = null, bool? ordinaryMemory = null)
     {
         lock (LoadLock)
         {
@@ -137,13 +128,16 @@ internal static partial class ConfigStore
             if (current.ModelProvider != selected.ModelProvider || current.IsOpenAI && current.OpenAIAuthMode != selected.OpenAIAuthMode
                 || current.PreviousStoryFile != selected.PreviousStoryFile)
                 throw new InvalidOperationException("提供方、认证方式或作品来源已变化，请重新核对。");
-            if (background == null && current.UsesChatGPT
+            if (reflection != null && ordinaryMemory != null)
+                throw new InvalidOperationException("请单独调整反思或普通记忆。");
+            if (reflection == null && ordinaryMemory == null && current.UsesChatGPT
                 && (catalog == null || !current.ChatGPTSharing || current.ChatGPTBinding != binding))
                 throw new InvalidOperationException("请从当前连接取得账户目录后重试；未改动原配置。");
             var doc = before == null ? new JsonObject() : JsonNode.Parse(before) as JsonObject
                 ?? throw new InvalidDataException("Config root must be an object");
             string semanticBefore = doc.ToJsonString();
-            if (background is bool enabled) NormalUseSetup.SetBackground(doc, current, enabled);
+            if (reflection is bool enabled) NormalUseSetup.SetReflection(doc, enabled);
+            else if (ordinaryMemory is bool recall) NormalUseSetup.SetOrdinaryMemory(doc, recall);
             else NormalUseSetup.Recommend(doc, current, catalog ?? Array.Empty<string>());
             if (doc.ToJsonString() != semanticBefore)
             {
@@ -162,9 +156,14 @@ internal static partial class ConfigStore
                 finally { if (File.Exists(pending)) File.Delete(pending); }
             }
             var result = Publish(ReadUncached());
-            return new(result, background == null ? NormalUseSetup.Notice(result, catalog ?? Array.Empty<string>())
-                : background == true ? "已明确开启普通记忆提取和反思工作；仍需资料许可、可用模型及正常资格。若本次启动时关闭过记忆提取，需正常重进游戏后生效。"
-                : "已关闭普通记忆提取和反思工作；资料、模型及预算保留。");
+            if (ordinaryMemory != null)
+                return new(result, result.AutonomousMemoryEnabled
+                    ? "已开启普通记忆。不会恢复对话后的辅助提取，写入权限保持原设置。"
+                    : "已关闭普通记忆。已存资料保留，显式记录和按需回看仍按各自权限处理。");
+            return new(result, reflection == null ? NormalUseSetup.Notice(result, catalog ?? Array.Empty<string>())
+                : !result.ReflectionEnabled ? "已关闭反思。其他后台任务仍按原设置运行。"
+                : result.IsOpenAI && !result.OpenAIBackgroundEnabled ? "已打开反思开关。提供方后台任务仍关闭，可在「后台与费用」调整。"
+                : "已打开反思开关。实际运行还需资料许可和可用模型。");
         }
     }
 }

@@ -964,8 +964,8 @@ internal static class ChatAttachmentLoader
 
 /// <summary>
 /// Keeps noisy machine dumps, pasted code/JSON/stack-traces, and synthetic attachment
-/// placeholders from polluting interpersonal long-term memory extractors (Profile,
-/// NaturalMemory, and interaction summaries) while preserving exact raw user turn
+/// placeholders from polluting interpersonal long-term memory extractors (profile
+/// and interaction summaries) while preserving exact raw user turn
 /// identity for the current conversation and B1/review provenance checks.
 /// </summary>
 internal static class StructuredInputHygiene

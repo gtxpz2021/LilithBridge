@@ -231,7 +231,7 @@ internal sealed class ChatGPTAuth : IDisposable
         catch (Exception error) { _diagnostics.Record(SignInStage.Failed,ChatGPTSignInDiagnostics.Classify(error));throw; }
         finally { if(listening)_diagnostics.Record(SignInStage.ListenerStopped);_gate.Release(); }
     }
-    internal async Task<string> AccessTokenAsync(string binding, CancellationToken token)
+    internal async Task<string> AccessTokenAsync(string binding, CancellationToken token, ChatGPTPreparation? timing = null)
     {
         await _gate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -244,6 +244,7 @@ internal sealed class ChatGPTAuth : IDisposable
             if (profile.ExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(2))
             {
                 if (profile.RefreshToken.Length == 0 || profile.EarliestRefreshAt > DateTimeOffset.UtcNow) throw Error("refresh_required");
+                timing?.Next(ChatGPTPreparation.Part.Refresh);
                 var discovery = await Discovery(token).ConfigureAwait(false);
                 var data = await TokenRequest(Endpoint(discovery, "token_endpoint"), new() { ["grant_type"] = "refresh_token", ["client_id"] = profile.ClientId,
                     ["refresh_token"] = profile.RefreshToken, ["resource"] = Resource }, token).ConfigureAwait(false);
@@ -252,6 +253,7 @@ internal sealed class ChatGPTAuth : IDisposable
                     var identity = await VerifyIdentity(Str(data, "id_token"), profile.ClientId, null, discovery, token).ConfigureAwait(false);
                     if (identity.Subject != profile.Subject) throw Error("identity_invalid");
                 }
+                timing?.Next(ChatGPTPreparation.Part.Account);
                 ApplyTokens(profile, data, true); ChatGPTCredentials.Save(_root, accounts);
                 if (!profile.Scopes.Contains(SharingScope)) throw Error("sharing_required");
             }
@@ -260,22 +262,26 @@ internal sealed class ChatGPTAuth : IDisposable
         catch (IOException) { throw Error("busy"); }
         finally { _gate.Release(); }
     }
-    internal async Task<ChatGPTModel[]> ModelsAsync(string binding, CancellationToken token)
+    internal async Task<ChatGPTModel[]> ModelsAsync(string binding, CancellationToken token, ChatGPTPreparation? timing = null)
     {
-        string access = await AccessTokenAsync(binding, token).ConfigureAwait(false);
+        string access = await AccessTokenAsync(binding, token, timing).ConfigureAwait(false);
+        timing?.Next(ChatGPTPreparation.Part.CatalogFetch);
         var doc = await GetJson(Resource + "/models", access, token).ConfigureAwait(false);
+        timing?.Next(ChatGPTPreparation.Part.Account);
         if (ChatGPTCredentials.Describe(_root).Binding != binding) throw Error("account_changed");
         var models = doc["models"]!.AsArray().Where(m => m != null && Str(m, "visibility") == "list" && OpenAIProtocol.ValidModel(Str(m, "slug")))
             .Select(m => new ChatGPTModel(Str(m!, "slug"), Str(m!, "display_name"))).DistinctBy(m => m.Slug).ToArray();
         Catalogs[_root + "|" + binding] = (DateTimeOffset.UtcNow, models);
         return models;
     }
-    internal async Task<string> TokenForModelAsync(string binding, string model, CancellationToken token)
+    internal async Task<string> TokenForModelAsync(string binding, string model, CancellationToken token, ChatGPTPreparation? timing = null)
     {
-        var models = Catalogs.TryGetValue(_root + "|" + binding, out var cache) && cache.At > DateTimeOffset.UtcNow.AddMinutes(-5)
-            ? cache.Models : await ModelsAsync(binding, token).ConfigureAwait(false);
+        bool present = Catalogs.TryGetValue(_root + "|" + binding, out var cache);
+        bool hit = present && cache.At > DateTimeOffset.UtcNow.AddMinutes(-5);
+        timing?.Lookup(present, hit);
+        var models = hit ? cache.Models : await ModelsAsync(binding, token, timing).ConfigureAwait(false);
         if (!models.Any(m => m.Slug == model)) throw Error("model_unavailable");
-        return await AccessTokenAsync(binding, token).ConfigureAwait(false);
+        return await AccessTokenAsync(binding, token, timing).ConfigureAwait(false);
     }
     internal async Task<string> SignOutFromUserActionAsync(CancellationToken token)
     {

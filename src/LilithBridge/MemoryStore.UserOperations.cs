@@ -9,27 +9,12 @@ using System.Text.RegularExpressions;
 
 namespace LilithBridge;
 
-internal sealed record UserMemoryOperationResult(bool Succeeded, string Reason, string Reply, string TargetId = "", int Revision = 0, string[]? RemovedTexts = null, string Match = "", int Candidates = 0, bool ContinueDialogue = false)
-{
-    public ApiResult CreateReply(MemoryTurn input) => new()
-    {
-        Text = Reply,
-        IsMemoryOperation = true,
-        SourceUserEventId = input.EventId,
-        SourceUserText = input.Text
-    };
-}
-internal sealed record UserMemoryCommand(string Kind, string Target, string Text, bool Natural = false,
-    bool AllMatches = false, NaturalCorrectionIntent? Correction = null, string Domain = "");
+internal sealed record UserMemoryOperationResult(bool Succeeded, string Reason, string Notice, string TargetId = "", int Revision = 0, string[]? RemovedTexts = null, string Match = "", int Candidates = 0);
 
-internal enum MemoryCommandMatch
-{
-    None = 0,
-    Similarity = 1,
-    Contains = 2,
-    Normalized = 3,
-    Exact = 4
-}
+internal sealed record UserMemoryCommand(string Kind, string Target, string Text,
+    bool AllMatches = false);
+
+internal enum MemoryCommandMatch { None, Contains, Exact }
 
 /// <summary>
 /// One candidate group: every record that carries the same text (the proposal's
@@ -40,27 +25,10 @@ internal sealed record MemoryCommandCandidate(string Text, DateTimeOffset Timest
 
 internal sealed partial class MemoryStore
 {
-    /// <summary>Similarity floor for the natural-language command matcher (proposal §7-2).</summary>
-    public const double NaturalCommandSimilarityFloor = 0.5;
-
     internal bool IsTextSuppressedAt(string text, DateTimeOffset? candidateTimeUtc = null)
     {
         lock (_experienceLock) return SuppressedTextMatches(text, candidateTimeUtc);
     }
-
-    /// <summary>
-    /// Words that put a message unmistakably in memory context. "别提多高兴了" is a
-    /// discourse marker, "删掉记忆里那条关于 X 的记录" is a request; only the second
-    /// shape may be answered with a memory receipt when nothing matched.
-    /// </summary>
-    private static readonly Regex ExplicitMemoryContext =
-        new(@"(?:记忆|记录|备忘)", RegexOptions.Compiled);
-    // Receipt context only: no target identities or executable selection survive
-    // an ambiguous command. The next user input consumes it, and reload clears it.
-    private string _memoryCommandClarificationKind = "";
-
-    private static string NormalizeUserMemoryCommand(string text) =>
-        Regex.Replace(Clean(text), @"^(?:莉莉丝|Lilith)[，,：:\s]+", "", RegexOptions.IgnoreCase).Trim();
 
     private void InitializeMemoryOperationIdentities()
     {
@@ -125,170 +93,105 @@ internal sealed partial class MemoryStore
 
     public IReadOnlyList<MemoryTurn> GetUserRequestedMemories(string? query, int max)
     {
+        var corrections = ActiveCorrectionList();
         var available = _autonomous.Where(t => IsActiveLifecycle(t) && t.Source == "explicit_user"
-            && IsDerivedMemoryVisible(t)).ToList();
+            && CurrentRecallFact(t, corrections) && IsDerivedMemoryVisible(t)).ToList();
         return available.Where(IsExplicitMentionRecall).OrderByDescending(t => t.Timestamp)
             .Concat(RankWithNaturalRevisions(available, query, max))
             .GroupBy(t => t.EventId).Select(g => g.First()).Take(Math.Max(0, max)).Select(WithNaturalMemoryContext).ToList();
     }
 
+    // Only player-entered, explicitly labelled operations have local write authority.
+    // This path has no knowledge of the auxiliary model or its availability.
     public UserMemoryOperationResult? TryApplyUserMemoryCommand(MemoryTurn input)
-        => ApplyUserCommand(input, allowHelper: true);
-
-    // Keep explicit corrections local when extraction was disabled after startup.
-    internal UserMemoryOperationResult? ApplyUserCommand(MemoryTurn input, bool allowHelper)
     {
-        var legacyCommand=TryApplyLegacyArchiveCommand(input);
-        if(legacyCommand!=null)return legacyCommand;
-        string clarificationKind = _memoryCommandClarificationKind;
-        _memoryCommandClarificationKind = "";
-        UserMemoryOperationResult? b1Explicit = TryApplyB1ManagementCommand(input, null, explicitOnly: true);
-        if (b1Explicit != null) return b1Explicit;
-        UserMemoryOperationResult? rawCorrection = TryApplyRawSourceCorrection(input);
-        if (rawCorrection != null) return rawCorrection;
-        if (clarificationKind.Length > 0 && Regex.IsMatch(NormalizeUserMemoryCommand(input.Text),
-                @"^(?:全部|全部收起来|都收起来)[。！!\s]*$"))
-            return new(false, "selection_requires_target", clarificationKind == "suppress"
-                ? "还没有改动记录。请把目标写进完整命令，例如：把所有关于某个目标的记录收起来。单独说“全部”不会执行。"
-                : "还没有改动记录。请完整写出要操作的原话；更正或删除需要明确目标，单独说“全部”不会执行。");
+        if (!IsManagementInput(input)) return null;
+        var legacy = TryApplyLegacyArchiveCommand(input);
+        if (legacy != null) return legacy;
+        var judgment = TryApplyB1ManagementCommand(input, null, explicitOnly: true);
+        if (judgment != null) return judgment;
         UserMemoryCommand? parsed = ParseUserMemoryCommand(input.Text);
-        if (parsed == null)
-            return null;
-        if (parsed.Correction != null)
-            return allowHelper && _naturalMemoryEnabled ? null : ResolveNaturalCorrection(input, parsed.Correction);
-        if (parsed.Kind == "unsupported_bulk_delete")
-            return new(false, "unsupported_operation", "还没有改动记录。批量命令只支持收起；删除请写出对应记录的原话。");
+        if (parsed == null) return null;
+        if (parsed.Kind == "invalid")
+            return new(false, "invalid_management_command",
+                "还没有改动。请写完整目标。更正格式为 更正原话：“完整旧句”→“新句” 或 更正记忆：“完整旧记录”→“新记录”。");
+        if (parsed.Kind == "profile") return ApplyProfileField(input, parsed);
+        if (parsed.Kind == "source_correction")
+            return ApplyRawSourceCorrection(input, parsed.Target);
         if (parsed.AllMatches && NormalizeForCommandMatch(parsed.Target).Length < 2)
-            return new(false, "target_required", "还没有改动记录。请在命令中写出明确的目标，至少两个字。");
+            return new(false, "target_required", "请写出要批量收起的片段，至少两个字。");
         MemoryTurn? receipt = _autonomous.LastOrDefault(t => input.EventId.Length > 0 && t.OperationId == input.EventId);
         if (receipt != null)
             return new(receipt.LifecycleState != "deleting", "already_applied", "这条操作已经处理过了。", receipt.RecallId, receipt.Revision);
         if (parsed.Kind is "mention_limit" or "mention_allow")
             return ApplyMentionBoundary(input, parsed);
-        UserMemoryOperationResult? result = parsed.Kind == "remember"
+        return parsed.Kind == "remember"
             ? ApplyUserMemoryOperation(input, parsed.Kind, "", 0, parsed.Text)
                 with { Match = "explicit", Candidates = 1 }
             : ResolveUserOperation(input, parsed);
-        if (result?.Reason == "target_ambiguous")
-            _memoryCommandClarificationKind = parsed.Kind;
-        return result;
     }
+
+    // Check original layout before Clean can join CR/LF separated words.
+    private static bool SingleLine(string text) =>
+        !text.Contains('\r') && !text.Contains('\n') && !text.Contains('\u2028') && !text.Contains('\u2029');
+
+    private static bool IsManagementInput(MemoryTurn input) =>
+        input is { Role: "user", Origin: "user", Kind: "chat", DeliveryState: "received",
+            RequestKind: "input:direct" or "choice:input", PageReference: null } && SingleLine(input.Text);
 
     private static UserMemoryCommand? ParseUserMemoryCommand(string text)
     {
-        string command = NormalizeUserMemoryCommand(text);
-        if (command.Length == 0)
-            return null;
-        if (command.EndsWith('?') || command.EndsWith('？') || Regex.IsMatch(command,@"(?:了吗|了么|了没|没有|吗|么)[。！!\s]*$"))
-            return null;
-        Match remember = Regex.Match(command, @"^(?:请)?记住[：:\s]*(.+)$");
-        if (remember.Success)
-            return new("remember", "", Unquote(remember.Groups[1].Value));
-        UserMemoryCommand? mention = ParseMentionBoundaryCommand(command);
-        if (mention != null) return mention;
-        // A stateless bulk withdrawal: the target must appear in the command and
-        // match the record text literally. No fuzzy bulk match or bulk deletion.
-        Match all = Regex.Match(command,
-            @"^(?:请)?把(?:所有|全部)(?:关于|有关)(?<target>.*?)的(?:记忆|记录)(?<verb>收起来|收起|删除|删掉)[。！!]?$",
-            RegexOptions.Singleline);
-        if (all.Success)
+        // A reserved field name, then a delimiter. The payload is data, never
+        // another command. Ordinary quotes, imperatives and questions stay in chat.
+        if (!SingleLine(text)) return null;
+        string line = text.Trim();
+        int colon = line.IndexOfAny(new[] { ':', '：' });
+        if (colon <= 0) return null;
+        string key = line[..colon];
+        string payload = line[(colon + 1)..].Trim();
+        UserMemoryCommand invalid = new("invalid", "", "");
+        if (key is "更正原话" or "更正记忆")
         {
-            string target = TrimQuoted(all.Groups["target"].Value);
-            return new(all.Groups["verb"].Value is "删除" or "删掉" ? "unsupported_bulk_delete" : "suppress",
-                target, "", Natural: true, AllMatches: true);
+            var pair = Regex.Match(payload, @"^“([^”]+)”\s*→\s*“([^”]+)”\z");
+            if (!pair.Success || string.IsNullOrWhiteSpace(pair.Groups[1].Value)
+                || string.IsNullOrWhiteSpace(pair.Groups[2].Value)) return invalid;
+            return new(key == "更正原话" ? "source_correction" : "correct",
+                pair.Groups[1].Value.Trim(), pair.Groups[2].Value.Trim());
         }
-        Match rawCorrect = Regex.Match(command, "^(?:请)?把(?:用户)?原话[“\"](.+?)[”\"]改成[“\"](.+?)[”\"][。！!]?$", RegexOptions.Singleline);
-        if (rawCorrect.Success)
-            return new("correct", rawCorrect.Groups[1].Value, rawCorrect.Groups[2].Value, Domain: "utterance");
-        Match correct = Regex.Match(command, "^(?:请)?把[“\"](.+?)[”\"]改成[“\"](.+?)[”\"][。！!]?$", RegexOptions.Singleline);
-        if (correct.Success)
-            return new("correct", correct.Groups[1].Value, correct.Groups[2].Value);
-        UserMemoryCommand? natural = ParseNaturalCorrection(command);
-        if (natural != null) return natural;
-        // Natural revise: "<A> 改成 / 改为 / 换成 <B>" (no quotes). The target side
-        // is resolved at exact/normalized level only — see FindCommandCandidates.
-        Match revise = Regex.Match(command,
-            "^(?:请)?(?<a>.+?)\\s*(?:改成|改为|换成)\\s*(?<b>.+?)[。！!]?$", RegexOptions.Singleline);
-        if (revise.Success)
+        UserMemoryCommand? operation = key switch
         {
-            string oldText = TrimQuoted(revise.Groups["a"].Value);
-            string newText = TrimQuoted(revise.Groups["b"].Value);
-            if (oldText.Length >= 2 && newText.Length >= 2)
-                return new("correct", oldText, newText, Natural: true);
-        }
-        // Suppress / delete: the shipped exact shape ("以后别提：“<原话>”") plus the
-        // natural shapes ("别提青禾了", "忘掉小满", "请删除记忆：青禾").
-        Match remove = Regex.Match(command,
-            "^(?:请)?(?:以后)?(?<verb>不要再提|别再提|别提|忘记|忘掉|删除记忆|删除|删掉)(?:记忆|记录)?[：:\\s]*(?<frag>.+?)[。！!]?$",
-            RegexOptions.Singleline);
-        if (remove.Success)
-        {
-            string raw = remove.Groups["frag"].Value;
-            bool quoted = raw.Contains('“') || raw.Contains('”') || raw.Contains('"');
-            string fragment = TrimTargetFragment(raw);
-            if (fragment.Length >= 2)
-                return new(remove.Groups["verb"].Value == "删除记忆"
-                        || remove.Groups["verb"].Value is "删除" or "删掉" ? "delete" : "suppress",
-                    fragment, "", Natural: !quoted);
-        }
-        return null;
+            "档案称呼" => new("profile", "name", payload),
+            "档案习惯" => new("profile", "habit", payload),
+            "档案偏好" => new("profile", "preference", payload),
+            "记住" or "请记住" => new("remember", "", payload),
+            "限制提及" => new("mention_limit", payload, ""),
+            "允许提及" => new("mention_allow", payload, ""),
+            "收起记忆" => new("suppress", payload, ""),
+            "收起包含" => new("suppress", payload, "", AllMatches: true),
+            "删除记忆" => new("delete", payload, ""),
+            _ => null
+        };
+        return operation != null && payload.Length == 0
+            ? invalid : operation;
     }
 
-    /// <summary>Quotes and trailing punctuation only — used for the revise sides.</summary>
-    private static string TrimQuoted(string value) =>
-        Regex.Replace(Clean(value), @"^[“”""'「」『』]+|[“”""'「」『』]+$", "").TrimEnd('。', '.', '！', '!').Trim();
-
-    /// <summary>
-    /// A conversational reference ("青禾", "那盆薄荷", "了，先聊别的吧") reduced to the
-    /// part worth matching. Fragments that reduce to nothing mean "not a memory
-    /// command" and the caller falls back to ordinary chat.
-    /// </summary>
-    private static string TrimTargetFragment(string value)
-    {
-        string text = TrimQuoted(value);
-        text = Regex.Replace(text, @"^(?:关于|那个|那件|这件事|那件事|事情|的|了)+", "");
-        text = Regex.Replace(text, @"(?:的事|那件事|这件事|了|吧|呢|啊|呀|哦)+$", "");
-        return text.Trim();
-    }
-
-    /// <summary>
-    /// Four-level candidate resolution (proposal §3.2): exact → normalized →
-    /// contains → similarity. Only the best level survives, identical texts merge
-    /// into one group, and a natural (unquoted) command with no candidate falls back
-    /// to ordinary chat instead of reporting "not found".
-    /// </summary>
     private UserMemoryOperationResult? ResolveUserOperation(MemoryTurn input, UserMemoryCommand parsed)
     {
         UserMemoryOperationResult? b1 = TryApplyB1ManagementCommand(input, parsed);
         if (b1 != null) return b1;
-        List<MemoryCommandCandidate> candidates = FindCommandCandidates(input, parsed,
-            strictTarget: parsed.Kind == "correct", out double bestSimilarity);
+        List<MemoryCommandCandidate> candidates = FindCommandCandidates(input, parsed);
         if (candidates.Count == 0)
-        {
-            // An unmistakable memory request must never melt into chat: if the user
-            // says "记忆 / 记录" and nothing matched, she says so instead of silently
-            // doing nothing. A bare "别提X了" stays ordinary conversation instead.
-            if (!parsed.Natural || ExplicitMemoryContext.IsMatch(Clean(input.Text)))
-                return new(false, "target_not_found", "我没找到对应的那条长期记录，还没有改动。");
-            // A natural "别提X了" is often a discourse marker rather than a memory
-            // request, so a phrasing with no matching record stays ordinary chat
-            // (proposal §7). It must still be observable: the trace carries the
-            // command kind, the fragment length and the best similarity scalar —
-            // never the text itself.
-            NativeEventLog.Trace("memory.command_natural_none", "mod", "system",
-                "natural memory phrasing found no record and stayed ordinary chat",
-                "kind=" + parsed.Kind + ";fragment_len=" + parsed.Target.Length
-                + ";best_similarity=" + bestSimilarity.ToString("0.00"));
-            return null;
-        }
+            return new(false, "target_not_found", "没有匹配的完整记录，未改动。");
         if (candidates.Count > 1 && !parsed.AllMatches)
-            return new(false, "target_ambiguous", DescribeCommandCandidates(candidates, parsed),
+            return new(false, "target_ambiguous", DescribeCommandCandidates(candidates),
                 Match: MatchName(candidates[0].Match), Candidates: candidates.Count);
         if (parsed.AllMatches)
             return ApplyUserMemoryOperationToGroup(input, parsed.Kind,
                 candidates.SelectMany(c => c.Targets).ToList())
                 with { Match = "all_literal", Candidates = candidates.Count };
         MemoryCommandCandidate chosen = candidates[0];
+        if (parsed.Kind == "correct" && chosen.Targets.Count != 1)
+            return new(false, "target_ambiguous", "多条记录的文字完全相同，未更正。", Candidates: chosen.Targets.Count);
         UserMemoryOperationResult result = parsed.Kind == "correct"
             ? ApplyUserMemoryOperation(input, "correct", chosen.Targets[0].RecallId,
                 chosen.Targets[0].Revision, parsed.Text)
@@ -298,19 +201,13 @@ internal sealed partial class MemoryStore
 
     private static string MatchName(MemoryCommandMatch match) => match.ToString().ToLowerInvariant();
 
-    private List<MemoryCommandCandidate> FindCommandCandidates(MemoryTurn input, UserMemoryCommand parsed,
-        bool strictTarget, out double bestSimilarity)
+    private List<MemoryCommandCandidate> FindCommandCandidates(MemoryTurn input, UserMemoryCommand parsed)
     {
-        string fragment = parsed.Target;
-        double bestScore = 0d;
         var found = new List<(MemoryCommandMatch Level, MemoryTurn Turn)>();
         void Examine(MemoryTurn turn)
         {
-            bestScore = Math.Max(bestScore, MemorySemantics.Similarity(fragment, turn.Text));
-            if (parsed.AllMatches && !NormalizeForCommandMatch(turn.Text)
-                    .Contains(NormalizeForCommandMatch(fragment), StringComparison.Ordinal))
-                return;
-            AddCommandCandidate(found, turn, fragment, strictTarget);
+            var match = CommandMatchLevel(turn.Text, parsed.Target, parsed.AllMatches);
+            if (match != MemoryCommandMatch.None) found.Add((match, turn));
         }
         // "删除" keeps reaching records that were already suppressed (the shipped
         // semantics: suppression then physical deletion); every other kind only
@@ -322,17 +219,10 @@ internal sealed partial class MemoryStore
         // compete with the record it created and make every fragment ambiguous.
         foreach (MemoryTurn turn in ReadExperiences()
                      .Where(t => t.EventId != input.EventId && t.Role == "user"
-                          && ParseUserMemoryCommand(Clean(t.Text)) == null
-                          && ParseB1ManagementCommand(Clean(t.Text)) == null))
+                          && ParseUserMemoryCommand(t.Text) == null
+                          && ParseB1ManagementCommand(t.Text) == null))
             Examine(AsOperationTarget(turn));
-        if (found.Count == 0)
-        {
-            bestSimilarity = bestScore;
-            return new List<MemoryCommandCandidate>();
-        }
-        MemoryCommandMatch best = found.Max(item => item.Level);
-        bestSimilarity = bestScore;
-        var winners = found.Where(item => parsed.AllMatches || item.Level == best)
+        var winners = found
             .GroupBy(item => item.Turn.RecallId, StringComparer.Ordinal)
             .Select(group => group.OrderByDescending(item => item.Turn.Revision).First())
             .ToList();
@@ -345,59 +235,19 @@ internal sealed partial class MemoryStore
             .ToList();
     }
 
-    private static void AddCommandCandidate(List<(MemoryCommandMatch, MemoryTurn)> found,
-        MemoryTurn turn, string fragment, bool strictTarget)
+    private static MemoryCommandMatch CommandMatchLevel(string record, string fragment, bool bulk)
     {
-        MemoryCommandMatch level = CommandMatchLevel(turn.Text, fragment);
-        if (strictTarget && level is not (MemoryCommandMatch.Exact or MemoryCommandMatch.Normalized))
-            return;
-        if (level != MemoryCommandMatch.None)
-            found.Add((level, turn));
-    }
-
-    private static MemoryCommandMatch CommandMatchLevel(string record, string fragment)
-    {
-        string text = Clean(record);
-        string needle = Clean(fragment);
-        if (text.Length == 0 || needle.Length == 0)
-            return MemoryCommandMatch.None;
-        if (SameTarget(text, needle))
-            return MemoryCommandMatch.Exact;
-        string a = NormalizeForCommandMatch(text);
-        string b = NormalizeForCommandMatch(needle);
-        if (a.Length == 0 || b.Length == 0)
-            return MemoryCommandMatch.None;
-        if (a == b)
-            return MemoryCommandMatch.Normalized;
-        string shorter = a.Length <= b.Length ? a : b;
-        string longer = a.Length <= b.Length ? b : a;
-        if (shorter.Length >= 2 && longer.Contains(shorter, StringComparison.Ordinal))
-            return MemoryCommandMatch.Contains;
-        if (MemorySemantics.Similarity(needle, text) >= NaturalCommandSimilarityFloor)
-            return MemoryCommandMatch.Similarity;
-        return MemoryCommandMatch.None;
+        if (fragment.Length == 0) return MemoryCommandMatch.None;
+        if (SameTarget(record, fragment)) return MemoryCommandMatch.Exact;
+        return bulk && record.Contains(fragment, StringComparison.Ordinal)
+            ? MemoryCommandMatch.Contains : MemoryCommandMatch.None;
     }
 
     private static string NormalizeForCommandMatch(string value) =>
         Regex.Replace(Clean(value), @"[\s，。！？、；：“”‘’（）()\[\]【】…—\-·,\.!\?;:'""]", "");
 
-    private static string DescribeCommandCandidates(List<MemoryCommandCandidate> candidates, UserMemoryCommand parsed)
-    {
-        var lines = candidates.Take(3).Select(candidate =>
-        {
-            string text = candidate.Text.Length > 40 ? candidate.Text[..40] + "…" : candidate.Text;
-            string copies = candidate.Targets.Count > 1 ? "（×" + candidate.Targets.Count + "）" : "";
-            return "- 「" + text + "」" + copies + "（"
-                + candidate.Timestamp.LocalDateTime.ToString("MM-dd") + "）";
-        });
-        return "我这边有 " + candidates.Count + " 组像的记录"
-            + (candidates.Count > 3 ? "，这里先列三组" : "") + "：\n" + string.Join("\n", lines)
-            + "\n还没有改动。你指的是哪一条？可以再说得更接近原话一点。"
-            + (parsed.Kind == "suppress"
-                ? "如果这些都要收起，请完整说：把所有关于“" + parsed.Target + "”的记录收起来。"
-                : "更正或删除请写出对应的原话。")
-            + "单独说“全部”不会执行。";
-    }
+    private static string DescribeCommandCandidates(List<MemoryCommandCandidate> candidates)
+        => "匹配到 " + candidates.Count + " 组记录，未改动。请写出唯一匹配的完整原文。";
 
     private static MemoryTurn AsOperationTarget(MemoryTurn source)
     {
@@ -407,51 +257,37 @@ internal sealed partial class MemoryStore
         return target;
     }
 
-    public UserMemoryOperationResult ApplyUserMemoryOperation(MemoryTurn input, string kind, string targetId, int expectedRevision, string text,
-        NaturalCorrectionBinding? natural = null)
+    private UserMemoryOperationResult ApplyUserMemoryOperation(MemoryTurn input, string kind, string targetId, int expectedRevision, string text)
     {
         lock (_experienceLock)
         {
-            if (natural != null && !VerifyUserEvidence(input.EventId, input.Text))
-                return new(false, "source_unavailable", "这次没有保存成功，原记录没有改动。", ContinueDialogue: true);
+            if (!IsManagementInput(input)) return new(false, "not_explicit", "未收到管理命令。");
             MemoryTurn? receipt = _autonomous.LastOrDefault(t => t.OperationId == input.EventId && input.EventId.Length > 0);
             if (receipt != null)
-                return new(receipt.LifecycleState != "deleting", "already_applied", "这条操作已经处理过了。", receipt.RecallId, receipt.Revision, ContinueDialogue: natural != null);
+                return new(receipt.LifecycleState != "deleting", "already_applied", "这条操作已经处理过了。", receipt.RecallId, receipt.Revision);
             if (!_longTermEnabled || !VerifyUserEvidence(input.EventId, input.Text))
-                return new(false, "source_unavailable", "这次没能可靠地保存来源，我还没有改动长期记录。");
+                return new(false, "source_unavailable", "操作来源未保存，长期记录未改动。");
             text = Clean(text);
-            string source = Clean(input.Text);
+            string source = input.Text;
             UserMemoryCommand? parsed = ParseUserMemoryCommand(source);
             bool explicitRequest = parsed != null && parsed.Kind == kind && string.Equals(parsed.Text,text,StringComparison.Ordinal)
-                && parsed.Correction == null
                 && (kind is "delete" or "suppress" || text.Length > 0);
-            if (natural != null)
-            {
-                var (rebound, _) = parsed?.Correction == null
-                    ? (null, new UserMemoryOperationResult(false, "not_explicit", ""))
-                    : BindNaturalCorrection(input, parsed.Correction);
-                explicitRequest = kind == "correct" && rebound == natural
-                    && natural.SourceEventId == input.EventId && natural.TargetId == targetId
-                    && natural.ExpectedRevision == expectedRevision && natural.NewText == text;
-                if (!explicitRequest)
-                    return new(false, "stale_or_invalid_binding", "那条记录或来源已经变化，这次没有覆盖它。", ContinueDialogue: true);
-            }
             if (!explicitRequest)
-                return new(false, "not_explicit", "我还不能确定你想修改哪条记录。");
+                return new(false, "not_explicit", "无法确定目标记录，未改动。");
             MemoryTurn? target = kind == "remember" ? null : _autonomous.Where(t => t.Kind != MentionBoundaryKind && t.RecallId == targetId
                 && (IsActiveLifecycle(t) || kind == "delete" && t.LifecycleState == "forgotten"))
                 .OrderByDescending(t=>t.Revision).FirstOrDefault();
             if (kind == "remember")
                 target = _autonomous.Where(t => t.Kind != MentionBoundaryKind && IsActiveLifecycle(t) && string.Equals(t.Text,text,StringComparison.Ordinal))
                     .OrderByDescending(t => t.Revision).FirstOrDefault();
-            if (target == null && kind != "remember" && natural == null)
+            if (target == null && kind != "remember")
                 target = ReadExperiences().Where(t => t.Role == "user" && "experience-" + t.EventId == targetId)
                     .Select(AsOperationTarget).SingleOrDefault();
             if (kind != "remember" && (target == null || target.Revision != expectedRevision))
                 return new(false, "stale_or_missing_target", "那条记录已经发生变化，这次操作没有覆盖它。");
             if (target != null && kind != "remember"
-                && (natural == null ? !SameTarget(target.Text, parsed!.Target) : target.Text != natural.OldText))
-                return new(false, "target_not_in_command", "我还不能确定你想修改哪条记录。");
+                && !SameTarget(target.Text, parsed!.Target))
+                return new(false, "target_not_in_command", "无法确定目标记录，未改动。");
             var backup = _autonomous.Select(t => t.Copy()).ToList();
             if (target != null)
                 target.LifecycleState = kind is "correct" or "remember" ? "superseded" : "forgotten";
@@ -488,13 +324,13 @@ internal sealed partial class MemoryStore
                 return new(false,"persistence_failed","这次没有保存成功，还没有改动原记录。");
             }
             if (kind == "delete" && !PurgeMemoryRecord(changed))
-                return new(false,"purge_incomplete","我已停止使用这条记录，但清除还没有完成。",id,changed.Revision);
+                return new(false,"purge_incomplete","已停止使用该记录，清除尚未完成。",id,changed.Revision);
             return new(true,"applied",kind switch
             {
-                "remember" => "好，这条已经记下来了。",
-                "correct" => "好，新的说法接在原来那条后面了。",
-                "suppress" => "好，我会把这条记录收起来，不再用于后续对话。",
-                _ => "好，这条记忆已经清除了。"
+                "remember" => "已保存一条记录。",
+                "correct" => "更正已保存，旧版本保留。",
+                "suppress" => "记录已收起。",
+                _ => "记录已删除。"
             },id,changed.Revision,kind is "suppress" or "delete"
                 ? backup.Where(t=>t.RecallId==id).SelectMany(t=>new[]{t.Text,t.Evidence}).Append(target?.Text ?? "").Append(input.Text).Where(s=>s.Length>0).Distinct().ToArray()
                 : null);
@@ -517,10 +353,10 @@ internal sealed partial class MemoryStore
                 return new(receipt.LifecycleState != "deleting", "already_applied",
                     "这条操作已经处理过了。", receipt.RecallId, receipt.Revision);
             if (!_longTermEnabled || !VerifyUserEvidence(input.EventId, input.Text))
-                return new(false, "source_unavailable", "这次没能可靠地保存来源，我还没有改动长期记录。");
-            UserMemoryCommand? parsed = ParseUserMemoryCommand(Clean(input.Text));
-            if (parsed == null || parsed.Kind != kind)
-                return new(false, "not_explicit", "我还不能确定你想修改哪条记录。");
+                return new(false, "source_unavailable", "操作来源未保存，长期记录未改动。");
+            UserMemoryCommand? parsed = ParseUserMemoryCommand(input.Text);
+            if (!IsManagementInput(input) || parsed == null || parsed.Kind != kind)
+                return new(false, "not_explicit", "无法确定目标记录，未改动。");
             // Same stale-target guard as the single-target path: resolution happened
             // outside the lock, so every target is re-checked against the live set
             // before anything is written.
@@ -533,7 +369,8 @@ internal sealed partial class MemoryStore
                 // through its own experience identity ("experience-<EventId>").
                 live ??= ReadExperiences(true).Where(t => "experience-" + t.EventId == target.RecallId)
                     .Select(AsOperationTarget).LastOrDefault();
-                if (live == null || live.Revision != target.Revision
+                if (live == null || CommandMatchLevel(live.Text, parsed.Target, parsed.AllMatches) == MemoryCommandMatch.None
+                    || live.Revision != target.Revision
                     || !SameTarget(live.Text, target.Text))
                     return new(false, "stale_or_missing_target",
                         "那条记录已经发生变化，这次操作没有覆盖它。");
@@ -549,6 +386,10 @@ internal sealed partial class MemoryStore
                 // "deleting" state that the restart recovery resumes from.
                 target.LifecycleState = "forgotten";
             }
+            // A bound correction quotes the full original. Withdrawing the source
+            // also withholds that specific quotation and replies that depend on it.
+            foreach (var link in RecordedSourceLinks())
+                if (ids.Contains(link.Old)) ids.Add(link.Later);
             // One-hop expansion over records that cite the withdrawn sources, so the
             // cascade does not depend on the reader having seen the raw target.
             foreach (MemoryTurn turn in ReadExperiences(true))
@@ -588,14 +429,14 @@ internal sealed partial class MemoryStore
                 return new(false, "persistence_failed", "这次没有保存成功，还没有改动原记录。");
             }
             if (kind == "delete" && !PurgeMemoryRecord(changed))
-                return new(false, "purge_incomplete", "我已停止使用这条记录，但清除还没有完成。",
+                return new(false, "purge_incomplete", "已停止使用该记录，清除尚未完成。",
                     changed.RecallId, changed.Revision);
             int copies = targets.Count;
             string reply = kind == "delete"
-                ? copies > 1 ? "好，" + copies + " 条一样的记录都清除了。"
-                             : "好，这条记忆已经清除了。"
-                : copies > 1 ? "好，这样的记录我一次收起了 " + copies + " 条，都不再用于后续对话。"
-                             : "好，我会把这条记录收起来，不再用于后续对话。";
+                ? copies > 1 ? "已删除 " + copies + " 条记录。"
+                             : "记录已删除。"
+                : copies > 1 ? "已收起 " + copies + " 条记录。"
+                             : "记录已收起。";
             string[] removed = backup.Where(t => ids.Contains(t.EventId))
                 .SelectMany(t => new[] { t.Text, t.Evidence })
                 .Concat(targets.Select(t => t.Text)).Append(input.Text)
@@ -622,7 +463,7 @@ internal sealed partial class MemoryStore
                 // were not its own explicitly cited exchange.
                 var derived = _reflectionNotes.Concat(_reflectionLessons).Concat(_relationshipReadings)
                     .Concat(_dreams).Concat(_summaries)
-                    .Concat(_autonomous.Where(t => t.Kind == MentionBoundaryKind)).ToList();
+                    .Concat(_autonomous.Where(t => t.Kind is MentionBoundaryKind or "source.full_correction")).ToList();
                 bool added;
                 do
                 {
@@ -633,9 +474,9 @@ internal sealed partial class MemoryStore
                             || t.SourceDependencies.Concat(t.ContextDependencies).Any(d => ids.Contains(d.EventId)))
                         {
                             if (t.EventId.Length > 0) added |= ids.Add(t.EventId);
-                            // Remove a bound preference and its command, but do not
-                            // widen deletion to its other independent source facts.
-                            if (t.Kind == MentionBoundaryKind && t.SourceEventId.Length > 0)
+                            // These commands repeat the source. Follow the bound
+                            // command ID, never its other independent source IDs.
+                            if ((t.Kind is MentionBoundaryKind or "source.full_correction") && t.SourceEventId.Length > 0)
                                 added |= ids.Add(t.SourceEventId);
                         }
                     foreach (MemoryTurn t in ReadExperiences(true).Where(t => ids.Contains(t.SourceEventId)))
@@ -647,15 +488,24 @@ internal sealed partial class MemoryStore
                 receipt.SourceEventIds = ids.ToArray();
                 if (!SaveList("v4-native-autonomous-memory.json", _autonomous)) return false;
                 if (!PurgePublicExpressions(ids)) return false;
+                // Collect link identities before removing their proofs. A line
+                // may depend on a source only through the submitted purpose.
+                var withdrawnVisits = LoadReflectionWindow() is {} journal
+                    ? RevisitProofs(journal).Where(c => RevisitCompletionReferences(c, ids))
+                        .Select(c => c.OperationId).ToArray()
+                    : Array.Empty<string>();
                 if (!PurgeReflectionWork(ids)) return false;
-                if (!PurgeB1Sources(ids)) return false;
+                var lineSources = new HashSet<string>(ids, StringComparer.Ordinal);
+                if (!PurgeB1Sources(lineSources)) return false;
+                lineSources.UnionWith(withdrawnVisits);
                 var quotes = _autonomous.Where(t=>t.RecallId == receipt.RecallId)
                     .SelectMany(t=>new[]{t.Text,t.Evidence}).Where(s=>s.Length > 0).ToHashSet(StringComparer.Ordinal);
                 foreach (MemoryTurn turn in ReadExperiences(true).Where(t=>ids.Contains(t.EventId)))
                     quotes.Add(turn.Text);
                 foreach (MemoryTurn turn in derived.Where(t => ids.Contains(t.EventId) && t.Kind != MentionBoundaryKind))
                     if (turn.Text.Length > 0) quotes.Add(turn.Text);
-                PersistedSelfDraftStore.PurgeForDeletedSources(_root, ids, quotes);
+                _selfLines?.DropLines(slot => PersistedSelfDraftStore.Withdrawn(slot.Value!, lineSources, quotes));
+                bool draftsPurged = PersistedSelfDraftStore.PurgeForDeletedSources(_root, lineSources, quotes);
                 bool BoundSource(MemoryTurn t) => ids.Contains(t.EventId) || ids.Contains(t.SourceEventId)
                     || t.SourceEventIds.Any(ids.Contains) || t.SourceNoteIds.Any(ids.Contains)
                     || t.SourceDayIds.Any(ids.Contains);
@@ -685,7 +535,11 @@ internal sealed partial class MemoryStore
                              ("v4-reflection-lessons.json",_reflectionLessons),
                              ("v4-relationship-readings.json",_relationshipReadings)})
                 {
-                    pair.Item2.RemoveAll(t=>Matches(t));
+                    if (ReferenceEquals(pair.Item2, _native) || ReferenceEquals(pair.Item2, _events))
+                    {
+                        lock (pair.Item2) pair.Item2.RemoveAll(t=>Matches(t));
+                    }
+                    else pair.Item2.RemoveAll(t=>Matches(t));
                     if (!SaveList(pair.Item1,pair.Item2)) return false;
                 }
                 // Debug copies are generated by this plugin and may contain the
@@ -730,6 +584,9 @@ internal sealed partial class MemoryStore
                 _lastSceneSummary = null;
                 LoadLastSceneSummary();
                 LoadPersonaState();
+                // Preserve the pending delete receipt if an unfamiliar or
+                // unwritable draft file needs attention. Still purge history.
+                if (!draftsPurged) return false;
                 _autonomous.RemoveAll(t=>!ReferenceEquals(t,receipt) && (t.RecallId == receipt.RecallId || Matches(t)));
                 string oldText=receipt.Text, oldEvidence=receipt.Evidence;
                 receipt.Text=""; receipt.Evidence=""; receipt.LifecycleState="deleted";
@@ -819,16 +676,17 @@ internal sealed partial class MemoryStore
         }
     }
     private static string Unquote(string text) => Clean(text).Trim('“','”','"');
-    private static bool SameTarget(string left,string right) => string.Equals(Clean(left).TrimEnd('。','.'),Clean(right).TrimEnd('。','.'),StringComparison.OrdinalIgnoreCase);
+    private static bool SameTarget(string left,string right) => string.Equals(left, right, StringComparison.Ordinal);
 
-    internal static string PrivateLineTurnKind(MemoryTurn turn) => turn.Kind switch
+    // Read with the same key used by B1TurnMap, including legacy_unknown
+    // autonomous/profile records. Pin the supplied edition, not a newer
+    // same-ID edition that may have arrived before the tool was invoked.
+    internal static string PrivateLineTurnKind(MemoryTurn turn) => B1Kind(turn);
+
+    internal string PrivateLineSuppliedVersion(string kind, MemoryTurn supplied)
     {
-        "reflection.note" => "note",
-        "reflection.lesson" => "lesson",
-        "relationship.reading" => "reading",
-        DayConsolidationKind or DayDreamKind => "day",
-        _ => "utterance"
-    };
+        lock (_experienceLock) return SourceVersion(kind, supplied).Fingerprint;
+    }
 
     internal string ComputePrivateLineEntityFingerprint(string kind, string id)
     {
@@ -887,6 +745,7 @@ internal sealed partial class MemoryStore
     private PrivateLineGuardOutcome CheckLineSource(PrivateLineDependency dep, HashSet<string> suppressed)
     {
         if (dep.Kind == "game_card") return CheckCard(dep);
+        if (dep.Kind == "revisit_purpose") return CheckRevisitPurpose(dep);
         if (dep.Kind is "encounter_draft" or "draft_clip")
         {
             if (dep.Id.Length != 64 || dep.Fingerprint.Length != 64)
@@ -973,6 +832,10 @@ internal sealed partial class MemoryStore
             return new(PrivateLineValidity.PermanentlyInvalidated, "source_version_changed:" + dep.Kind);
         if (!IsMentionAllowed(turn))
             return new(PrivateLineValidity.TemporarilyWithheld, "source_mention_paused:" + dep.Kind);
+        if (dep.Kind is "day" or "record" && (!IsActiveLifecycle(turn) || !IsNativeSupplyAllowed(turn)
+            || SuppressedTextMatches(turn.Text, turn.Timestamp) || turn.ContextDependencies.Any(d => !_b1Permission(d))
+            || dep.Kind == "day" && (!_dreamsEnabled || !IsDayArtifactCurrent(turn))))
+            return new(PrivateLineValidity.TemporarilyWithheld, "source_unavailable:" + dep.Kind);
         return new(PrivateLineValidity.Valid, "ok");
     }
 

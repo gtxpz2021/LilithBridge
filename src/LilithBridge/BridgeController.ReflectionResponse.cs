@@ -63,7 +63,7 @@ internal sealed partial class BridgeController
             {
                 _nextReflectionPreparationAt = ReflectionClock() + ReflectionPreparationRetrySeconds;
                 HoldReflectionStep(owner, memory,
-                    () => ReflectionClock() >= _nextReflectionPreparationAt && ReflectionMayApply(owner.ResultSave.Pending),
+                    () => ReflectionClock() >= _nextReflectionPreparationAt && OrdinaryMayApply(owner.ResultSave.Pending),
                     () => CompleteOrdinaryReflectionResponse(owner, memory, snapshot, null, recovering));
                 return;
             }

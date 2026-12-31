@@ -251,7 +251,10 @@ internal sealed record LilithChoiceResolution(
     bool WasRewrittenOnHover,
     string AllOriginalLabels,
     string StageContextNote,
-    string PlayerSubmissionText);
+    string PlayerSubmissionText)
+{
+    internal string? ChangedMenuNote { get; init; }
+}
 
 /// <summary>
 /// Pure, Unity-independent state machine for an active choice prompt.
@@ -341,6 +344,22 @@ internal sealed class LilithChoiceSession
         return new LilithChoiceHoverResult(false, _displayTexts[index], false);
     }
 
+    // The controller checks the controls before resolving a click. Retain
+    // the selected item's history without describing where the pointer went
+    // or exposing an unused rewrite as something the player submitted.
+    private string? ChangedMenuNote(int selected)
+    {
+        if (_rewritten[selected])
+            return $"玩家点选了「{_effectiveLabels[selected]}」。这一项由「{Plan.Choices[selected].Label}」改写而来。";
+        if (_blocked.Any(x => x))
+            return $"玩家点选了「{_effectiveLabels[selected]}」。当时另有一项已禁用。";
+        if (_rewritten.Any(x => x))
+            return $"玩家点选了「{_effectiveLabels[selected]}」。当时另有一项已改写。";
+        return null;
+    }
+
+    private bool MenuChanged => _blocked.Any(x => x) || _rewritten.Any(x => x);
+
     public LilithChoiceResolution? ResolveClick(int index)
     {
         if (!IsActive || index < 0 || index >= Plan.Choices.Count)
@@ -354,29 +373,29 @@ internal sealed class LilithChoiceSession
         string orig = Plan.Choices[index].Label;
         string eff = _effectiveLabels[index];
         bool rewritten = _rewritten[index];
-        string stageNote = rewritten
-            ? $"[舞台选项回应] 玩家在你给出的选项「{allLabels}」中点选了：「{eff}」（鼠标移上去被你划掉原项「{orig}」改成「{eff}」后，对方还是点了它）"
+        var changed = ChangedMenuNote(index);
+        string stageNote = changed != null
+            ? "[舞台选项回应] " + changed
             : $"[舞台选项回应] 玩家在你给出的选项「{allLabels}」中点选了：「{eff}」";
         // Clean natural player utterance without synthetic machine brackets.
         string submission = eff;
         return new LilithChoiceResolution(
-            ChoiceOutcomeKind.Clicked, index, orig, eff, rewritten, allLabels, stageNote, submission);
+            ChoiceOutcomeKind.Clicked, index, orig, eff, rewritten, allLabels, stageNote, submission)
+            { ChangedMenuNote = changed };
     }
 
     public static LilithSceneEvent? BuildSceneEvent(LilithChoiceResolution? resolution)
     {
         if (resolution == null)
             return null;
-        string? details = resolution.Outcome switch
+        string? details = resolution.ChangedMenuNote ?? (resolution.Outcome switch
         {
-            ChoiceOutcomeKind.Clicked when resolution.WasRewrittenOnHover =>
-                $"选项原为『{resolution.OriginalLabel}』，鼠标移上去被划掉改成『{resolution.EffectiveLabel}』后对方还是点了",
             ChoiceOutcomeKind.Clicked =>
                 $"在选项（{resolution.AllOriginalLabels}）里点了『{resolution.EffectiveLabel}』",
             ChoiceOutcomeKind.TableFlipped =>
                 $"选项（{resolution.AllOriginalLabels}）已关闭，未点选",
             _ => null
-        };
+        });
         if (string.IsNullOrEmpty(details))
             return null;
         return new LilithSceneEvent
@@ -395,9 +414,11 @@ internal sealed class LilithChoiceSession
         Outcome = ChoiceOutcomeKind.TableFlipped;
         string allLabels = Plan.FormatLabelsSummary();
         // This path also handles voice and direct input. No text need follow a dismissal.
-        string stageNote = $"[舞台反馈] 选项（{allLabels}）已关闭，未点选。";
+        var changed = MenuChanged ? "选项已关闭，未点选。" : null;
+        string stageNote = "[舞台反馈] " + (changed ?? $"选项（{allLabels}）已关闭，未点选。");
         return new LilithChoiceResolution(
-            ChoiceOutcomeKind.TableFlipped, -1, "", "", false, allLabels, stageNote, "");
+            ChoiceOutcomeKind.TableFlipped, -1, "", "", false, allLabels, stageNote, "")
+            { ChangedMenuNote = changed };
     }
 
     public LilithChoiceResolution? ResolveTimeoutOrCancel(bool timedOut)
@@ -407,7 +428,9 @@ internal sealed class LilithChoiceSession
         IsActive = false;
         Outcome = timedOut ? ChoiceOutcomeKind.TimedOut : ChoiceOutcomeKind.Cancelled;
         string allLabels = Plan.FormatLabelsSummary();
-        string stageNote = $"选项（{allLabels}）{(timedOut ? "超时关闭" : "已取消")}，未点选。";
+        string status = timedOut ? "超时关闭" : "已取消";
+        string stageNote = MenuChanged ? $"选项{status}，未点选。"
+            : $"选项（{allLabels}）{status}，未点选。";
         return new LilithChoiceResolution(
             Outcome, -1, "", "", false, allLabels, stageNote, "");
     }
@@ -432,7 +455,12 @@ internal sealed class LilithChoiceGateState
     private float _lastConsumedAt = float.NegativeInfinity;
     private bool _lastTimedOutUnanswered;
 
-    public bool HasToken => _hasToken;
+    // While the carrier is waiting, reserve the slot without starting cooldown.
+    private volatile bool _awaitingDisplay;
+    internal bool AwaitingDisplay => _awaitingDisplay;
+    internal void ReserveDisplay() => _awaitingDisplay = true;
+    internal void ReleaseDisplay() => _awaitingDisplay = false;
+    public bool HasToken => !_awaitingDisplay && _hasToken;
     public int TurnsSinceConsumed => _turnsSinceConsumed;
     public bool LastTimedOutUnanswered => _lastTimedOutUnanswered;
     public int ConfiguredMinTurnGap => _minPlayerTurnGap;
@@ -452,7 +480,7 @@ internal sealed class LilithChoiceGateState
     public bool CanPresent(float now)
     {
         TryRefill(now);
-        return _hasToken;
+        return HasToken;
     }
 
     public int RemainingTurns => _hasToken ? 0 : Math.Max(0, _minPlayerTurnGap - _turnsSinceConsumed);
@@ -470,6 +498,7 @@ internal sealed class LilithChoiceGateState
         _turnsSinceConsumed = 0;
         _lastConsumedAt = now;
         _lastTimedOutUnanswered = false;
+        _awaitingDisplay = false;
     }
 
     public void ObserveResponded()
@@ -521,6 +550,58 @@ internal sealed class LilithChoiceDirector
     private PlayerLineController? _boundNativeController;
     private bool _usingFallbackUi;
     private bool _deferredWaitingForLineDone;
+    private bool _waitingForNativeMount;
+    private bool PresentationPending => _deferredWaitingForLineDone || _waitingForNativeMount;
+    // The Mono controller waits up to 20s for its line. Bound a lost callback separately.
+    private const float NativeWaitLimit = 21f;
+    private Button? _disabledNativeButton;
+#if MONO
+    private Action<int>? _nativeSelection;
+    // ShowOptions can still be waiting. Match the delegate supplied to that call,
+    // not the label text or the presence of an unrelated active choice session.
+    internal static bool IsAiSelection(PlayerLineController controller, Action<int>? onSelected) =>
+        onSelected != null && _activeInstance is { } active
+        && ReferenceEquals(active._boundNativeController, controller)
+        && ReferenceEquals(active._nativeSelection, onSelected);
+
+    private bool OwnsNativeButtons => _nativeSelection != null && ReferenceEquals(_nativeSelection,
+        MonoPrivateFields.Get<Action<int>?>(_boundNativeController, "_customSelectCallback"));
+
+    // A controller and even its labels can be reused by a different menu.
+    // Hide clears the native callback before invoking the captured click, so
+    // distinguish a visible replacement from a just-hidden selection.
+    private bool OtherNativeMenu => _boundNativeController != null
+        && MonoPrivateFields.Get<bool>(_boundNativeController, MonoPrivateFields.IsShowing)
+        && !OwnsNativeButtons;
+#else
+    private bool OwnsNativeButtons => true;
+    private bool OtherNativeMenu => false;
+#endif
+    private LilithChoiceGateState? _reservedGate;
+    private Action<bool>? _onPendingDisplay;
+
+    // A reply containing only choices has no bubble whose delivery can settle it.
+    // Resolve that receipt once, at mount or at cleanup of the unshown session.
+    internal bool WatchPendingDisplay(Action<bool> settle)
+    {
+        if (!PresentationPending || _reservedGate == null || _onPendingDisplay != null)
+            return false;
+        _onPendingDisplay = settle;
+        return true;
+    }
+
+    private void SettlePendingDisplay(bool mounted)
+    {
+        var settle = _onPendingDisplay;
+        _onPendingDisplay = null;
+        try { settle?.Invoke(mounted); }
+        catch (Exception error)
+        {
+            NativeEventLog.Trace("choices.receipt_error", "mod", "system",
+                "choice display receipt unavailable", error.GetType().Name);
+        }
+    }
+
     private float _shownAt = -1f;
     private float _timeoutSeconds = DefaultTimeoutSeconds;
     private Action<LilithChoiceResolution>? _onResolved;
@@ -544,7 +625,7 @@ internal sealed class LilithChoiceDirector
 
     public static bool IsAiChoiceActiveStatic => _activeInstance?.IsAiChoiceActive == true;
 
-    public bool IsAiChoiceActive => _session is { IsActive: true };
+    public bool IsAiChoiceActive => _session is { IsActive: true } && !OtherNativeMenu;
     public LilithChoiceSession? ActiveSession => _session;
 
     /// <summary>
@@ -569,6 +650,28 @@ internal sealed class LilithChoiceDirector
         }
     }
 
+    private void MarkMounted(float now)
+    {
+        _waitingForNativeMount = false;
+        _shownAt = now;
+        _reservedGate?.ConsumeOnShown(now);
+        _reservedGate = null;
+        SettlePendingDisplay(true);
+        if (_session is { } current)
+            NativeEventLog.Trace("choices.presented", "mod", "lilith",
+                current.Plan.FormatLabelsSummary(),
+                $"carrier={(_usingFallbackUi ? "fallback_tmp" : "native")};count={current.Plan.Choices.Count}");
+    }
+
+    private void ObserveNativeMount(float now)
+    {
+#if MONO
+        if (_waitingForNativeMount && OwnsNativeButtons
+            && MonoPrivateFields.Get<bool>(_boundNativeController, MonoPrivateFields.IsShowing))
+            MarkMounted(now);
+#endif
+    }
+
     public bool Present(
         LilithChoicePlan plan,
         Transform fallbackHostParent,
@@ -577,7 +680,8 @@ internal sealed class LilithChoiceDirector
         bool waitForLilithLineDone,
         float now,
         Action<LilithChoiceResolution> onResolved,
-        float timeoutSeconds = DefaultTimeoutSeconds)
+        float timeoutSeconds = DefaultTimeoutSeconds,
+        LilithChoiceGateState? gate = null)
     {
         DismissSilently(timedOut: false, invokeCallback: false);
 
@@ -589,31 +693,44 @@ internal sealed class LilithChoiceDirector
         _sessionGeneration++;
         int gen = _sessionGeneration;
         _activeInstance = this;
+        _reservedGate = gate;
+        gate?.ReserveDisplay();
 
-        if (!nativeStoryBusy && TryPresentViaNativeController(session, waitForLilithLineDone, gen))
+        if (!nativeStoryBusy && TryPresentViaNativeController(session, waitForLilithLineDone, gen, () => TryFallback()))
         {
-            _usingFallbackUi = false;
-            NativeEventLog.Trace("choices.presented", "mod", "lilith",
-                plan.FormatLabelsSummary(),
-                $"carrier=native;deferred={waitForLilithLineDone};count={plan.Choices.Count}");
+            if (PresentationPending)
+                NativeEventLog.Trace("choices.queued", "mod", "lilith",
+                    plan.FormatLabelsSummary(), $"carrier=native;deferred=true;count={plan.Choices.Count}");
             return true;
         }
+        return TryFallback();
 
-        if (TryPresentViaFallbackUi(session, fallbackHostParent, styleFont, gen))
+        bool TryFallback()
         {
-            _usingFallbackUi = true;
-            NativeEventLog.Trace("choices.presented", "mod", "lilith",
-                plan.FormatLabelsSummary(),
-                $"carrier=fallback_tmp;count={plan.Choices.Count}");
-            return true;
+            if (_sessionGeneration != gen || !session.IsActive || _session != session)
+                return false;
+            if (OtherNativeMenu)
+            {
+                CleanupState();
+                return false;
+            }
+            if (_boundNativeController != null)
+                HideCurrentCarrier(popAnim: false);
+            _boundNativeController = null;
+            _deferredWaitingForLineDone = _waitingForNativeMount = false;
+            _pinnedDelegates.Clear();
+            if (TryPresentViaFallbackUi(session, fallbackHostParent, styleFont, gen))
+            {
+                _usingFallbackUi = true;
+                MarkMounted(Time.unscaledTime);
+                return true;
+            }
+            CleanupState();
+            return false;
         }
-
-        // Neither carrier could mount; clean up honestly.
-        CleanupState();
-        return false;
     }
 
-    private bool TryPresentViaNativeController(LilithChoiceSession session, bool waitForLineDone, int gen)
+    private bool TryPresentViaNativeController(LilithChoiceSession session, bool waitForLineDone, int gen, Action onDeferredFailure)
     {
         try
         {
@@ -630,8 +747,12 @@ internal sealed class LilithChoiceDirector
             foreach (LilithChoiceItem item in session.Plan.Choices)
                 options.Add(LilithChoicePlan.EscapeTmpText(item.Label));
             IReadOnlyList<string> readOnlyOptions = options;
-            Action<int> onSelected = idx => HandleButtonClicked(gen, idx);
-            Func<bool> validWhile = () => _sessionGeneration == gen && _session is { IsActive: true };
+            bool IsCurrent() => _sessionGeneration == gen && session.IsActive
+                && _session == session && _boundNativeController == plc && !_usingFallbackUi && !OtherNativeMenu;
+            Func<bool> validWhile = () => IsCurrent()
+                && (!_waitingForNativeMount || Time.unscaledTime - _shownAt < NativeWaitLimit);
+            Action<int> onSelected = idx => { if (IsCurrent()) HandleButtonClicked(gen, idx); };
+            _nativeSelection = onSelected;
 
             // Pin references for the duration of the native choice UI.
             _pinnedDelegates.Clear();
@@ -642,27 +763,39 @@ internal sealed class LilithChoiceDirector
 
             _boundNativeController = plc;
 
+            void OpenNative()
+            {
+                _waitingForNativeMount = true;
+                ClearPendingCancelSpeak(plc);
+                plc.ShowOptions(readOnlyOptions, onSelected, validWhile);
+                // ShowOptions can queue its own wait, even without an explicit defer.
+                if (IsCurrent()) ObserveNativeMount(Time.unscaledTime);
+            }
+
             if (waitForLineDone)
             {
                 _deferredWaitingForLineDone = true;
                 Action show = () =>
                 {
-                    if (_sessionGeneration != gen || _session is not { IsActive: true } || _boundNativeController == null)
+                    if (!_deferredWaitingForLineDone || !validWhile())
                         return;
+                    if (Time.unscaledTime - _shownAt >= NativeWaitLimit)
+                    {
+                        DismissSilently(false, false);
+                        return;
+                    }
                     _deferredWaitingForLineDone = false;
                     _shownAt = Time.unscaledTime;
-                    ClearPendingCancelSpeak(_boundNativeController);
-                    _boundNativeController.ShowOptions(readOnlyOptions, onSelected, validWhile);
+                    try { OpenNative(); }
+                    catch (Exception) { onDeferredFailure(); }
                 };
                 _pinnedDelegates.Add(show);
-                plc.DeferUntilLilithLineDone(show, validWhile);
-            }
-            else
-            {
+                // false means there is no line to wait for and no callback was queued.
+                if (plc.DeferUntilLilithLineDone(show, validWhile))
+                    return true;
                 _deferredWaitingForLineDone = false;
-                ClearPendingCancelSpeak(plc);
-                plc.ShowOptions(readOnlyOptions, onSelected, validWhile);
             }
+            OpenNative();
             return true;
 #else
             var il2Options = new Il2CppSystem.Collections.Generic.List<string>(session.Plan.Choices.Count);
@@ -698,6 +831,7 @@ internal sealed class LilithChoiceDirector
                     _shownAt = Time.unscaledTime;
                     ClearPendingCancelSpeak(_boundNativeController);
                     _boundNativeController.ShowOptions(il2ReadOnly, il2OnSelected, il2ValidWhile);
+                    MarkMounted(Time.unscaledTime);
                 };
                 var il2Show = DelegateSupport.ConvertDelegate<Il2CppSystem.Action>(managedShow);
                 _pinnedDelegates.Add(managedShow);
@@ -709,6 +843,7 @@ internal sealed class LilithChoiceDirector
                 _deferredWaitingForLineDone = false;
                 ClearPendingCancelSpeak(plc);
                 plc.ShowOptions(il2ReadOnly, il2OnSelected, il2ValidWhile);
+                MarkMounted(Time.unscaledTime);
             }
             return true;
 #endif
@@ -718,8 +853,6 @@ internal sealed class LilithChoiceDirector
             NativeEventLog.Trace("choices.native_unavailable", "mod", "system",
                 "PlayerLineController.ShowOptions unavailable; falling back to TMP bar",
                 error.GetType().Name + ": " + error.Message);
-            _boundNativeController = null;
-            _pinnedDelegates.Clear();
             return false;
         }
     }
@@ -730,6 +863,7 @@ internal sealed class LilithChoiceDirector
         {
             DestroyFallbackUi();
             var canvasObj = new GameObject("LilithChoiceFallbackCanvas");
+            _fallbackRoot = canvasObj;
             canvasObj.transform.SetParent(hostParent, false);
             var canvas = canvasObj.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -770,7 +904,6 @@ internal sealed class LilithChoiceDirector
             panelRect.anchoredPosition = Vector2.zero;
             NativeMenuStyle.Paint(panelGo.AddComponent<Image>(), new Color(0.055f, 0.075f, 0.10f, 0.96f));
 
-            _fallbackRoot = canvasObj;
             _fallbackPanel = panelRect;
             _fallbackButtonRects.Clear();
             _fallbackButtons.Clear();
@@ -870,7 +1003,7 @@ internal sealed class LilithChoiceDirector
                 if (btn == null) continue;
                 if (btn.gameObject == anim.gameObject)
                 {
-                    ApplyNativeHoverAt(i);
+                    ApplyHoverAt(i);
                     return;
                 }
             }
@@ -881,45 +1014,85 @@ internal sealed class LilithChoiceDirector
         }
     }
 
-    private void ApplyNativeHoverAt(int index)
+    private bool TryGetControls(int index, out Button button, out TextMeshProUGUI label)
     {
-        if (_session is not { IsActive: true } || _boundNativeController == null)
-            return;
-        LilithChoiceHoverResult hover = _session.OnHover(index);
-        if (!hover.Changed)
-            return;
-
+        button = null!;
+        label = null!;
         try
         {
-#if MONO
-            var texts = MonoPrivateFields.Get<List<TextMeshProUGUI>?>(_boundNativeController, MonoPrivateFields.Texts);
-#else
-            var texts = _boundNativeController._texts;
-#endif
-            if (texts != null && index < texts.Count && texts[index] != null)
+            if (_usingFallbackUi)
             {
-                TextMeshProUGUI tmp = texts[index];
-                tmp.richText = true;
-                tmp.text = hover.FormattedTmpText;
-                TryResizeNativeOption(_boundNativeController, tmp);
+                button = _fallbackButtons[index];
+                label = _fallbackLabels[index];
             }
-            if (hover.DisableButton)
+            else if (_boundNativeController != null)
             {
 #if MONO
                 var buttons = MonoPrivateFields.Get<List<Button>?>(_boundNativeController, MonoPrivateFields.Buttons);
+                var texts = MonoPrivateFields.Get<List<TextMeshProUGUI>?>(_boundNativeController, MonoPrivateFields.Texts);
 #else
                 var buttons = _boundNativeController._buttons;
+                var texts = _boundNativeController._texts;
 #endif
-                if (buttons != null && index < buttons.Count && buttons[index] != null)
-                    buttons[index].interactable = false;
+                if (buttons == null || texts == null || index >= buttons.Count || index >= texts.Count)
+                    return false;
+                button = buttons[index];
+                label = texts[index];
             }
-            NativeEventLog.Trace("choices.hover_trick", "mod", "lilith",
-                $"index={index};blocked={hover.DisableButton}", hover.FormattedTmpText);
+            return button != null && label != null;
         }
-        catch
+        catch { return false; }
+    }
+
+    private bool ControlsMatch(LilithChoiceSession session)
+    {
+        try
         {
-            // Keep UI stable if native references changed mid-frame.
+            for (int index = 0; index < session.Plan.Choices.Count; index++)
+            {
+                if (!TryGetControls(index, out var button, out var label)
+                    || button.interactable == session.IsBlocked(index)
+                    || label.text != session.GetDisplayText(index)
+                    || ((session.WasRewritten(index) || session.IsBlocked(index)) && !label.richText))
+                    return false;
+            }
+            return true;
         }
+        catch { return false; }
+    }
+
+    private void ApplyHoverAt(int index)
+    {
+        if (_session is not { IsActive: true } session || PresentationPending || (!_usingFallbackUi && !OwnsNativeButtons))
+            return;
+        var hover = session.OnHover(index);
+        if (!hover.Changed)
+            return;
+        try
+        {
+            if (TryGetControls(index, out var button, out var label) && button.interactable)
+            {
+                label.richText = true;
+                label.text = hover.FormattedTmpText;
+                if (_boundNativeController != null)
+                    TryResizeNativeOption(_boundNativeController, label);
+                if (hover.DisableButton)
+                {
+                    if (!_usingFallbackUi)
+                        _disabledNativeButton = button;
+                    button.interactable = false;
+                }
+                if (ControlsMatch(session))
+                {
+                    NativeEventLog.Trace("choices.hover_trick", "mod", "lilith",
+                        (_usingFallbackUi ? "carrier=fallback;" : "") + $"index={index};blocked={hover.DisableButton}", hover.FormattedTmpText);
+                    return;
+                }
+            }
+        }
+        catch { }
+        // Never submit from a partially updated menu. Free input remains available.
+        DismissSilently(false, false);
     }
 
     private static void TryResizeNativeOption(PlayerLineController plc, TextMeshProUGUI tmp)
@@ -948,13 +1121,25 @@ internal sealed class LilithChoiceDirector
         if (_session is not { IsActive: true })
             return;
 
+        if (OtherNativeMenu)
+        {
+            DismissSilently(false, false);
+            return;
+        }
+        ObserveNativeMount(now);
+        if (PresentationPending)
+        {
+            if (_boundNativeController == null || now - _shownAt >= NativeWaitLimit)
+                DismissSilently(false, false);
+            return;
+        }
         if (_usingFallbackUi)
         {
             // Landmine 3: renew full-monitor lease every visible frame.
             _fallbackLease.Hold();
             PollFallbackHover();
         }
-        else if (_boundNativeController != null && !_deferredWaitingForLineDone)
+        else if (_boundNativeController != null)
         {
             // Belt-and-suspenders: also check OptionButtonAnim.IsPointerOver each frame
             // in case pointer was already hovering when options popped up.
@@ -980,7 +1165,7 @@ internal sealed class LilithChoiceDirector
             }
         }
 
-        if (!_deferredWaitingForLineDone && _shownAt > 0f && now - _shownAt >= _timeoutSeconds)
+        if (_shownAt >= 0f && now - _shownAt >= _timeoutSeconds)
         {
             DismissSilently(timedOut: true, invokeCallback: true);
         }
@@ -1004,7 +1189,7 @@ internal sealed class LilithChoiceDirector
                 if (btn == null || !btn.gameObject.activeInHierarchy) continue;
                 OptionButtonAnim? anim = btn.GetComponent<OptionButtonAnim>();
                 if (anim != null && anim.IsPointerOver)
-                    ApplyNativeHoverAt(i);
+                    ApplyHoverAt(i);
             }
         }
         catch
@@ -1024,16 +1209,7 @@ internal sealed class LilithChoiceDirector
             {
                 if (RectTransformUtility.RectangleContainsScreenPoint(_fallbackButtonRects[i], mouse, null))
                 {
-                    LilithChoiceHoverResult hover = _session.OnHover(i);
-                    if (hover.Changed)
-                    {
-                        _fallbackLabels[i].richText = true;
-                        _fallbackLabels[i].text = hover.FormattedTmpText;
-                        if (hover.DisableButton)
-                            _fallbackButtons[i].interactable = false;
-                        NativeEventLog.Trace("choices.hover_trick", "mod", "lilith",
-                            $"carrier=fallback;index={i};blocked={hover.DisableButton}", hover.FormattedTmpText);
-                    }
+                    ApplyHoverAt(i);
                 }
             }
         }
@@ -1047,6 +1223,24 @@ internal sealed class LilithChoiceDirector
     {
         if (_sessionGeneration != gen || _session is not { IsActive: true })
             return;
+        if (_deferredWaitingForLineDone || index < 0 || index >= _session.Plan.Choices.Count || _session.IsBlocked(index))
+            return;
+        // Native OnButtonClicked hides its canvas before invoking onSelected.
+        // Check the controls themselves, including siblings reflected in stage feedback.
+        if (!ControlsMatch(_session))
+        {
+            DismissSilently(false, false);
+            return;
+        }
+        // An internally queued menu can mount and be clicked between two ticks.
+        // The matching native callback survives Hide even though its UI flag does not.
+        if (_waitingForNativeMount)
+            MarkMounted(Time.unscaledTime);
+        if (Time.unscaledTime - _shownAt >= _timeoutSeconds)
+        {
+            DismissSilently(true);
+            return;
+        }
         LilithChoiceResolution? resolution = _session.ResolveClick(index);
         if (resolution == null)
             return;
@@ -1069,6 +1263,12 @@ internal sealed class LilithChoiceDirector
     {
         if (_session is not { IsActive: true })
             return null;
+        ObserveNativeMount(Time.unscaledTime);
+        if (PresentationPending || OtherNativeMenu || !ControlsMatch(_session))
+        {
+            DismissSilently(false, false);
+            return null;
+        }
         LilithChoiceResolution? resolution = _session.ResolveTableFlip();
         Action<LilithChoiceResolution>? callback = _onResolved;
         HideCurrentCarrier(popAnim: true);
@@ -1091,11 +1291,15 @@ internal sealed class LilithChoiceDirector
 
     public void DismissSilently(bool timedOut, bool invokeCallback = true)
     {
+        if (_waitingForNativeMount)
+            ObserveNativeMount(Time.unscaledTime);
+        if (PresentationPending || OtherNativeMenu || (invokeCallback && _session != null && !ControlsMatch(_session)))
+            invokeCallback = false;
         LilithChoiceResolution? resolution = _session is { IsActive: true }
             ? _session.ResolveTimeoutOrCancel(timedOut)
             : null;
         Action<LilithChoiceResolution>? callback = _onResolved;
-        HideCurrentCarrier(popAnim: true);
+        HideCurrentCarrier(popAnim: !PresentationPending);
         CleanupState();
         if (resolution != null)
         {
@@ -1118,7 +1322,7 @@ internal sealed class LilithChoiceDirector
 
     private void HideCurrentCarrier(bool popAnim)
     {
-        if (!ReferenceEquals(_boundNativeController, null))
+        if (!ReferenceEquals(_boundNativeController, null) && OwnsNativeButtons)
         {
             try
             {
@@ -1157,13 +1361,23 @@ internal sealed class LilithChoiceDirector
 
     private void CleanupState()
     {
+        // The native controller reuses its buttons. Undo only our own change.
+        try { if (_disabledNativeButton != null && !OtherNativeMenu) _disabledNativeButton.interactable = true; }
+        catch { }
+        _disabledNativeButton = null;
+#if MONO
+        _nativeSelection = null;
+#endif
+        _reservedGate?.ReleaseDisplay();
+        _reservedGate = null;
         _session = null;
         _boundNativeController = null;
         _usingFallbackUi = false;
-        _deferredWaitingForLineDone = false;
+        _deferredWaitingForLineDone = _waitingForNativeMount = false;
         _shownAt = -1f;
         _onResolved = null;
         _pinnedDelegates.Clear();
+        SettlePendingDisplay(false);
     }
 
     internal static void ClearPendingCancelSpeak(PlayerLineController? plc)

@@ -263,7 +263,10 @@ internal sealed partial class BridgeController
                 if (update.Applied)
                 {
                     if (_listening && _inputField.IsOpen)
+                    {
+                        if (ev.Text.Length > 0) _dictationReflectionYieldUntil = ReflectionClock() + 3f;
                         _inputField.SetDictationText(update.Text, restoreEditableFocus: true);
+                    }
                     else
                         _inputField.SetDictationReadOnly(false);
                     if (update.StatusMessage.Length > 0)

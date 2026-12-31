@@ -11,6 +11,14 @@ internal sealed class SemanticMaterialException : Exception
 
 internal sealed partial class BridgeController
 {
+    // Optional wakeup only. The queue and all ownership checks stay authoritative.
+    // Unity has its own frame pump and leaves this unset.
+    internal Action? SemanticOwnerPosted { get; set; }
+    private void NotifySemanticOwner()
+    {
+        try { SemanticOwnerPosted?.Invoke(); }
+        catch (Exception) { } // The host still drains the queue on its normal clock.
+    }
     private SemanticRecallWorker? _semanticWorker;
     private string _semanticWorkerKey="",_semanticLastStatus="";
     private bool _semanticDestroyed;
@@ -131,6 +139,18 @@ internal sealed partial class BridgeController
     // to the semantic worker, after the store's asynchronous projection.
     private void QueueSemanticDialogue(DialogueRequest owner,long generation,string query,Action<TemporaryWorkCarry?> continuation)
     {
+        // No search, probe or recovery from an old archive for this turn.
+        // Keep request ownership and revision checks even with an empty result.
+        if (MemorySemantics.SkipAutomaticRecall(query))
+        {
+            owner.SemanticMaterial = new(owner.Id, generation, query, _memory.SemanticDataRoot);
+            owner.SemanticMaterial.Result = new(owner.Id, MemoryStore.SemanticTextHash(query),
+                SemanticRecallWorker.ModelRevision, "none", Array.Empty<SemanticRecallCandidate>(),
+                "disabled_for_query", false, _memory.SemanticDataRoot, _memory.ReviewSessionIdentity,
+                Generation: generation);
+            continuation(null);
+            return;
+        }
         if(SemanticWorkerTestMode&&SemanticResultForIsolatedTests!=null)
         {
             owner.SemanticMaterial=new(owner.Id,generation,query,_memory.SemanticDataRoot);
@@ -200,13 +220,14 @@ internal sealed partial class BridgeController
                     discovery = Task.FromResult(Unavailable("semantic_discovery_failed"));
                 }
                 int backgroundMs = (int)basisWatch.ElapsedMilliseconds;
+                var recoveryMeasurement = new ArchiveRecoveryMeasurement();
                 var recoveryWatch = Stopwatch.StartNew();
                 TemporaryWorkCarry recovered;
                 try
                 {
                     using var scope = SourcePermissionScope.Enter();
                     using var read = PreparationTiming.Measure("input.recover_archive_worker");
-                    recovered = store.RecoverPublicExpressionCarry(config,input,settled:settled,token:cancellation);
+                    recovered = store.RecoverPublicExpressionCarryMeasured(config, input, null, settled, cancellation, recoveryMeasurement);
                 }
                 catch(OperationCanceledException) when(cancellation.IsCancellationRequested){ throw; }
                 catch(Exception error)
@@ -231,6 +252,7 @@ internal sealed partial class BridgeController
                     if (!ReferenceEquals(store,_memory) || owner.ReviewSessionIdentity!=store.ReviewSessionIdentity
                         || owner.ReviewDataRoot!=DataPaths.Root()) { CancelPendingDialogue(); return; }
                     owner.ArchiveRecoveryMs=archiveMs;
+                    owner.ArchiveRecovery = recoveryMeasurement;
                     owner.ArchiveBasisMs=backgroundMs;
                     state.Result=ReferenceEquals(worker,_semanticWorker)&&(result.Unavailable.Length>0||result.IndexVersion.StartsWith(worker.Epoch,StringComparison.Ordinal))
                         && result.QueryId==owner.Id&&result.QueryHash==state.QueryHash&&result.Generation==generation
@@ -238,6 +260,7 @@ internal sealed partial class BridgeController
                     NativeEventLog.Trace("semantic.query","mod","system","local semantic query completed",state.Result.Unavailable.Length>0?state.Result.Unavailable:state.Result.IndexComplete?"available":"partial");
                     continuation(recovered);
                 });
+                NotifySemanticOwner();
             }
             catch(OperationCanceledException){ }
         });
@@ -323,6 +346,7 @@ internal sealed partial class BridgeController
                     registration.Dispose();
                 }
             });
+            NotifySemanticOwner();
             return completion.Task;
         };
     }
@@ -342,7 +366,7 @@ internal sealed partial class BridgeController
             int overlap=replyTokens.Count(trace.SparkTokens.Contains);
             double overlapRatio=overlap/(double)Math.Max(1,trace.SparkTokens.Count);
             NativeEventLog.Trace("telemetry.spark_adoption","mod","system","semantic spark word-overlap observed",
-                "spark_candidates="+trace.SparkCandidateCount+";spark_supplied="+trace.SparkEventIds.Count
+                "spark_candidates="+trace.SparkCandidateCount+";spark_supplied="+trace.SparkUnitsSupplied
                 +";token_overlap="+overlap+";overlap_ratio="+overlapRatio.ToString("0.####",System.Globalization.CultureInfo.InvariantCulture));
         }
         catch
@@ -384,7 +408,6 @@ internal sealed partial class BridgeController
         {
             if (!ReferenceEquals(owner.LineAtStart, _sessionState.CurrentLineSlot))
                 throw new SemanticMaterialException("self_line_changed");
-            owner.LineAtStart = null;
             context += PrivateLineForTurn(owner);
         }
         context+=Environment.NewLine+"[本轮材料更新] 以当前来源和状态为准，旧B1编号不再作为可写引用；继续原交流，不重复已经完成的工具。";

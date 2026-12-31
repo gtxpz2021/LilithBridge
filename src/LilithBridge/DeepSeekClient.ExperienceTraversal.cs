@@ -51,6 +51,9 @@ internal sealed partial class DeepSeekClient
         var page = owner.CaptureExperienceTraversal(request.ReviewCurrentText, args.Message.Reference,
             config, args.Traversal, token, out string reason);
         if (page == null) return ReviewProcess.Empty("unavailable", reason);
+        if (request.CanReadTrail && !request.IsAutonomousImpulse && request.ReviewToolEnabled
+            && config.B1CapabilityOwner?.Permits(config.B1CapabilityGeneration) == true)
+            page = owner.WithPersonalLink(page, request.ReviewCurrentText, config, request.UserEventId);
         var snapshot = new ReviewSourceSnapshot(config, request, owner, args.Question,
             Array.Empty<MemoryTurn>(), derived, offer, experienceTraversal: page);
         if (!snapshot.IsPermitted()) return ReviewProcess.Empty("unavailable", "traversal_source_changed");
@@ -63,11 +66,17 @@ internal sealed partial class DeepSeekClient
         Dictionary<string, object> payload, List<object> messages, PendingNativeCall call,
         DialogueRequest request, ReviewToolOutcome outcome, NativeReadReceipts receipts)
     {
-        if (!request.ChatHistoryBudgetActive || outcome.ExperienceTraversal == null) return outcome;
-        string preview = receipts.Project(ReviewContext.ToolName, JsonSerializer.Serialize(call.Review),
-            outcome.ReadDataVersion, call.Id, outcome.Json, remember: false);
-        preview = TraversalTextReferences.Project(preview, messages, call.Id);
-        if (ChatHistoryFits(config, payload, messages, call.Id, preview, request)) return outcome;
+        if (outcome.ExperienceTraversal == null) return outcome;
+        bool Fits(ReviewToolOutcome candidate)
+        {
+            if (!request.ChatHistoryBudgetActive) return true;
+            string preview = receipts.Project(ReviewContext.ToolName, JsonSerializer.Serialize(call.Review),
+                candidate.ReadDataVersion, call.Id, candidate.Json, remember: false);
+            preview = TraversalTextReferences.Project(preview, messages, call.Id);
+            return ChatHistoryFits(config, payload, messages, call.Id, preview, request);
+        }
+        if (request.WithVisibleTraversalReferences(outcome) is {} linked && Fits(linked)) return linked;
+        if (Fits(outcome)) return outcome;
         string json = outcome.ExperienceTraversal.Render(omitted: true);
         return outcome with { Json = json, InspectionBodiesOmitted = true, ReadDataVersion = MemoryStore.SemanticTextHash(json) };
     }

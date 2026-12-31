@@ -91,12 +91,14 @@ internal sealed partial class DialogueRequest
     {
         handle = null;
         return !string.IsNullOrWhiteSpace(alias)
+            && (!alias.Trim().StartsWith("#v", StringComparison.Ordinal) || TryGetVisibleArchiveUnit(alias.Trim(), out _))
             && _reviewHandlesByAlias.TryGetValue(alias.Trim(), out handle);
     }
     internal void ResetRevisitToolContext()
     {
         RevisitToolTargets.Clear(); OpenedSpeech = null; LastOpenedExchange = null; RevisitToolBasis = null; _revisitThoughtPrefixes.Clear();
         _reviewHandlesByAlias.Clear(); _reviewAliasesByHandle.Clear();
+        ResetVisibleArchiveHandles();
     }
     internal ReflectionReasonBasis? RevisitActionBasis() => MergeReflectionBases(ReflectionReasonBasis, RevisitToolBasis);
     internal void WithRevisitAdmission(Action admission) { lock (_b1Ownership) admission(); }

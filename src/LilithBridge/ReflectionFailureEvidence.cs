@@ -9,7 +9,7 @@ namespace LilithBridge;
 // The startup marker is consumed once; previous sessions are never reopened.
 internal static class ReflectionFailureEvidence
 {
-    internal const string TransformVersion = "strip_json_fences_trim/v1";
+    internal const string TransformVersion = "complete_response_input/v2";
     private const int FileLimit = 65536, SampleLimit = 3, AnalysisLimit = 262144;
     private static readonly object Sync = new();
     private static string? Session;

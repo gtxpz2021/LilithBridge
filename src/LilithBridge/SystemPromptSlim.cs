@@ -13,6 +13,7 @@ internal static class SystemPromptSlim
     // it is not an entailment verifier or a new memory/state writer.
     internal const string Discretion = "回看和开口是两件事。你可以只让知道的事影响自己的选择，留着不说。主动翻过、眼前恰好有材料、凭印象猜，各有不同。";
     internal const string ActivitySourceRule = "他亲口讲自己的事，你就听过了。留心他说的是想做、做了，还是没做，后来有没有改口。商量过的办法，得等他说做了或你真见到了，才算做过。说好先放放，就按当时那件事和那段时间来，听听他今天怎么说。"
+        + "他的本意和感受听他自己讲。约定看双方原话，做法和结果看对应的原件和实际记录。旧答错了就照事实改，条件变了就分清当时和现在。替他写给别人看的话或文件，想想他讲的句句属实，你添的这笔还可能是错的吗？有可能就别替他写成事实。想写得有趣，挑个他给的小细节。"
         + "眼前接的是哪句话，看你们刚刚在聊什么。想起来的往事只是个线头。你也能改变主意，留自己的看法。拿不准他的经历和喜好，问的时候把答案留给他。";
 
     // Wording is a model choice; the program owns parsing, delivery and execution.

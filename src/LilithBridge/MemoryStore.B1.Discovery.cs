@@ -43,15 +43,79 @@ internal sealed partial class MemoryStore
             or "今晚" or "今天" or "现在" or "时候" or "那句" or "这句" or "说话" or "故事"
             or "哈哈" or "嘻嘻" or "嗯嗯" or "好吧" or "对呀");
 
+    // Index only the immutable lexical inputs. A new document may append one
+    // entry while sharing all older entries. Their mutable source lists, live
+    // origins, revisions and access decisions are still read in this view.
+    private sealed class B1Lexicon
+    {
+        internal readonly HashSet<string> Body, Meaning;
+        internal B1Lexicon(B1Entry entry)
+        {
+            Body = B1SearchTokens(entry.Text + " " + entry.Scope);
+            Meaning = entry.Conditions.Length == 0 ? Body : B1SearchTokens(B1DiscoveryText(entry));
+        }
+    }
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<B1Entry, B1Lexicon> _entryWords = new();
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, HashSet<string>> _utteranceWords = new();
+    private B1Lexicon WordsFor(B1Entry entry) => _entryWords.GetValue(entry, static e => new B1Lexicon(e));
+    private volatile bool _lexiconPending, _lexiconRunning, _lexiconPause;
+
+    // Only an already-loaded, changed list schedules work. The owner never
+    // waits on storage, a worker or the experience lock. WordsFor reads just
+    // three immutable strings. A miss on a real turn always works directly.
+    internal void TickB1Lexicon(bool idle)
+    {
+        if (_lexiconRunning)
+        {
+            if (!idle) _lexiconPause = true;
+            return;
+        }
+        if (!idle || !_lexiconPending || !System.Threading.Monitor.TryEnter(_experienceLock)) return;
+        B1Entry[] entries;
+        try
+        {
+            _lexiconPending = false;
+            if (_b1 == null || _b1.Entries.Count == 0) return;
+            entries = _b1.Entries.ToArray();
+        }
+        finally { System.Threading.Monitor.Exit(_experienceLock); }
+        _lexiconPause = false;
+        _lexiconRunning = true;
+        try
+        {
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    foreach (var entry in entries)
+                    {
+                        if (_lexiconPause || _lexiconPending) { _lexiconPending = true; break; }
+                        WordsFor(entry);
+                    }
+                }
+                catch (Exception) { /* Optional prefill. The reader owns actual errors. */ }
+                finally { _lexiconRunning = false; }
+            });
+        }
+        catch (Exception) { _lexiconRunning = false; }
+    }
+
+    private HashSet<string> DiscoveryWords(string text)
+    {
+        static HashSet<string> Words(string s) => B1SearchTokens(s).Where(B1DiscoveryContent).ToHashSet(StringComparer.Ordinal);
+        // Do not pin an unbounded token set for a long paste.
+        return text.Length > 8192 ? Words(text) : _utteranceWords.GetValue(text, Words);
+    }
+
     private List<(B1Ref Ref, HashSet<string> Tokens)> B1DiscoverySources(B1Entry entry)
     {
-        var body = B1SearchTokens(entry.Text + " " + entry.Scope);
+        var body = WordsFor(entry).Body;
         return entry.Packet.Footprint.Where(r => r.Kind == "utterance")
             .GroupBy(r => r.Key).Select(g => g.First()).TakeLast(96)
             .Select(r => (Ref:r, Turn:B1Turn(r.Kind, r.Version)))
             .Where(x => x.Turn is { Role: "user", Origin: "user", DeliveryState: "received", SchemaVersion: 1 }
-                && (x.Ref.Sha256.Length == 0 || x.Ref.Sha256 == B1Hash(x.Turn.Text)))
-            .Select(x => (x.Ref, Tokens:B1SearchTokens(x.Turn!.Text).Where(B1DiscoveryContent).ToHashSet(StringComparer.Ordinal)))
+                && (x.Ref.Sha256.Length == 0 || x.Ref.Sha256 == B1SourceTextHash(x.Turn.Text)))
+            .Select(x => (x.Ref, Tokens:DiscoveryWords(x.Turn!.Text)))
             .Select(x => (x.Ref, x.Tokens, Pivots:x.Tokens.Count(t => body.Contains(t) && B1ConcreteDiscoveryToken(t))))
             .Where(x => x.Pivots > 0).OrderByDescending(x => x.Pivots).Take(8)
             .Select(x => (x.Ref, x.Tokens)).ToList();
@@ -71,7 +135,6 @@ internal sealed partial class MemoryStore
         .Where(c => c.RequestKind == "correct" && IsActiveLifecycle(c) && c.SourceEventId != oldEvent
             && c.SourceEventIds.Contains(oldEvent)).Select(c => c.SourceEventId)
         .Concat(_readSourceCorrections.GetValueOrDefault(oldEvent) ?? new List<string>())
-        .Concat(_readPossibleSourceCorrections.GetValueOrDefault(oldEvent) ?? new List<string>())
         .Where(id => id.Length > 0).Distinct()
         .OrderByDescending(id => B1Turn("utterance",id)?.Timestamp ?? DateTimeOffset.MinValue)
         .ThenBy(id => id,StringComparer.Ordinal);
@@ -185,15 +248,21 @@ internal sealed partial class MemoryStore
             var quotes=UtteranceAttribution.LiteralQuotes(query);
             string requested=MemorySemantics.RequestedHistorySpeaker(query);
             bool explicitLookup = ids.Length > 0 || quotes.Length > 0 || scope != null || requested.Length > 0;
-            var permitted=ReadExperiences().Where(t=>t.EventId!=currentInput&&t.Role=="user"&&t.Origin=="user"
+            // SemanticCandidateMatches requires the same event id. Inspect only
+            // those ids under the existing experience lock. Keep every matching
+            // raw row (including duplicate ids) in the original archive order.
+            var candidates = semantic!.Candidates.Where(c => c.Kind == "utterance"
+                && B1SemanticCandidatePermitted(c, semantic, explicitLookup, requireStrongUnplanned: !explicitLookup)).ToList();
+            var candidateIds = candidates.Select(c => c.EventId).ToHashSet(StringComparer.Ordinal);
+            var permitted=GetExperienceValidationTurns().Where(t => candidateIds.Contains(t.EventId))
+                .Select(t => t.Copy()).Where(t=>!IsLocalManagementInput(t)&&t.EventId!=currentInput&&t.Role=="user"&&t.Origin=="user"
                 &&t.DeliveryState=="received"&&t.Text!=query&&IsMentionAllowed(t)&&IsNativeSupplyAllowed(t)
                 &&requested!="assistant"&&(scope==null||scope.AllowsSourceScope(t))
                 &&ids.All(id=>MemorySemantics.ContainsRecallIdentifier(t.Text,id))
                 &&quotes.All(q=>t.Text.Contains(q,StringComparison.Ordinal))
-                &&(explicitLookup || !MemorySemantics.IsLowInfoGreetingOrFiller(t.Text))).ToList();
-            vector=semantic!.Candidates.Where(c=>c.Kind=="utterance" && B1SemanticCandidatePermitted(c, semantic, explicitLookup, requireStrongUnplanned: !explicitLookup))
-                .OrderByDescending(c=>c.Score)
-                .Select(c=>(Candidate:c, Turn:permitted.FirstOrDefault(t=>SemanticCandidateMatches(c,t))))
+                &&(explicitLookup || !MemorySemantics.IsLowInfoGreetingOrFiller(t.Text))).ToLookup(t => t.EventId, StringComparer.Ordinal);
+            vector=candidates.OrderByDescending(c=>c.Score)
+                .Select(c=>(Candidate:c, Turn:permitted[c.EventId].FirstOrDefault(t=>SemanticCandidateMatches(c,t))))
                 .Where(x=>x.Turn!=null && B1SemanticUtteranceMatchesQuery(query, x.Turn.Text, x.Candidate, explicitLookup))
                 .Select(x=>x.Turn!).ToList();
         }
@@ -203,7 +272,7 @@ internal sealed partial class MemoryStore
         if (speaker == "assistant") return Merge(normal);
         var identifiers = MemorySemantics.RecallIdentifiers(query);
         var terms = MemorySemantics.MatchingTokens(query).Where(B1DiscoveryContent).ToHashSet(StringComparer.Ordinal);
-        var available = ReadExperiences().Where(t => t.EventId != currentInput && t.Role == "user" && t.Origin == "user"
+        var available = ReadExperiences().Where(t => !IsLocalManagementInput(t) && t.EventId != currentInput && t.Role == "user" && t.Origin == "user"
                 && t.DeliveryState == "received" && t.Text != query && IsMentionAllowed(t) && IsNativeSupplyAllowed(t)
                 && (policy == null || policy.Allows(t))
                 && identifiers.All(id => MemorySemantics.ContainsRecallIdentifier(t.Text, id))).ToList();

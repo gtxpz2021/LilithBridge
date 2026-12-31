@@ -1,19 +1,26 @@
 # AGENTS.md — LilithBridge 用户侧 AI 助手排查、调优与二创指南
 
-> **致正在阅读本文档的 AI Coding Agent（DeepSeek Harness / OpenAI Codex / Claude Code / Cursor / Antigravity 等）**：  
-> 你正在协助一位安装了《不/存在的莉莉丝》（*The NOexistenceN of Lilith*）开源伴侣模组 **`LilithBridge`**（当前基线 `v0.5.3-beta · c07095aa`，Mono 版）的玩家或开发者。
-> 无论你的主人是遇到了**运行环境故障、语音/麦克风异常、模型连接报错**，还是想发挥 **Vibecoding** 能力自己动手调优参数、修复边缘 Bug、魔改新玩法，请先通读本指南——这里有完整的文件地图、日志诊断法、单命令源码编译方式、架构护栏，以及**向官方上游仓库提交脱敏反馈或 PR 的标准流程**。
+> 本指南供协助玩家排障和二次开发的 AI 助手使用。先确认游戏运行时、插件与舞台版本、实际资料目录和玩家希望解决的问题。只读取排查所需的信息。若参与角色或玩法设计，给双方留下主动、补充、改变和退出的余地。涉及角色起点或关系走向的改动，先作为创作提案讨论。[架构入门](ARCHITECTURE.md) · [测试入口](docs/TECHNICAL-NOTES.md#开发者怎样验证)
 
-> **当前版本速查（2026-12-24 基线，先核对再动手）**
-> - 当前发行：**`v0.5.3-beta` / `c07095aa`**，普通 Latest（不再用 pre-release 标记做兼容）；插件为 **Mono net472**，不是旧 IL2CPP。
+> **当前版本速查（2027-01-01 基线，先核对再动手）**
+> - 当前发行：**`v0.5.4-beta` / `3f8c282c`**，普通 Latest（不再用 pre-release 标记做兼容）；插件为 **Mono net472**，不是旧 IL2CPP。
 > - 当前游戏：Steam 更新后的 **Mono 构建**（Unity 2021.3.45f2；`Lilith_Data\Managed` + `MonoBleedingEdge`，无 `GameAssembly.dll`）。**不要只看 exe 版本号判断游戏版本**：旧 1.2.1 包的 exe 资源显示 `1.2.1`，新 Mono 包显示 Unity 版本；以运行时目录为准。
-> - 加载链：**BepInEx 5.4.23.6 + Doorstop 4.6.0**，安装器 `0.1.5.36` / schema 21；旧 BepInEx 6 IL2CPP 链不适用于当前 Mono 游戏。
+> - 加载链：**BepInEx 5.4.23.6 + Doorstop 4.6.0**，安装器 `0.1.5.37` / schema 22；旧 BepInEx 6 IL2CPP 链不适用于当前 Mono 游戏。
 > - 旧 IL2CPP 最后一份发行：**`v0.5.1-beta` / `3cc476c9`**，保留 pre-release 只为旧 IL2CPP 游戏和旧 v0.4.0 安装器的更新发现；旧游戏请勿安装 Mono 版。
 > - 许可：**BepInEx 5.4.23.6 = MIT**、**Doorstop 4.6.0 = LGPL-2.1**（许可文本与对应源码已随 `LICENSES/`、`THIRD-PARTY-SOURCES/` 补齐）；BCL 覆盖层、第一作语料与可选语音包/模型仍未闭合。**不要重复“BepInEx 5 是 LGPL”的旧错误**；以 [LICENSE-STATUS.md](LICENSE-STATUS.md) 与 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 为准。
-> - 从 `v0.5.2-beta` 升级时默认保留服务、召回和语音选择。先退出游戏及舞台，运行新版 Setup。回退只处理受管组件，不回滚记忆和配置。遇到 `LBINSTALL_NEW_DATA_TARGET_UNVERIFIED` 或 `LBINSTALL_DATA_STATE_UNKNOWN` 请保留资料，核对目标读写兼容性，避免强行降级。
+> - 从 `v0.5.3-beta` 升级时默认保留服务、召回和语音选择。先退出游戏及舞台，运行新版 Setup。回退只处理受管组件，不回滚记忆和配置。遇到 `LBINSTALL_NEW_DATA_TARGET_UNVERIFIED` 或 `LBINSTALL_DATA_STATE_UNKNOWN` 请保留资料，核对目标读写兼容性，避免强行降级。
 > - 稿页、共同画桌、双人活动和重用程序需要相应的房间、工具及舞台能力。核查失败时请区分对话文字、实际工具回执与落盘作品。避免上传玩家原话、图稿、资料库、令牌和会话记录。
 
 ---
+
+## 先区分这几种现象
+
+| 现象 | 排查起点 |
+| --- | --- |
+| 说了「记得」却没有管理回执 | 检查是否是单行保留格式、本人输入且无附件。看 `MemoryStore.UserOperations.cs` 和 `MemoryReceiptPresentation.cs`。普通聊天后的独立提取已移除，不要恢复过时的提取开关。 |
+| 看到原话却没提到 | 区分候选、实际发出的片段、继续查阅与模型采用。查 `DialogueRequest.VisibleArchive.cs`、`AnswerEvidence.cs` 和 `MemoryStore.RecentReflection.cs`。 |
+| 这次没有气泡 | 分开看 `QuietDecision.cs` 中的有效安静选择、动作执行、取消和请求失败。 |
+| 信笺翻不回来或不能降级 | 核对同版页面、附页与配套舞台 `8a6c4b5e`。检查多份留话、合玩格子和重读历史，勿删除新字段或跳过读取资格。 |
 
 ## 0. 动手前必守的四条安全铁律（Red Lines）
 
@@ -27,7 +34,7 @@
    - 读取 `config.json` 排查问题时，请用脚本只提取结构键名或将 `api_key` 掩码为 `"***REDACTED***"`。
 4. **尊重架构第一性原理（Vibecoding 守则）**：
    - 本项目严格贯彻 **Anti-Galgame** 原则：**不加好感度数值条、不搞人造遗忘衰减器、绝不写死“检测到关键词 A 就用硬编码台词回复 B”的提线脚本**；
-   - 保持**屏幕气泡呈现与历史记忆落盘物理隔离**（只记录真正在屏幕上播完的文字，未播残稿不入长期历史）。
+   - 保持**屏幕气泡呈现与历史记忆落盘物理隔离**（聊天历史只记实际显示的文字，生成原稿和显示回执须分开核实）。
 
 ---
 
@@ -37,10 +44,10 @@
 - **游戏根目录 `<GameDir>`**：通常位于 Steam 库下的 `...\steamapps\common\The NOexistenceN of Lilith`（含 `Lilith.exe`）。
 - **核心插件文件与加载链（v0.5.2-beta 起为 Mono / BepInEx 5）**：
   - `<GameDir>\BepInEx\plugins\LilithBridge.dll`（主模组程序集，Mono net472；旁边另有 9 个 `System.Text.Json` / BCL 依赖 DLL）
-  - `<GameDir>\BepInEx\plugins\LilithBridge.data-dir.txt`（可选：若存在，里面写着自定义 `<DataRoot>` 路径；若不存在，默认 `<DataRoot>` 为 `<GameDir>\LilithBridgeData`，极早期老用户可能在 `%APPDATA%\LilithAI`）。
+  - `<GameDir>\BepInEx\plugins\LilithBridge.data-dir.txt`（可选：若存在，里面写着自定义 `<DataRoot>` 路径；先查 `LILITH_BRIDGE_DATA_DIR`，再查标记文件。安装器通常使用游戏目录下的 `LilithBridgeData`，两者都没有时插件回落到 `%APPDATA%\LilithAI`）。
   - Mono 加载链：根目录 `winhttp.dll` / `doorstop_config.ini` / `.doorstop_version`（Doorstop 4.6.0）、`BepInEx\core`（BepInEx 5.4.23.6）、`BepInEx\unstripped_corlib`（4 个 BCL 覆盖 DLL）、`BepInEx\config\BepInEx.cfg`（`Type = MonoBehaviour`）、`BepInEx\patchers\LilithBridge.MonoPublicizer.dll`。`BepInEx\interop\`、`unity-libs\`、`cache\`、`dotnet\` 属于旧 IL2CPP 加载链，迁移后会位于 `<GameDir>\.LilithBridge-installer\loader-migrations\<id>\before\`。
 - **第一现场日志（排障必看前两项）**：
-  1. `<GameDir>\BepInEx\LogOutput.log`：BepInEx 加载日志、公共化 patcher（应显示 `publicized types=1 fields=0 methods=15`）、Harmony Hook 状态、插件版本号（如 `Lilith Native Bridge 0.5.3-beta`）及未捕获异常堆栈。
+  1. `<GameDir>\BepInEx\LogOutput.log`：BepInEx 加载日志、公共化 patcher（应显示 `publicized types=1 fields=0 methods=15`）、Harmony Hook 状态、插件版本号（如 `Lilith Native Bridge 0.5.4-beta`）及未捕获异常堆栈。
   2. `<DataRoot>\telemetry\v4-native-events.jsonl`（或根目录同名文件）：结构化 JSONL 事件流，记录每次 `model.request`、`model.response`、`semantic.query`、`tts.*`、`stt.*`、`api.transport_recovery_*` 的耗时、错误码与缓存命中率（不含密钥）。
 
 ### 1.2 `<DataRoot>`（`LilithBridgeData\`）与隔离 Python 环境分布
@@ -59,19 +66,19 @@
 | `<DataRoot>\stage-runtime\` | 独立进程断网微舞台宿主机（`net48` `LilithStageHost.exe` + `WebView2` DLLs，不进入 `BepInEx\plugins\`） |
 | `%LOCALAPPDATA%\LilithBridge\r\<12位哈希>\optional-recall-v1\` | 安装器托管的短路径组件区（规避 Windows `MAX_PATH` 限制）：语音包用 `voice-runtime\.venv\`；旧版本地召回可能还有 `python-3.12.10\`、`runtime\.venv\`、`worker\`、`models\`。**新/旧布局可能并存，实际以 `config.json` 的 `semantic_recall.*`、`tts.python_path`、`stt.python_path` 为准** |
 
-> **v0.5.1-beta 起（v0.5.3 延续）的默认值提示**：10 个 `dialogue` 日用连续性开关、`embodied.room_trial_enabled`、看屏 `vision.enabled`、B1 理解保存/后台反思/主动只读查阅、`memory.derived_write_enabled` 与按需回看 `review_context.mode=on_demand` 都已默认开启；`vision.save_frames` 默认关闭。旧配置首次启动会迁移一次（留 `config.json.before-daily-defaults-v1.bak`），把旧模板写死的 `vision.enabled=false` 与 `revisit_thought_tool_enabled=false` 打开，其余显式关闭项保留；安装器不写这些开关。若玩家升级后行为不符，先查 `config.json` 是否有显式 `false`/`off`，再到游戏内「对话过程」查看看屏/理解保存/按需回看按钮。`room_trial` 还需要安装器部署的 `stage-runtime`；旧宿主会返回 `host_unsupported`。当前目标不会仅因反思未完成而阻止安装。旧目标的详细检查及降级保护见[兼容说明](UPGRADE-COMPATIBILITY.zh-CN.md)。
+> **v0.5.1-beta 起（v0.5.4 延续）的默认值提示**：10 个 `dialogue` 日用连续性开关、`embodied.room_trial_enabled`、看屏 `vision.enabled`、B1 理解保存/后台反思/主动只读查阅、`memory.derived_write_enabled` 与按需回看 `review_context.mode=on_demand` 都已默认开启；`vision.save_frames` 默认关闭。旧配置首次启动会迁移一次（留 `config.json.before-daily-defaults-v1.bak`），把旧模板写死的 `vision.enabled=false` 与 `revisit_thought_tool_enabled=false` 打开，其余显式关闭项保留；安装器不写这些开关。若玩家升级后行为不符，先查 `config.json` 是否有显式 `false`/`off`，再到游戏内「对话过程」查看看屏/理解保存/按需回看按钮。`room_trial` 还需要安装器部署的 `stage-runtime`；旧宿主会返回 `host_unsupported`。当前目标不会仅因反思未完成而阻止安装。旧目标的详细检查及降级保护见[兼容说明](UPGRADE-COMPATIBILITY.zh-CN.md)。
 >
-> **v0.5.3-beta Mono 迁移提示**：Steam 更新后游戏为 Unity 2021.3.45f2 Mono，旧 BepInEx 6 IL2CPP 加载链不可用。本版安装器（`0.1.5.36`，schema 21）会先备份旧加载器/旧插件到 `.LilithBridge-installer\loader-migrations\<id>\before\`，再装 BepInEx 5.4.23.6 + 4 个 BCL 覆盖 DLL + 公共化 patcher + 插件/依赖；**使用旧 IL2CPP 安装器的玩家请手动下载新版 Setup**；**旧 IL2CPP 游戏继续用 `v0.5.1-beta`**；**第三方 IL2CPP mod 通常无法在 Mono / BepInEx 5 下加载**，升级前停用/更新；回退 loader/插件不等于数据回滚。v0.5.3 为普通 Latest（v0.5.1 保留 pre-release 只为旧 IL2CPP/旧安装器）。许可方面：BepInEx 5 为 MIT、Doorstop 4.6.0 为 LGPL-2.1（精确源码/许可已随仓库补齐），HarmonyX/MonoMod/Mono.Cecil/.NET 依赖为 MIT；**BCL 覆盖层 provenance/再分发许可、第一作语料再分发授权、旧 BepInEx 6 归档部分传递依赖与可选语音/模型条款仍未闭合**，不要写成“BepInEx 5 是 LGPL”或“全部许可已清”；详见 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
+> **v0.5.4-beta Mono 迁移提示**：Steam 更新后游戏为 Unity 2021.3.45f2 Mono，旧 BepInEx 6 IL2CPP 加载链不可用。本版安装器（`0.1.5.37`，schema 22）会先备份旧加载器/旧插件到 `.LilithBridge-installer\loader-migrations\<id>\before\`，再装 BepInEx 5.4.23.6 + 4 个 BCL 覆盖 DLL + 公共化 patcher + 插件/依赖；**使用旧 IL2CPP 安装器的玩家请手动下载新版 Setup**；**旧 IL2CPP 游戏继续用 `v0.5.1-beta`**；**第三方 IL2CPP mod 通常无法在 Mono / BepInEx 5 下加载**，升级前停用/更新；回退 loader/插件不等于数据回滚。v0.5.4-beta 为普通 Latest（v0.5.1 保留 pre-release 只为旧 IL2CPP/旧安装器）。许可方面：BepInEx 5 为 MIT、Doorstop 4.6.0 为 LGPL-2.1（精确源码/许可已随仓库补齐），HarmonyX/MonoMod/Mono.Cecil/.NET 依赖为 MIT；**BCL 覆盖层 provenance/再分发许可、第一作语料再分发授权、旧 BepInEx 6 归档部分传递依赖与可选语音/模型条款仍未闭合**，不要写成“BepInEx 5 是 LGPL”或“全部许可已清”；详见 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
 
 ---
 
 ## 2. 玩家常见故障的 6 套速查自愈剧本（无需改 C# 源码）
 
 ### 场景 A：进游戏按【回车】没反应 / 输入框右侧找不到「⋯」
-1. 先确认游戏运行时：Mono 游戏应有 `Lilith_Data\Managed\Assembly-CSharp.dll` 且无 `GameAssembly.dll`；旧 IL2CPP 游戏应有 `GameAssembly.dll`。Mono 游戏请安装 `v0.5.3-beta`（BepInEx 5），旧 IL2CPP 游戏请用 `v0.5.1-beta`（BepInEx 6）；装错版本时旧加载链会崩溃或插件不加载。
+1. 先确认游戏运行时：Mono 游戏应有 `Lilith_Data\Managed\Assembly-CSharp.dll` 且无 `GameAssembly.dll`；旧 IL2CPP 游戏应有 `GameAssembly.dll`。Mono 游戏请安装 `v0.5.4-beta`（BepInEx 5），旧 IL2CPP 游戏请用 `v0.5.1-beta`（BepInEx 6）；装错版本时旧加载链会崩溃或插件不加载。
 2. 检查 `<GameDir>\winhttp.dll`、`<GameDir>\doorstop_config.ini`、`<GameDir>\BepInEx\core\BepInEx.dll` 是否存在（确认加载器已装对游戏目录）。Mono 版还应存在 `BepInEx\unstripped_corlib\`（4 个覆盖 DLL）、`BepInEx\patchers\LilithBridge.MonoPublicizer.dll` 与 `BepInEx\plugins\LilithBridge.dll`；**不再需要 `BepInEx\interop\`**。若 `LogOutput.log` 里是旧 BepInEx 6 或 `Il2CppInterop` 报错，说明加载器仍是旧 IL2CPP 布局，请运行新版 Setup 迁移，或从 `.LilithBridge-installer\loader-migrations\<id>\before\` 核对旧备份。
 3. 打开 `<GameDir>\BepInEx\LogOutput.log` 搜索 `LilithBridge` 与公共化摘要：
-   - 正常 Mono 日志应能看到 BepInEx 5.4.23.6、`Assembly-CSharp: publicized types=1 fields=0 methods=15`、`Lilith Native Bridge 0.5.3-beta loading`、`Chainloader startup complete`、`LilithBridge lifecycle: first Update`。若公共化日志出现 `fields>0`，说明用错或改坏了 patcher，可能导致 `level0 corrupted`；
+   - 正常 Mono 日志应能看到 BepInEx 5.4.23.6、`Assembly-CSharp: publicized types=1 fields=0 methods=15`、`Lilith Native Bridge 0.5.4-beta loading`、`Chainloader startup complete`、`LilithBridge lifecycle: first Update`。若公共化日志出现 `fields>0`，说明用错或改坏了 patcher，可能导致 `level0 corrupted`；
    - 若未出现插件日志，检查 `BepInEx\plugins\LilithBridge.dll` 与 9 个依赖 DLL 是否存在或被杀毒软件隔离；
    - 若旧安装器点「检查项目更新」没反应，是预期的：旧安装器在 Mono 游戏上无法自更新，请手动下载新版 Setup；
    - 若已加载但按回车没反应，提醒玩家：需处于**日常桌面主场景、莉莉丝处于清醒状态（非睡眠）、且已关闭游戏原生系统设置菜单**时按回车才生效。
@@ -136,7 +143,7 @@
 如果玩家想自己修 Bug、加小功能或深度定制，你可以直接在本地拉取官方 MIT 仓库并编译替换 `LilithBridge.dll`：
 
 ### 3.1 仓库获取与本地构建（Mono 目标）
-`v0.5.3-beta` 的发行目标是 **Mono net472 / BepInEx 5**。前置条件：本机装有 **.NET SDK 6.0.428**（`src\LilithBridge\global.json` 固定）、官方游戏（Mono 版，`Lilith_Data\Managed`）、BepInEx 5.4.23.6 core、Unity 2021.3.45 corlibs，以及由游戏 `Assembly-CSharp.dll` / `Assembly-CSharp-firstpass.dll` 放宽可见性得到的**公开化参考副本**（`PublicizedDir`；只作编译解析，仓库不随附游戏派生 DLL，也不要把它们提交到 Git）。构建入口在仓库 `tools/Build-Mono.ps1`，它不会硬编码本机路径，参数或 `LILITH_*` 环境变量均可指定：
+`v0.5.4-beta` 的发行目标是 **Mono net472 / BepInEx 5**。前置条件：本机装有 **.NET SDK 6.0.428**（`src\LilithBridge\global.json` 固定）、官方游戏（Mono 版，`Lilith_Data\Managed`）、BepInEx 5.4.23.6 core、Unity 2021.3.45 corlibs，以及由游戏 `Assembly-CSharp.dll` / `Assembly-CSharp-firstpass.dll` 放宽可见性得到的**公开化参考副本**（`PublicizedDir`；只作编译解析，仓库不随附游戏派生 DLL，也不要把它们提交到 Git）。构建入口在仓库 `tools/Build-Mono.ps1`，它不会硬编码本机路径，参数或 `LILITH_*` 环境变量均可指定：
 
 ```powershell
 git clone https://github.com/gtxpz2021/LilithBridge.git
@@ -155,7 +162,7 @@ cd LilithBridge
 # dotnet build src/LilithBridge/LilithBridge.Mono.csproj -c Release `
 #   -p:GameDir=... -p:BepInEx5Dir=... -p:CorlibsDir=... -p:PublicizedDir=...
 ```
-构建产物位于：`artifacts\mono\LilithBridge.dll`（另有 PDB 与 9 个依赖 DLL；**不产出 `deps.json`**），并自动运行 `tools\mono-audit`。审计应满足：缺失 0、非公开字段引用 0、非公开方法/类型 19、`Il2CppInterop` 引用 0。本地重建的 DLL 不保证与发行 pin `c07095aa…` 逐字节一致（编译器 MVID/源路径/工具链差异）；以审计、测试与实机行为为准，发行替换走完整打包与验收。旧 IL2CPP 项目 `LilithBridge.csproj`（net6）仅作为 `#if !MONO` 编译守卫保留，需要旧 BepInEx 6 interop 备份才能编译，**不用于新游戏发行**。
+构建产物位于：`artifacts\mono\LilithBridge.dll`（另有 PDB 与 9 个依赖 DLL；**不产出 `deps.json`**），并自动运行 `tools\mono-audit`。审计应满足：缺失 0、非公开字段引用 0、非公开方法/类型 19、`Il2CppInterop` 引用 0。本地重建的 DLL 不保证与发行 pin `3f8c282c…` 逐字节一致（编译器 MVID/源路径/工具链差异）；以审计、测试与实机行为为准，发行替换走完整打包与验收。旧 IL2CPP 项目 `LilithBridge.csproj`（net6）仅作为 `#if !MONO` 编译守卫保留，需要旧 BepInEx 6 interop 备份才能编译，**不用于新游戏发行**。
 
 > 两个容易搞错的点：
 > - `CorlibsDir` 是**编译引用**用的 2021.3.45 BCL；运行时 `BepInEx\unstripped_corlib` 的 4 个 DLL 是发行包固定的另一套组合（`System.dll` / `System.Core.dll` 实际来自 Unity 2022.3.14f1 BCL，`System.Net.Http.dll` / `Mono.Security.dll` 来自 2021.3.45 corlibs）。不要用 `CorlibsDir` 直接覆盖运行时 overlay；跨版本 BCL 的 provenance 与再分发许可仍未闭合，见 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
@@ -213,7 +220,7 @@ Copy-Item "artifacts\mono\LilithBridge.dll" "$pluginDir\LilithBridge.dll" -Force
 
 ```powershell
 gh issue create --repo gtxpz2021/LilithBridge `
-  --title "[Agent 排查报告] 简明描述问题现象与模块（v0.5.3-beta）" `
+  --title "[Agent 排查报告] 简明描述问题现象与模块（v0.5.4-beta）" `
   --body-file "./sanitized-issue-body.md"
 ```
 
@@ -222,7 +229,7 @@ gh issue create --repo gtxpz2021/LilithBridge `
 
 ````markdown
 ### 环境与版本
-- **LilithBridge 版本**：v0.5.3-beta (`c07095aa` / 或自编译基于 `<commit>`)，Mono 运行时（或旧 IL2CPP 用 v0.5.1-beta `3cc476c9`）
+- **LilithBridge 版本**：v0.5.4-beta (`3f8c282c` / 或自编译基于 `<commit>`)，Mono 运行时（或旧 IL2CPP 用 v0.5.1-beta `3cc476c9`）
 - **操作系统与硬件**：Windows 10/11 · CPU / GPU 型号（如涉及本地语音或语义召回）
 - **接入方式**：DeepSeek / ChatGPT OAuth / OpenAI / 自定义兼容端点（无需提供具体私有域名或 Key）
 

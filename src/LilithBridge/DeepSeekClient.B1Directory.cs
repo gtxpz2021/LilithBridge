@@ -29,7 +29,10 @@ internal sealed partial class DeepSeekClient
                 origin = i.Material.Origin, nature = i.Material.Nature, state = i.Material.State,
                 management = i.Management, read_status = i.Management == "withdrawn" ? "withdrawn_historical_only" : "available_historical_read",
                 body_kind = "directory_excerpt", text = i.Text, offset = 0, total_chars = i.Material.Text.Length,
-                read_with = new { mode = "read", source_refs = new[] { i.Material.Ref.Key }, offset = 0 }
+                read_with = request.RequestConfig.ReviewContextSlimSchema
+                    ? request.CanStartReviewRead ? (object)new { scope = "my_thoughts", @ref = i.Material.Ref.Key,
+                        question = "当时留下了什么，读到了哪些材料？" } : null
+                    : new { mode = "read", source_refs = new[] { i.Material.Ref.Key }, offset = 0 }
             }),
             next_locator = p.NextCursor.Length == 0 ? null : new { mode = "thought", thought_domain = "retained_b1",
                 history_scope = "focus", query = p.Query, history_cursor = p.NextCursor },

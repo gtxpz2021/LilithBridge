@@ -22,6 +22,7 @@ internal sealed partial class BridgeController
         var session = new CellSession(owner, _roomSandbox, stage, root,
             () => stage == _stageClient && root == DataPaths.Root() && _config.EmbodiedVerbsEnabled && _config.EmbodiedCodeEnabled)
         {
+            TrialLive = () => _config.LongTermMemoryEnabled && _config.MemoryDerivedWriteEnabled && ReferenceEquals(_memory,owner.ReviewStore),
             Sun = _windowLight, Bright=()=>WindowLight.Enabled(_config) && !_endingSession,
             DraftsEnabled = () => _config.SealedEncounterEnabled && ReferenceEquals(_memory, owner.ReviewStore)
                 && (!owner.IsAutonomousImpulse || _config.EmbodiedIdleLifeEnabled && _config.ProactiveScopedReadEnabled
@@ -37,6 +38,9 @@ internal sealed partial class BridgeController
         owner.LiveBeats = () => MomentFrame.BeatsEnabled(_config);
         owner.CellHandler = session.CallAsync;
         owner.UseMomentProgram = session.UseMomentProgram;
+        owner.LookOutside = session.WhileFree;
+        owner.PendingLook = session.Pending;
+        owner.Across = session.Across;
         if (owner.RequestConfig.EmbodiedRoomEnabled && _roomSandbox != null)
         {
             owner.ComposePage = session.Place;
@@ -96,6 +100,7 @@ internal sealed partial class CellSession
             catch { return false; }
         };
         owner.PaperInLight = () => _files.OnSill;
+        owner.NewTrials = NoticeTrials;
         owner.WorkInbox = () =>
         {
             try { return Available ? _files.InboxView() : null; }
@@ -163,7 +168,7 @@ internal sealed partial class CellSession
     private bool Allowed(string text) => _owner.ReviewStore?.IsMentionTextAllowed(text) == true;
     private bool StillReadable(Run run) => (!run.UsesMix || _owner.AvailableMix != null)
         && Allowed(run.Origin.Code) && Allowed(run.Origin.Note)
-        && run.Origin.Sources.All(s => Allowed(s.Input)) && CellModule.Valid(run.Origin.Modules, Allowed)
+        && run.Origin.Sources.All(s => Allowed(s.Input) && FilmSourceAllowed(s.Input)) && CellModule.Valid(run.Origin.Modules, Allowed)
         && run.Origin.Study?.Permitted(Allowed) != false
         && (run.Png != null || Allowed(run.Result.Body)) && Allowed(run.Result.Log);
 
@@ -172,6 +177,8 @@ internal sealed partial class CellSession
         && (_owner.ReadingKeys.Length == 0 || _owner.ReviewSupplyPermitted());
     private CellInput? Resolve(string key)
     {
+        if (key == "#here" && _owner.Near) return Surface();
+        if (_films.TryGetValue(key, out var film)) return CanUseFilm(film) ? film.Data : null;
         if (_indexes.TryGetValue(key, out var page)) return Allowed(page.Text) ? page : null;
         if(key==Sunprint.Key)return FromWindow();
         if(key==MixContour.Key)return _owner.AvailableMix;
@@ -215,8 +222,26 @@ internal sealed partial class CellSession
             var picture = _onEasel;
             _onEasel = null;
             if (!Available) return Fail("permissions");
+            if (call.Action is "pass" or "retire") return (GiveTrial(call), null);
+            if (call.Action == "read" && call.Command == "#trials") return (SeeTrials(), null);
+            if (call.Action == "read" && TrialKey(call.Command)) return Read(call.Command,call.Offset,true);
+            if (call.Action == "run" && (call.Imports.Any(TrialKey) || TrialKey(call.Against)) &&
+                call.Imports.Concat(new[] {call.Against}).Any(k => TrialKey(k) && _files.GetOffer(k)?.Recipient == "self_once"))
+                return Fail("run_single_use_directly");
             if (call.AsPage.Length > 0 && (!_owner.CanSavePage || _owner.RoomBudgetSpent))
                 return Fail("room_unavailable");
+            if (call.Action is "look" or "unwatch" or "arrange" || call.Watch)
+            {
+                if (!_owner.Near) return Fail("not_available");
+                if (call.Action == "arrange") return (Arrange(call),null);
+                if (call.Action == "unwatch") return (StopWatching(), null);
+                if (call.Action == "look") return (Gather(call.Inputs), null);
+            }
+            if(call.Action=="proof")
+            {
+                reading?.Dispose();
+                return await TryLight(call,token).ConfigureAwait(false);
+            }
             if(call.Action is "sun" or "develop" || call.Action=="read" && call.Command==Sunprint.Key)
             {
                 reading?.Dispose();
@@ -237,11 +262,26 @@ internal sealed partial class CellSession
                         && nearby.All(m => Allowed(m.command) && Allowed(m.note)))
                         page = page with { by_purpose = nearby };
                 }
+                if (page.by_words is { } partial)
+                {
+                    var visible = partial.Where(m => Allowed(m.command) && Allowed(m.note)
+                        && !(page.by_purpose?.Any(p => p.command == m.command) ?? false)).ToArray();
+                    page = page with { by_words = visible.Length == 0 ? null : visible };
+                }
                 string key = "#index" + (_indexes.Count + 1);
                 // A directory page in hand is metadata at the time of the read.
                 // It never grants access to any file, program, or former input.
                 _indexes.Add(key, new(key, ReviewContext.Serialize(page)));
-                return (ReviewContext.Serialize(_files.Index(_owner, Results, page, key)), null);
+                var receipt = ReviewContext.Serialize(_files.Index(_owner, Results, page, key));
+                return (WithTrials(_owner.Near ? CrossFromList(receipt, page) : receipt), null);
+            }
+            if (call.Action=="read" && !call.Source && call.Offset==null && call.Query.Length==0 &&
+                RoomNote(call.Command) && _owner.UnifiedRoomHandler is { } inspect)
+            {
+                reading?.Dispose();
+                _owner.RoomCallsThisTurn++;
+                PrivateLineSourceGuard.ObserveRoomRead(_owner,call.Command);
+                return await inspect(new LilithRoomToolArgs("inspect",call.Command,"","",""),token).ConfigureAwait(false);
             }
             if (call.Action == "read") _owner.ReadListedPage(_room,call.Command);
             // A data view named like a command still denotes a read. No
@@ -251,6 +291,15 @@ internal sealed partial class CellSession
             if (call.Action == "read" || view && call.Action == "run" && call.Inputs.Length == 0
                 && call.Args == null && call.Imports.Length == 0 && call.Examples.Length == 0 && call.Against.Length == 0 && call.SaveAs.Length == 0 && call.Output.Length == 0 && call.SetAside.Length == 0 && call.Edits.Length == 0)
             {
+                if (call.Command == "#world" && Allowed("#world"))
+                    return (ReviewContext.Serialize(new {
+                        status="read", id="#world",
+                        use="run 的 imports 填 [\"#world\"]。const world=await use[0](); const w=world(初态,演变,看见,比较); 都在你的程序里推演，不碰外界。world.toString() 是能放进自制网页的完整函数。",
+                        rules="演变(状态副本,动作,谁) 同步返回下一状态，做不到返回 null。看见(状态,谁) 和比较(状态,谁) 各返回一层键值，值用数字、文字或真假。比较默认用看见，看见默认用状态。",
+                        actions="w.view(谁) 看当下。preview(谁,动作) 试算，act(谁,动作) 落实。时间也能作为一方行动。offer(谁) 取一张票，票.view 是当时所见。answer(票,动作) 接手，省略动作就交还。cancel() 收回。期间局面推进会使旧票失效。",
+                        feedback="w.check(谁) 对照这方上次行动的事实 facts 和可见效果 effect。各有当时改的键 changed、其中现在同值的 still、与当时不同的 later、中途变过又复原的 back、当时值 after 和现值 now。可见未必被注意，后来变化未必由你造成。restore(状态) 另起一版，清票和对照。",
+                        example="const make=await use[0]();const w=make({n:0},(s,d)=>({n:s.n+d}),s=>({响:s.n>1}),s=>s);w.act('我',1);w.act('风',1);return w.check('我');"
+                    }),null);
                 if (call.Query.Length > 0) return FindText(call.Command, call.Query, call.Offset ?? 0);
                 var (receipt, original) = Read(call.Command, call.Offset, call.Source);
                 if (original is not { Kind: "workbench_file", Width: <= 1600, Height: <= 1600 }
@@ -359,6 +408,15 @@ internal sealed partial class CellSession
                 for (int i = 0; i < modules.Length; i++)
                 {
                     var key = call.Imports[i];
+                    if (key == "#world")
+                    {
+                        // Static library in the same worker and subject to the
+                        // same module checks, snapshot and replay as user code.
+                        var library = BridgeController.EmbeddedPage("Interaction");
+                        if (library.Length == 0) return Fail("import_unavailable");
+                        modules[i] = new CellModule(key, library + "\nreturn interaction;");
+                        continue;
+                    }
                     var part = ProgramFor(key);
                     if (part == null || !Allowed(key) || !Allowed(part.Code))
                         return (ReviewContext.Serialize(new { status = "not_executed", reason = "import_unavailable", index = i }), null);
@@ -380,7 +438,7 @@ internal sealed partial class CellSession
             using var returned = _owner.ReviewStore?.ForWorkIn(_owner);
             if (!Available || usesMix && _owner.AvailableMix == null || !_owner.ReviewSupplyPermitted() || !Allowed(code) || !CellModule.Valid(modules, Allowed)
                 || selected.Any(f => !Allowed(f.Name) || !Allowed(f.Text)) || !Allowed(result.Log) || (result.Kind != "png" && !Allowed(result.Body))) return Fail("withdrawn");
-            if (privatePrograms?.Any(recipe => !CanReadEdition(recipe)) == true) return Fail("withdrawn");
+            if (privatePrograms?.Any(recipe => !CanReadEdition(recipe)) == true || !call.Inputs.All(FilmSourceAllowed)) return Fail("withdrawn");
             if (call.Command == KeptReading.Alias && (_owner.ReadingAtHand?.Resolve(_owner) == null
                 || call.Inputs.Contains(KeptReading.Page) && _owner.ProgramPage() == null))
                 return Fail("reading_withdrawn");
@@ -401,6 +459,8 @@ internal sealed partial class CellSession
                     js = selected.Count == 0 ? null : "files[0].text 对应 inputs 的第一项，每次独立运行。",
                     practice = study?.Page, saved = false, delivered = false }), null);
             }
+            if (TrialKey(call.Command) && (!TrialsEnabled || prior == null || !_files.TriedBySelf(call.Command,ProgramHash(prior))))
+                return Fail("trial_changed");
             string id = "#r" + (_runs.Count + 1);
             var origin = new CellOrigin(code, call.Note, selected.Select((file, i) => new CellSource(SourceKey(call, i), file.InputStamp)).ToArray(),
                 call.Args is { } parameters ? PersonaSourceDiagnostics.ComputeSha256Hex(ReviewContext.Serialize(parameters)) : "",
@@ -487,6 +547,9 @@ internal sealed partial class CellSession
         string? listening = null;
         if (call.Listen && !token.IsCancellationRequested)
             try { listening=SaveMomentChoice(call,run,saved); } catch (Exception error) { errors.Add("listen:"+error.GetType().Name); }
+        string? watching = null;
+        if (call.Watch && !token.IsCancellationRequested)
+            try { watching = Watch(origin, saved ?? call.Command); } catch (Exception ex) { errors.Add("watch:"+ex.GetType().Name); }
         bool movements = origin.Sources.Any(s=>s.Input==MomentFrame.Key);
         bool words = origin.Sources.Any(s=>s.Input=="#input");
         string methodName=saved ?? call.Command;
@@ -503,7 +566,12 @@ internal sealed partial class CellSession
         string? body = run.Png == null ? run.Result.Body : null;
         var vision = first ? run.Overview ?? ToSee(run) : null;
         var preview = first && body != null ? CellPreview.Of(body) : null;
-        return (ReviewContext.Serialize(new
+        // A run that also shelves a copy still hands this result_ref back.
+        // The same result can go straight to keep, without another preview.
+        string? order = preview is { Window: null } && run.Result.Kind == "text"
+            && call.AsPage.Length == 0 && !_owner.PageResults.Contains(run.Id)
+            ? _owner.RowOrderNote(preview.Text) : null;
+        var receipt = ReviewContext.Serialize(new
         {
             status = first ? "returned" : "previous_result", kind = run.Result.Kind, result_ref = run.Id,
             work_in_hand = first && !_owner.PageResults.Contains(run.Id) ? WorkInHand(origin) : null,
@@ -520,7 +588,7 @@ internal sealed partial class CellSession
                     + (_owner.Future == null ? "可在 leave_for_later 用 reading_ref 留给一个话题。不会自动运行。"
                         : "可在 revise 时用这次的 reading_ref 重选。不选不会沿用。"),
             imports = origin.Modules?.Select(m => m.Reference),
-            transfer = first ? "尚未交出。交文件可用 keep + result_ref + output。另存自己的底稿用 set_aside。" : null,
+            transfer = first ? "尚未交出。" + order + "交文件用 action=keep、result_ref 和 output。另存自己的底稿用 set_aside。" : null,
             file_ref = fileRef, origin_linked = linked,
             晒印 = origin.Code==PrintBlue ? "这张照片只留拍下的那一刻。sun 能看窗边现在的纸。" : null,
             draft_source = _owner.DraftResults.ContainsKey(run.Id) ? run.Id : null,
@@ -528,11 +596,18 @@ internal sealed partial class CellSession
             page = _owner.CanSavePage && !_owner.RoomBudgetSpent && _owner.PageResults.Contains(run.Id) ? "lilith_room compose 用 result_ref 和 title 私下存成独立页。" : null,
             compare = run.Compared, earlier_on_same_input = first ? run.Pair : null,
             practice = first ? run.LiveStudy : null, samples_kept = first ? run.StudyKept : null, errors
-        }), vision);
+        });
+        if (watching != null && System.Text.Json.Nodes.JsonNode.Parse(receipt) is System.Text.Json.Nodes.JsonObject info)
+        {
+            info["watching"]=watching;
+            receipt=info.ToJsonString(ReviewContext.Json);
+        }
+        return (receipt,vision);
     }
 
     private CellOrigin? ProgramFor(string key)
     {
+        if (TrialKey(key)) return TrialsEnabled ? _files.GetOffer(key)?.Runnable : null;
         if (key == KeptReading.Alias) return _owner.ReadingAtHand?.Resolve(_owner);
         if (_owner.HasHeldEdition(key)) return FindDraftProgram(key);
         if (_runs.TryGetValue(key, out var loaded)) return StillReadable(loaded) ? _files.WithSamples(loaded.Origin) : null;
@@ -592,6 +667,11 @@ internal sealed partial class CellSession
         var file = Resolve(key);
         if (file != null && Allowed(file.Name) && Allowed(file.Text))
         {
+            if (offset == null && _films.TryGetValue(key, out var film))
+                return (ReviewContext.Serialize(new {
+                    status = "read", id = key, 试晒秒 = film.Seconds, 不同格数 = film.Changes, B色阶数 = film.Distinct,
+                    用法 = "run 把这个 id 放进 inputs。JSON.parse(files[0].text).frames[i] 里 s 为秒，a、b 是两张全纸的 120×75 个色阶。"
+                }), null);
             bool shelf = key.StartsWith("shelf/", StringComparison.Ordinal);
             var origin = shelf || key.StartsWith("out/", StringComparison.Ordinal) || file.DeliveredDigest != null
                 || key.StartsWith("creations/", StringComparison.OrdinalIgnoreCase)

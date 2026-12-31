@@ -21,22 +21,32 @@ internal sealed class OpenAIProtocolException : Exception
 // native tools, reply validation and memory. No server conversation is created.
 internal static class OpenAIProtocol
 {
-    internal static readonly string[] Presets = { "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra" };
-    internal static string[] Efforts(string model) => model switch
+    internal static readonly string[] Presets = {
+        "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
+        "gpt-6-astra", "gpt-6-luna", "gpt-6-sol"
+    };
+    internal static string[] Efforts(string model, bool chatGPT = false) => model switch
     {
+        // Plan and API-key capabilities are independent. Keep the existing plan
+        // default available so an upgrade never opts a player into a fixed level.
+        "gpt-6.3-astra" when chatGPT => new[] { "low", "medium", "high", "xhigh", "api_default" },
+        "gpt-6.3-astra" => new[] { "low", "medium", "high", "xhigh", "max", "api_default" },
         "gpt-6.1-terra" => new[] { "none", "low", "medium", "high", "xhigh", "max" },
         "gpt-6.1-sol" or "gpt-6-astra" => new[] { "low", "medium", "high", "xhigh", "max" },
         _ => new[] { "api_default" } // /models does not publish parameter capabilities.
     };
     internal static bool ValidModel(string model) => model.Length is > 0 and <= 128
         && model.All(c => c <= 127 && (char.IsLetterOrDigit(c) || "-_.:".Contains(c)));
-    internal static string NormalizeEffort(string model, string? effort) =>
-        Efforts(model).Contains(effort) ? effort! : Efforts(model).Contains("low") ? "low" : "api_default";
+    internal static string NormalizeEffort(string model, string? effort, bool chatGPT = false)
+    {
+        var choices = Efforts(model, chatGPT);
+        return choices.Contains(effort) ? effort! : choices.Contains("api_default") ? "api_default" : "low";
+    }
 
     internal static string BuildRequest(BridgeConfig config, string chatJson, string kind)
     {
         var profile=OpenAITaskPolicy.Capture(config,kind);
-        if (!ValidModel(profile.Model) || !Efforts(profile.Model).Contains(profile.Effort))
+        if (!ValidModel(profile.Model) || !Efforts(profile.Model, config.UsesChatGPT).Contains(profile.Effort))
             throw new ArgumentException("Unsupported model/effort combination");
         var chat = JsonNode.Parse(chatJson)!.AsObject();
         var input = new JsonArray();
@@ -115,6 +125,7 @@ internal static class OpenAIProtocol
     internal static async Task<string> ReadResponseAsync(HttpResponseMessage response, CancellationToken token,
         ApiResult? envelope=null,RequestWaitStatus? wait=null,Func<long>? elapsed=null,bool requireStreamCompletion=false,OpenAIPublicItemStream? publicStream=null)
     {
+        if (envelope != null) envelope.Response.OpenAICache = null;
         string media=CaptureResponseHeaders(response,envelope);
         using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8, true, 4096, false);
@@ -220,7 +231,7 @@ internal static class OpenAIProtocol
         if(bytes>16*1024*1024)throw new OpenAIProtocolException("openai_response_limit","OpenAI 响应超过本地大小限制");
     }
 
-    private static string? Event(string data,ApiResult? envelope,RequestWaitStatus? wait,Func<long>? elapsed,OpenAIPublicItemStream? publicStream=null)
+    internal static string? Event(string data,ApiResult? envelope,RequestWaitStatus? wait,Func<long>? elapsed,OpenAIPublicItemStream? publicStream=null)
     {
         if (data == "[DONE]") return null;
         using var doc = JsonDocument.Parse(data);
@@ -231,14 +242,17 @@ internal static class OpenAIProtocol
         if(type=="response.output_text.delta")
         {
             int chars=doc.RootElement.GetProperty("delta").GetString()?.Length??0;
-            if(d!=null){d.FirstTextDeltaMs??=now;d.TextDeltaChars+=chars;}
+            if(d!=null){if(chars>0||d.ResponseBodyFormat!="websocket")d.FirstTextDeltaMs??=now;d.TextDeltaChars+=chars;}
             wait?.ReportStream("text",d?.TextDeltaChars??chars);
         }
         else if(type=="response.function_call_arguments.delta")wait?.ReportStream("tool",d?.TextDeltaChars??0);
         else if(type is "response.created" or "response.in_progress")wait?.ReportStream("waiting",0);
-        if(type is "response.completed" or "response.incomplete" or "response.failed" or "error")
+        if(type is "response.completed" or "response.incomplete" or "response.failed" or "error"
+            || (type=="response.cancelled" && d?.ResponseBodyFormat=="websocket"))
         {
             if(d!=null){d.TerminalEvent=type;d.BodyComplete=true;d.BodyCompleteMs=now;}
+            if (type == "response.completed" && d?.ResponseBodyFormat == "websocket" && envelope != null)
+                DeliveryTailTiming.Begin(envelope);
             if(doc.RootElement.TryGetProperty("response",out var terminal) && terminal.ValueKind==JsonValueKind.Object)
                 CaptureMetadata(terminal,envelope);
             else if(doc.RootElement.TryGetProperty("error",out var nested) && nested.ValueKind==JsonValueKind.Object)
@@ -249,6 +263,18 @@ internal static class OpenAIProtocol
         {
             var response=doc.RootElement.GetProperty("response");
             string raw=response.GetRawText();
+            // CaptureMetadata already observed the original terminal. A malformed
+            // optional usage container must not veto a complete WS response.
+            if (d?.ResponseBodyFormat == "websocket" && response.TryGetProperty("usage", out var usage)
+                && (usage.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null)
+                    || usage.ValueKind == JsonValueKind.Object && usage.TryGetProperty("input_tokens_details", out var details)
+                        && details.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null)))
+            {
+                var copy = JsonNode.Parse(raw)!.AsObject();
+                if (copy["usage"] is JsonObject counts) counts.Remove("input_tokens_details");
+                else copy.Remove("usage");
+                raw = copy.ToJsonString();
+            }
             string? early=publicStream?.ValidateTerminal(response);
             if(publicStream==null)return NormalizeResponse(raw);
             _=NormalizeResponse(raw); // Validate every output/tool/refusal before terminal-only queueing.
@@ -259,6 +285,8 @@ internal static class OpenAIProtocol
         if (type == "response.incomplete") throw new OpenAIProtocolException("openai_incomplete",
             d?.IncompleteReason=="max_output_tokens"?"OpenAI 输出预算已用尽，未交付不完整回复；可降低思考强度或提高预算"
             :d?.IncompleteReason=="content_filter"?"OpenAI 响应因内容限制未完成":"OpenAI 响应不完整，未交付部分正文；原因已记入诊断");
+        if (type=="response.cancelled" && d?.ResponseBodyFormat=="websocket")
+            throw new OpenAIProtocolException("ws_cancelled","ChatGPT 已取消本次响应，未交付不完整回复。");
         if (type is "response.failed" or "error")
         {
             if (d?.ApiErrorCode is "subscription_sharing_usage_limit_exceeded" or "subscription_sharing_usage_unavailable")
@@ -272,10 +300,76 @@ internal static class OpenAIProtocol
     }
 
     private static int Number(JsonElement root,string name)=>root.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.Number&&value.TryGetInt32(out int n)?n:0;
+    // Read once from the Responses envelope, before normalization. Never copy a
+    // JsonElement, response ID or arbitrary provider string into this observation.
+    private static object CacheObservation(JsonElement response)
+    {
+        var invalid = new List<string>();
+        JsonElement Field(JsonElement parent, string key, JsonValueKind expected)
+        {
+            if (parent.ValueKind != JsonValueKind.Object || !parent.TryGetProperty(key, out var value)
+                || value.ValueKind == JsonValueKind.Null) return default;
+            if (value.ValueKind == expected) return value;
+            invalid.Add(key);
+            return default;
+        }
+        int? Count(JsonElement parent, string key)
+        {
+            var value = Field(parent, key, JsonValueKind.Number);
+            if (value.ValueKind == JsonValueKind.Undefined) return null;
+            if (value.TryGetInt32(out int n) && n >= 0) return n;
+            invalid.Add(key);
+            return null;
+        }
+        string? Label(JsonElement parent, string key, params string[] allowed)
+        {
+            var value = Field(parent, key, JsonValueKind.String);
+            if (value.ValueKind == JsonValueKind.Undefined) return null;
+            foreach (var choice in allowed) if (value.ValueEquals(choice)) return choice;
+            return "other";
+        }
+
+        var usage = Field(response, "usage", JsonValueKind.Object);
+        var input = Field(usage, "input_tokens_details", JsonValueKind.Object);
+        var ttl = Field(input, "cache_write_tokens_details", JsonValueKind.Object);
+        var diag = Field(response, "prompt_cache_diagnostics", JsonValueKind.Object);
+        int? total = Count(usage, "input_tokens"), read = Count(input, "cached_tokens");
+        int? write = Count(input, "cache_write_tokens");
+        int? shortWrite = Count(ttl, "ttl_30m_tokens"), longWrite = Count(ttl, "ttl_12h_tokens");
+
+        // Check lower bounds even for partial reports. Never infer a missing
+        // count, add a subtotal to its parts, or include diagnostic estimates.
+        long parts = (long)(shortWrite ?? 0) + (longWrite ?? 0);
+        var conflicts = new List<string>();
+        if (write.HasValue && (parts > write || shortWrite.HasValue && longWrite.HasValue && parts != write))
+            conflicts.Add("write_breakdown");
+        if (total.HasValue && (read ?? 0) + Math.Max(write ?? 0, parts) > total)
+            conflicts.Add("input_limit");
+
+        return new {
+            input_tokens = total, cached_tokens = read, cache_write_tokens = write,
+            cache_write_tokens_details = new { ttl_30m_tokens = shortWrite, ttl_12h_tokens = longWrite },
+            output_tokens = Count(usage, "output_tokens"),
+            reasoning_tokens = Count(Field(usage, "output_tokens_details", JsonValueKind.Object), "reasoning_tokens"),
+            service_tier = Label(response, "service_tier", "auto", "default", "flex", "scale", "priority", "fast"),
+            prompt_cache_diagnostics = diag.ValueKind != JsonValueKind.Object ? null : new {
+                type = Label(diag, "type", "cache_hit", "cache_miss", "comparison_response_not_found", "unavailable"),
+                reason = Label(diag, "reason", "model_changed", "prompt_cache_key_changed", "service_tier_changed",
+                    "tools_changed", "text_format_changed", "reasoning_effort_changed", "verbosity_changed",
+                    "context_compacted", "input_changed"),
+                comparison_reusable_tokens = Count(diag, "comparison_reusable_tokens"),
+                cache_missed_tokens = Count(diag, "cache_missed_tokens")
+            },
+            invalid_fields = invalid, conflicts
+        };
+    }
+
     private static void CaptureMetadata(JsonElement response,ApiResult? envelope)
     {
         if(envelope==null)return;
         var d=envelope.Response;
+        try { d.OpenAICache = CacheObservation(response); }
+        catch { d.OpenAICache = null; } // Optional telemetry cannot reject a reply.
         if(response.TryGetProperty("id",out var id)&&id.ValueKind==JsonValueKind.String)d.ResponseId=SafeId(id.GetString());
         if(response.TryGetProperty("model",out var model)&&model.ValueKind==JsonValueKind.String)d.ResponseModel=SafeId(model.GetString());
         if(response.TryGetProperty("incomplete_details",out var incomplete)&&incomplete.ValueKind==JsonValueKind.Object

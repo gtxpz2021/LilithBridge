@@ -1,5 +1,7 @@
 # 一次无 Key 网络自检
 
+[安装网络清单](INSTALL-CHAIN.zh-CN.md) · [遇到中断怎样继续](NORMAL-USE.zh-CN.md#recovery)
+
 如果安装或下载依赖未完成，可直接对单文件安装器释放后的缓存目录（或解压后的 `installer-*.zip` 目录）运行 `setup\LilithBridge-Installer.exe --network-diagnostic`。窗口会自动完成三步排查：
 
 1. 读取官方 LilithBridge Release 信息。

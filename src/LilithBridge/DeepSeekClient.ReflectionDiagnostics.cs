@@ -7,7 +7,7 @@ namespace LilithBridge;
 
 internal sealed partial class DeepSeekClient
 {
-    // Parse the complete response, then validate proposal shape atomically.
+    // Require one complete response, then check each proposal as an indivisible unit.
     // Provenance, persistence and pending consumption remain caller-owned.
     internal async Task<ReflectionLocalOutcome> RunReflectionOutcomeAsync(
         BridgeConfig config, string source, CancellationToken cancellationToken,
@@ -41,81 +41,15 @@ internal sealed partial class DeepSeekClient
             if (string.IsNullOrWhiteSpace(text)) return Finish();
             contentChars = text.Length;
             publicContent = text;
-            stage = "strip_fence";
-            text = StripJsonFences(text).Trim();
+            stage = "root";
             parserInput = text;
             normalizedChars = text.Length;
-            if (text.Length == 0) { code = "empty_after_fence"; return Finish(); }
-            stage = "root";
-            if (!text.StartsWith('{')) { code = "non_object_prefix"; return Finish(); }
-            using JsonDocument doc = JsonDocument.Parse(text);
+            using JsonDocument doc = ReflectionInput.Parse(text, out var form);
+            if (form != "direct") VisitDiagnostics.Emit("ordinary","form_" + form);
             stage = "shape";
-            string? shapeFailure = ReflectionResponseShape.RejectCode(doc.RootElement);
+            var result = new ReflectionResult { SelectionSnapshot = envelope.SelectionSnapshot };
+            string? shapeFailure = ReflectionResponseShape.Read(doc.RootElement, result);
             if (shapeFailure != null) { code = shapeFailure; return Finish(); }
-            var result = new ReflectionResult { SelectionSnapshot = envelope.SelectionSnapshot,
-                DeferOrdinary = doc.RootElement.TryGetProperty("defer_ordinary", out var defer) && defer.GetBoolean() };
-            stage = "note";
-            if (doc.RootElement.TryGetProperty("note", out JsonElement note) && note.ValueKind == JsonValueKind.Object)
-            {
-                var proposal = new ReflectionNoteProposal();
-                if (note.TryGetProperty("text",out JsonElement noteText) && noteText.ValueKind == JsonValueKind.String)
-                    proposal.Text = MemoryStore.Clean(noteText.GetString());
-                if (note.TryGetProperty("revises",out JsonElement revises) && revises.ValueKind == JsonValueKind.String)
-                    proposal.Revises = revises.GetString() ?? "";
-                if (note.TryGetProperty("source_event_ids",out JsonElement ids) && ids.ValueKind == JsonValueKind.Array)
-                    proposal.SourceEventIds = ids.EnumerateArray().Where(id => id.ValueKind == JsonValueKind.String)
-                        .Select(id => id.GetString() ?? "").ToArray();
-                if (note.TryGetProperty("source_day_ids",out JsonElement dayIds) && dayIds.ValueKind == JsonValueKind.Array)
-                    proposal.SourceDayIds = dayIds.EnumerateArray().Where(id => id.ValueKind == JsonValueKind.String)
-                        .Select(id => id.GetString() ?? "").ToArray();
-                if (note.TryGetProperty("settles",out JsonElement settles) && settles.ValueKind == JsonValueKind.String)
-                    proposal.Settles = settles.GetString() ?? "";
-                if (note.TryGetProperty("settle_reason",out JsonElement settleReason) && settleReason.ValueKind == JsonValueKind.String)
-                    proposal.SettleReason = MemoryStore.Clean(settleReason.GetString());
-                result.Note = proposal;
-            }
-            stage = "lesson";
-            if (doc.RootElement.TryGetProperty("lesson", out JsonElement lesson)
-                && lesson.ValueKind == JsonValueKind.Object)
-            {
-                var proposal = new ReflectionLessonProposal();
-                if (lesson.TryGetProperty("text", out JsonElement lessonText)
-                    && lessonText.ValueKind == JsonValueKind.String)
-                    proposal.Text = MemoryStore.Clean(lessonText.GetString());
-                if (lesson.TryGetProperty("revises", out JsonElement lessonRevises)
-                    && lessonRevises.ValueKind == JsonValueKind.String)
-                    proposal.Revises = lessonRevises.GetString() ?? "";
-                if (lesson.TryGetProperty("settles", out JsonElement lessonSettles)
-                    && lessonSettles.ValueKind == JsonValueKind.String)
-                    proposal.Settles = lessonSettles.GetString() ?? "";
-                if (lesson.TryGetProperty("settle_reason", out JsonElement lessonSettleReason)
-                    && lessonSettleReason.ValueKind == JsonValueKind.String)
-                    proposal.SettleReason = MemoryStore.Clean(lessonSettleReason.GetString());
-                if (lesson.TryGetProperty("source_note_ids", out JsonElement lessonIds)
-                    && lessonIds.ValueKind == JsonValueKind.Array)
-                    proposal.SourceNoteIds = lessonIds.EnumerateArray()
-                        .Where(id => id.ValueKind == JsonValueKind.String)
-                        .Select(id => id.GetString() ?? "").ToArray();
-                result.Lesson = proposal;
-            }
-            stage = "relationship";
-            if (doc.RootElement.TryGetProperty("relationship", out JsonElement relationship)
-                && relationship.ValueKind == JsonValueKind.Object)
-            {
-                var proposal = new RelationshipReadingProposal();
-                if (relationship.TryGetProperty("text", out JsonElement readingText)
-                    && readingText.ValueKind == JsonValueKind.String)
-                    proposal.Text = MemoryStore.Clean(readingText.GetString());
-                if (relationship.TryGetProperty("revises", out JsonElement readingRevises)
-                    && readingRevises.ValueKind == JsonValueKind.String)
-                    proposal.Revises = readingRevises.GetString() ?? "";
-                if (relationship.TryGetProperty("source_note_ids", out JsonElement readingIds)
-                    && readingIds.ValueKind == JsonValueKind.Array)
-                    proposal.SourceNoteIds = readingIds.EnumerateArray()
-                        .Where(id => id.ValueKind == JsonValueKind.String)
-                        .Select(id => id.GetString() ?? "").ToArray();
-                result.Relationship = proposal;
-            }
             stage = "summary";
             if (doc.RootElement.TryGetProperty("reflection", out JsonElement reflection)
                 && reflection.ValueKind == JsonValueKind.String)
@@ -128,7 +62,8 @@ internal sealed partial class DeepSeekClient
             if (doc.RootElement.TryGetProperty("memories", out JsonElement memories)
                 && memories.ValueKind == JsonValueKind.Array)
                 ReadMemoryPatchArray(memories, result.Patches);
-            code = result.Note == null && result.Lesson == null && result.Relationship == null
+            code = result.Rejected != RejectedReflectionPart.None ? "parsed_partial"
+                : result.Note == null && result.Lesson == null && result.Relationship == null
                 ? "parsed_empty" : "parsed_proposal";
             stage = "complete";
             return Finish(result);
@@ -171,6 +106,7 @@ internal sealed partial class DeepSeekClient
     {
         try
         {
+            VisitDiagnostics.Emit("parse",code);
             bool dispatched = envelope?.Response.HttpSendStartedMs != null;
             NativeEventLog.Trace("memory.reflection.parse", "mod", "system", "reflection result classified",
                 JsonSerializer.Serialize(new

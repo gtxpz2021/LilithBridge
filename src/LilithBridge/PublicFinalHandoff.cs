@@ -8,7 +8,7 @@ internal static class PublicFinalHandoff
     internal static bool Prepare(ApiResult reply,string text,ReplyDeliveryRecord delivery)
     {
         var draft=reply.FinalPublicDraft;
-        if(draft?.Selected!=true)return true;
+        if(draft?.Selected!=true) { BubbleTrial.Prepare(reply,text,delivery); return true; }
         // Provider terminal reconciliation has already allowed changes to its
         // unsubmitted tail in PublicFinalDraft.Seal. At this later local/UI
         // boundary the complete projected body must still match that terminal.

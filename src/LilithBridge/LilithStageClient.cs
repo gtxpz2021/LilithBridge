@@ -25,6 +25,8 @@ internal sealed record StageRenderResult(
     public string LoadedBytesSha256 { get; init; } = "";
     internal string SharedSession { get; init; } = "";
     internal bool PlayEnabled { get; init; }
+    internal int ViewportWidth { get; init; }
+    internal int ViewportHeight { get; init; }
 }
 
 internal sealed record StageTrialResult(
@@ -577,6 +579,9 @@ internal sealed partial class LilithStageClient : IDisposable
             string reason = Str(root, "reason", "");
             string loadedSha = Str(root, "loaded_bytes_sha256", "");
             string[] jsErrors = StrArray(root, "js_errors");
+            // The public host can shrink the content area to the monitor work area.
+            int actualW = Int(root, "width", 0), actualH = Int(root, "height", 0);
+            if (!LilithRoomSandbox.ValidViewport(actualW, actualH)) actualW = actualH = 0;
             bool captured = Bool(root, "preview_captured");
             VisionImage? previewImg = null;
             if (captured && root.TryGetProperty("preview_png_base64", out JsonElement b64El) && b64El.ValueKind == JsonValueKind.String)
@@ -587,8 +592,8 @@ internal sealed partial class LilithStageClient : IDisposable
                     previewImg = new VisionImage
                     {
                         DataUrl = "data:image/png;base64," + b64,
-                        Width = clampedW,
-                        Height = clampedH,
+                        Width = actualW > 0 ? actualW : clampedW,
+                        Height = actualH > 0 ? actualH : clampedH,
                         CapturedAt = DateTimeOffset.UtcNow,
                         CaptureOutcome = "stage_preview"
                     };
@@ -599,6 +604,8 @@ internal sealed partial class LilithStageClient : IDisposable
             {
                 SharedSession = Str(root, "shared_session", ""),
                 PlayEnabled = Bool(root, "play_enabled"),
+                ViewportWidth = actualW,
+                ViewportHeight = actualH,
                 LoadedBytesSha256 = loadedSha
             };
         }

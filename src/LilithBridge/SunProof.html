@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="lilith-stage-size" content="880x756">
+<title>把这一秒留在纸上</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#183c57;--faint:#566f77;--sun:#ad481d;--paper:#fbf7e9;--hair:#b9c6bf}
+body{margin:0;background:#eee9db;color:var(--ink);font:14px/1.55 "Microsoft YaHei",system-ui,sans-serif}
+main{max-width:1120px;margin:0 auto;padding:clamp(12px,2vw,26px)}
+header,nav,.time,.credit,.labels{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.credit,.labels{justify-content:space-between}
+header{margin-bottom:12px}
+h1{font:700 clamp(23px,3vw,32px)/1.2 Georgia,"SimSun",serif;letter-spacing:.04em;margin:0}
+header small{font-size:12px;color:var(--faint)}
+.sun{display:inline-block;width:18px;height:18px;border-radius:100%;background:#e79c39;margin-right:9px;vertical-align:2px;box-shadow:0 0 0 3px #eee9db,0 0 0 4px #cf8d35}
+button{background:transparent;color:inherit;border:1px solid #a0b0ab;padding:6px 12px;line-height:1.45;font:inherit;border-radius:6px;cursor:pointer}
+button:hover:enabled{background:#fff8e4}
+button:focus-visible,canvas:focus-visible,input:focus-visible{outline:3px solid #db7328;outline-offset:3px}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true],button[aria-pressed=true]:hover{background:var(--ink);color:white;border-color:var(--ink)}
+button#freeze[aria-pressed=true]{background:var(--sun);border-color:var(--sun)}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 194px;gap:16px;align-items:start}
+.sheet{background:var(--paper);padding:clamp(9px,1.7vw,20px);box-shadow:0 7px 18px #4e493124}
+canvas{display:block;width:100%;cursor:crosshair;touch-action:none;aspect-ratio:120/75}
+.labels{padding-top:10px;color:var(--faint);font-size:12px}
+#point{font-variant-numeric:tabular-nums;color:var(--ink);font-weight:600}
+#loupe{aspect-ratio:1;width:100%;cursor:default;image-rendering:pixelated;border:5px solid var(--paper)}
+aside{display:grid;gap:9px}
+aside b{font-weight:600}
+.coordinate{border-top:1px solid var(--hair);padding-top:9px}
+aside p,footer{margin:0;font-size:12px;color:#4b616a}
+#swatch{color:var(--sun);font-variant-numeric:tabular-nums}
+.timeline{margin:14px 0 0}
+.time{flex-wrap:nowrap;gap:10px}
+.time output{font:600 15px/1.4 Consolas,monospace;min-width:72px}
+.time input{flex:1;min-width:0;accent-color:var(--sun);cursor:pointer;height:24px;margin:0}
+#frames{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:5px;margin:7px 0 15px}
+#frames button{padding:2px;border-color:transparent;display:grid;gap:1px;place-items:center;line-height:1.2;font:12px/1.4 Consolas,monospace}
+#frames canvas{width:100%;pointer-events:none;cursor:inherit}
+#frames button[aria-pressed=true]{background:var(--sun)}
+hr{border:0;border-top:1px solid var(--hair);margin:10px 0}
+nav{gap:6px}nav .gap{flex:1}
+#size{width:72px;accent-color:var(--sun)}
+#memo{min-height:1.5em;font-size:13px;flex:1}
+.credit{font-size:13px}
+.credit button{padding:5px 9px}
+#pass{color:white;background:var(--sun);border-color:var(--sun)}
+#pass:hover:enabled{background:#873812}
+#reply{white-space:pre-line;word-break:break-word;border-left:3px solid #d99741;margin:8px 0 0;padding:4px 10px;background:#faf7e9}
+#joint{font-size:13px;margin-top:6px}
+.tools{display:flex;gap:6px;flex-wrap:wrap}
+#joint button{padding:4px 9px}
+#trace{overflow-wrap:anywhere;color:var(--sun)}
+#how,summary{display:block;padding:4px 0;color:var(--ink)}summary{cursor:pointer}
+#line,textarea{width:100%;background:var(--paper);padding:6px;border:1px solid var(--hair);color:var(--ink);font:inherit}
+#choices{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+#choices button{padding:4px 9px;font-size:13px}
+@media(min-width:681px) and (max-height:780px){
+main{padding:12px 16px}header{margin-bottom:8px}
+.timeline{margin-top:9px}#frames{margin:4px 0 8px}
+hr{margin:7px 0}footer{margin-top:5px}
+}
+footer{margin-top:10px}
+#position{font:15px/1.55 Consolas,monospace;white-space:nowrap;letter-spacing:.03em}
+[hidden]{display:none!important}
+@media(max-width:680px){
+.split{grid-template-columns:minmax(0,1fr);gap:12px}
+aside{grid-template-columns:86px auto;column-gap:12px;align-items:center;row-gap:3px}
+#loupe{grid-row:1/4}.coordinate{border:none;padding:0}
+aside p{font-size:11px}button{padding:6px 9px}#frames{gap:0}
+header{gap:4px}#frames button{font-size:10px;padding:1px}
+nav .gap{display:none}.time{gap:5px}.time output{font-size:12px;min-width:58px}
+#memo{flex:auto;width:100%}.credit{justify-content:flex-start;gap:6px}
+#pass{grid-column:1/-1}
+.labels{font-size:11px;gap:3px}
+}
+</style>
+</head>
+<body>
+<main>
+<header><h1><span class="sun"></span>把这一秒留在纸上</h1><small>窗台试片　/　十三个时刻</small></header>
+<div class="split">
+<div>
+<div class="sheet">
+<canvas id="paper" width="960" height="600" tabindex="0" aria-label="涂过的地方停在当前时刻。方向键移动，空格落笔。"></canvas>
+<div class="labels"><span id="point"></span><span id="mode"></span></div>
+</div>
+</div>
+<aside>
+<canvas id="loupe" width="243" height="243" aria-label="当前位置放大的二十七乘二十七格"></canvas>
+<div><b id="position"></b><br><span id="swatch"></span></div>
+<div class="coordinate"><b id="origin"></b></div>
+<p>先涂一笔，再拨动时间。涂过的地方就停在那一秒。也可以换一张试片，或把最后一笔交给同桌。</p>
+<button id="pass" hidden title="把纸面小图与上次变化交给她。她能在任意位置改画。">递给莉莉丝</button>
+</aside>
+</div>
+<section class="timeline" aria-label="试片时间">
+<div class="time"><button id="prev" aria-label="上一个时刻">‹</button><input id="sec" type="range" min="0" max="12" value="0" step="1" aria-label="取样时刻"><button id="next" aria-label="下一个时刻">›</button><output id="readout"></output></div>
+<div id="frames" aria-label="逐格试片"></div>
+</section>
+<nav aria-label="纸面与画笔">
+<button id="a" aria-pressed="false">A</button><button id="b" aria-pressed="true">B 试晒</button>
+<button id="contrast" aria-pressed="true">拉开反差</button>
+<span class="gap"></span>
+<button id="freeze" aria-pressed="true">留光</button><button id="erase" aria-pressed="false">放开</button>
+<input type="range" id="size" value="5" min="1" max="18" aria-label="笔尖半径">
+<button id="undo">撤一笔</button><button id="clear">清空笔迹</button>
+</nav>
+<hr>
+<div class="credit">
+<span id="memo" role="status"></span>
+<button id="compare" aria-pressed="false">暂藏笔迹</button>
+<button id="local" aria-expanded="false">同桌接一笔</button>
+</div>
+<div id="choices" hidden></div>
+<div id="reply" role="status" hidden></div>
+<div id="joint"></div>
+<footer>试晒推算。0 为白，9 为最深蓝。没收下的笔迹随关页消失，不改动窗台原纸。</footer>
+</main>
+<script id="sun-film" type="application/json">%%SUN_FRAMES%%</script>
+<script>
+/*JOINT_SHEET*/
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id),{width:w,height:h,cut,frames}=JSON.parse($('sun-film').textContent);
+const paper=$('paper'),ctx=paper.getContext('2d'),loupe=$('loupe').getContext('2d');
+const total=w*h,stride=w*8,marks=new Uint8Array(total),history=[];
+const active=(id,v)=>$(id).setAttribute('aria-pressed',String(v));
+let lane='b',light=true,tool='freeze',omit=false,position=[60,37],drag=null;
+let last=new Set(),pending=false,outline=false;
+let refresh=()=>{};
+let low=9,high=0,best=-1,k=0;
+const strips=document.createDocumentFragment();
+for(let i=0;i<frames.length;i++){
+ const f=frames[i],bins=new Uint16Array(10);
+ for(const track of [f.a,f.b])for(let j=0;j<total;j++){
+  const v=Number(track[j]);low=Math.min(low,v);high=Math.max(high,v);
+ }
+ for(let j=0;j<total;j++)bins[f.b[j]]++;
+ const score=total-Math.max(...bins);
+ if(score>=best){k=i;best=score}
+ const el=document.createElement('button'),mini=document.createElement('canvas');
+ mini.width=w;mini.height=h;mini.setAttribute('aria-hidden','true');
+ el.append(mini,String(i));el.setAttribute('aria-label','第 '+i+' 格，增加 '+f.s+' 秒');
+ el.onclick=()=>go(i);strips.appendChild(el);
+}
+$('frames').appendChild(strips);
+const tiles=Array.from($('frames').children);
+$('origin').textContent=cut?'A 照旧晒，B 换剪影':'A 停在起点，B 继续晒';
+$('a').textContent=cut?'A 照旧':'A 起点';
+$('b').textContent=cut?'B 换影':'B 继续';
+const pal=[[251,247,229],[171,210,217],[60,143,181],[15,82,148],[8,37,88]];
+function rgb(v){
+ const t=(light&&high>low?(v-low)/(high-low):v/9)*4,n=Math.min(3,Math.floor(t));
+ return pal[n].map((c,j)=>Math.round(c+(pal[n+1][j]-c)*(t-n)));
+}
+let colors;
+const markAt=i=>marks[i]&&!omit?marks[i]-1:k*2+(lane==='b'?1:0);
+const cell=(m,i)=>Number(frames[m>>1][m%2?'b':'a'][i]);
+const plate=ctx.createImageData(stride,h*8);
+const grain=new Int8Array(stride*h*8);
+let seed=5791;
+for(let i=0;i<grain.length;i++){seed=(Math.imul(1664525,seed)+1013904223)>>>0;grain[i]=(seed>>>28)-8}
+function rebuild(){
+ colors=Array.from({length:10},(_,v)=>rgb(Math.min(light&&high>low?high:9,Math.max(light&&high>low?low:0,v))));
+ tiles.forEach((el,j)=>{
+  const g=el.firstChild.getContext('2d'),im=g.createImageData(w,h);
+  for(let i=0;i<total;i++){
+   const col=colors[Number(frames[j][lane][i])];
+   im.data[i*4]=col[0];im.data[i*4+1]=col[1];im.data[i*4+2]=col[2];im.data[i*4+3]=255;
+  }
+  g.putImageData(im,0,0);
+ });
+ active('a',lane==='a');active('b',lane==='b');active('contrast',light);
+}
+function inspect(){
+ const [x,y]=position,i=y*w+x,m=markAt(i);
+ $('position').textContent='('+x+', '+y+')   '+(m%2?'B':'A')+' / '+(m>>1);
+ $('swatch').textContent='A '+frames[k].a[i]+'　B '+frames[k].b[i]+'　纸上 '+cell(m,i);
+ loupe.fillStyle='#e6ded2';loupe.fillRect(0,0,243,243);
+ for(let j=-13;j<=13;j++)for(let l=-13;l<=13;l++){
+  const u=x+l,v=y+j;
+  if(u<0||v<0||u>=w||v>=h)continue;
+  const z=v*w+u;
+  loupe.fillStyle='rgb('+colors[cell(markAt(z),z)].join(',')+')';
+  loupe.fillRect((l+13)*9,(j+13)*9,9,9);
+ }
+ loupe.strokeStyle='#ed7627';loupe.lineWidth=2;loupe.strokeRect(117,117,9,9);
+}
+function paint(){
+ const out=plate.data;
+ let count=0;
+ for(let z=0;z<total;z++){
+  if(marks[z])count++;
+  const col=colors[cell(markAt(z),z)],start=Math.floor(z/w)*8*stride+(z%w)*8;
+  for(let a=0;a<8;a++)for(let j=start+a*stride;j<start+a*stride+8;j++){
+   const r=grain[j],b=j*4;
+   out[b]=col[0]+r;out[b+1]=col[1]+r;out[b+2]=col[2]+r;out[b+3]=255;
+  }
+ }
+ ctx.putImageData(plate,0,0);
+ if(outline&&!omit){
+  ctx.fillStyle='#ec8124';
+  for(const i of last){
+   const x=(i%w)*8,y=Math.floor(i/w)*8;
+   if(i%w===0||!last.has(i-1))ctx.fillRect(x,y,2,8);
+   if(i%w===w-1||!last.has(i+1))ctx.fillRect(x+6,y,2,8);
+   if(!last.has(i-w))ctx.fillRect(x,y,8,2);
+   if(!last.has(i+w))ctx.fillRect(x,y+6,8,2);
+  }
+ }
+ if(count===0&&omit)omit=false;
+ active('compare',omit);
+ $('compare').textContent=omit?'放回笔迹':'暂藏笔迹';
+ $('memo').textContent=pending?'已经递笔，等她选……':omit?'正在看没落笔的试片':count?'已留下 '+count+' 格。'+(last.size?'最后一笔 '+last.size+' 格。':''):'先选一个时刻，在纸上涂一笔。';
+ $('undo').disabled=pending||!history.length;$('clear').disabled=pending||!count;$('compare').disabled=pending||!count;
+ $('local').disabled=pending||!last.size||omit||drag!==null;
+ refresh();
+ $('point').textContent=lane.toUpperCase()+'　'+k+' / 12　·　+'+frames[k].s+' 秒';
+ $('mode').textContent=light&&high>low?'反差范围 '+low+'–'+high:'原始蓝色 0–9';
+ $('sec').value=k;$('readout').textContent='+'+frames[k].s+' s';
+ $('prev').disabled=k===0;$('next').disabled=k===12;
+ tiles.forEach((el,j)=>el.setAttribute('aria-pressed',String(j===k)));
+ inspect();
+}
+function go(n){if(!pending)k=Math.max(0,Math.min(12,n));paint()}
+function menu(show){
+ $('choices').hidden=!show;$('local').setAttribute('aria-expanded',String(show));
+ $('local').textContent=show?'收起选法':'同桌接一笔';outline=show;
+}
+function push(){
+ if(history.length===48)history.shift();
+ history.push({marks:marks.slice(),last});last=new Set();omit=false;menu(false);$('reply').hidden=true;
+}
+function setTool(v){tool=v;active('freeze',tool==='freeze');active('erase',tool==='erase')}
+function stamp(x,y){
+ const radius=Number($('size').value);
+ for(let j=Math.max(0,y-radius);j<=Math.min(h-1,y+radius);j++)
+  for(let i=Math.max(0,x-radius);i<=Math.min(w-1,x+radius);i++)
+   if((x-i)**2+(y-j)**2<=radius**2){
+    const z=j*w+i;marks[z]=tool==='erase'?0:1+k*2+(lane==='b'?1:0);
+    if(tool==='freeze')last.add(z);
+   }
+}
+function point(e){
+ const r=paper.getBoundingClientRect();
+ return [Math.min(w-1,Math.max(0,Math.floor(w*(e.clientX-r.left)/r.width))),
+         Math.min(h-1,Math.max(0,Math.floor(h*(e.clientY-r.top)/r.height)))];
+}
+paper.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0||pending)return;
+ paper.setPointerCapture(e.pointerId);drag=e.pointerId;push();
+ position=point(e);stamp(...position);paint();
+};
+paper.onpointermove=e=>{
+ if(!e.isPrimary)return;
+ const prev=position;position=point(e);
+ if(drag!==e.pointerId){inspect();return}
+ const dx=position[0]-prev[0],dy=position[1]-prev[1],n=Math.max(1,Math.abs(dx),Math.abs(dy));
+ for(let j=1;j<=n;j++)stamp(Math.round(prev[0]+dx*j/n),Math.round(prev[1]+dy*j/n));
+ paint();
+};
+paper.onlostpointercapture=paper.onpointerup=paper.onpointercancel=e=>{if(drag===e.pointerId){drag=null;paint()}};
+paper.onkeydown=e=>{
+ if(pending||drag!==null)return;
+ if(e.key===' '||e.key==='Enter'){e.preventDefault();push();stamp(...position);paint();return}
+ if(!e.key.startsWith('Arrow'))return;
+ e.preventDefault();
+ const step=e.shiftKey?5:1;
+ position=[Math.max(0,Math.min(w-1,position[0]+(e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0))),
+ Math.max(0,Math.min(h-1,position[1]+(e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0)))];
+ inspect();
+};
+$('sec').oninput=e=>go(+e.target.value);
+$('prev').onclick=()=>go(k-1);$('next').onclick=()=>go(k+1);
+for(const id of ['a','b'])$(id).onclick=()=>{if(!pending){lane=id;rebuild();paint()}};
+$('contrast').onclick=()=>{light=!light;rebuild();paint()};
+$('erase').onclick=()=>setTool('erase');$('freeze').onclick=()=>setTool('freeze');
+$('clear').onclick=()=>{push();marks.fill(0);paint()};
+$('undo').onclick=()=>{if(history.length){const old=history.pop();marks.set(old.marks);if(old.mode)changeMode(old.mode);last=old.last;omit=false;menu(false);$('reply').hidden=true;paint()}};
+$('compare').onclick=()=>{menu(false);omit=!omit;paint()};
+// A brush path holds only cell indices, once per cell, in order of touch.
+// Each recipe picks an actual exposure from A or B for each touched cell.
+const moves=['顺笔涨潮','逆笔退潮','两端向中间涨潮','A 的末尾','B 的末尾','分岔处留白些','分岔处留蓝些','放它随时间走','原样留下'];
+function apply(n){
+ const region=last;
+ if(n!==8){
+  push();last=region;let j=0;
+  for(const i of region){
+   const f=region.size===1?.5:j++/(region.size-1);
+   if(n<3){
+    const time=n===0?f:n===1?1-f:1-Math.abs(2*f-1);
+    marks[i]=2+2*Math.round(12*time);
+   }else if(n===3||n===4)marks[i]=n===3?25:26;
+   else if(n===7)marks[i]=0;
+   else{
+    let gap=-1;
+    for(let t=0;t<13;t++){
+     const delta=frames[t].b[i]-frames[t].a[i];
+     if(Math.abs(delta)>=gap){gap=Math.abs(delta);marks[i]=1+2*t+Number(n===5?delta<0:delta>0)}
+    }
+   }
+  }
+  if(n===7)last=new Set();
+ }
+ menu(false);paint();
+}
+function tell(line){$('reply').textContent=line;$('reply').hidden=false}
+moves.forEach((m,n)=>{
+ const b=document.createElement('button');b.textContent=m;
+ b.onclick=()=>{if(last.size&&!pending){apply(n);tell('同桌选了「'+m+'」')}};
+ $('choices').appendChild(b);
+});
+$('local').onclick=()=>{
+ menu($('choices').hidden);paint();
+ if(outline)tell('在本机替橙线圈出的一笔挑光。涨退潮把 B 的十三个时刻铺进笔迹。分岔会逐格寻找 A 和 B 相差最大的时刻。');
+ else $('reply').hidden=true;
+};
+function map(prior){
+ const rows=[];
+ for(let y=0;y<75;y+=5){
+  let row='';
+  for(let x=0;x<120;x+=5){
+   let sum=0,changed=false;
+   for(let j=0;j<5;j++)for(let z=0;z<5;z++){
+    const i=(y+j)*w+x+z,v=cell(markAt(i),i);
+    if(prior&&prior[i]!==marks[i])changed=true;
+    sum+=v;
+   }
+   const tone=Math.round(sum/25);
+   row+=changed?'abcdefghij'[tone]:String(tone);
+  }
+  rows.push(row);
+ }
+ const at=i=>Math.floor(i%w/5)+','+Math.floor(i/w/5),p=Array.from(last);
+ return '底片 '+mode()+'。'+(p.length?'末笔 '+at(p[0])+' 到 '+at(p[p.length-1])+'。':'')+'当前蓝度\n'+rows.join('\n');
+}
+const mode=()=>lane.toUpperCase()+k;
+function changeMode(m){lane=m[0].toLowerCase();k=+m.slice(1);rebuild()}
+const times=['X'];
+for(let j=0;j<13;j++)times.push('A'+j,'B'+j);
+refresh=jointSheet({name:'窗边光画',cells:marks,cols:24,rows:15,scale:5,colors:times,wire:true,example:'B12 2,3 6,4;A0 6,5',
+ rules:'一起画光。可在整张纸任意落笔。每格5×5小格，平均蓝度0白9深。较上次接笔后固定时刻不同的格子用a至j代替0至9。'+(cut?'A照旧B换影。':'A起点B续晒。')+'数目按小格计。',view:map,
+ sense:'蓝度变化',mode,accept:m=>times.includes(m)&&m!=='X',busy:()=>omit||drag!==null,
+ look:(v,i,m)=>cell(v?v-1:times.indexOf(m)-1,i),
+ lock:v=>{pending=v;menu(false);paint()},
+ commit:(a,r,m)=>{
+  push();
+  if(m){history[history.length-1].mode=mode();changeMode(m)}
+  marks.set(a);last=new Set([...r].filter(i=>a[i]));paint();
+ }
+});
+rebuild();paint();
+})();
+</script>
+</body></html>

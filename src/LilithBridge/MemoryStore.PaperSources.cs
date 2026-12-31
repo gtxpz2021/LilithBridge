@@ -12,6 +12,10 @@ internal sealed record PaperSourceSnapshot(MemoryTurn[] Records, string[] SceneI
     public PersistedPaperSourceProof? PersistedProof { get; init; }
     public bool Unverifiable { get; init; }
 
+    // A delayed reply can draw on an old note whose sources did not occur
+    // in this turn's history. Recheck those without a foreground exception.
+    internal PersistedPaperSourceProof[] Reviewed { get; init; } = Array.Empty<PersistedPaperSourceProof>();
+
     internal static PaperSourceSnapshot UnverifiableSnapshot() =>
         new(Array.Empty<MemoryTurn>(), Array.Empty<string>(), "", false)
         {
@@ -46,12 +50,17 @@ internal sealed record PaperSourceSnapshot(MemoryTurn[] Records, string[] SceneI
             original.SceneIds.Concat(fresh.SceneIds).Distinct().ToArray(), original.Query, original.PlayerDirected)
         {
             B1Refs = original.B1Refs.Concat(fresh.B1Refs).Distinct().ToArray(),
-            PersistedProof = original.PersistedProof ?? fresh.PersistedProof
+            PersistedProof = original.PersistedProof ?? fresh.PersistedProof,
+            Reviewed = original.Reviewed.Concat(fresh.Reviewed).Distinct().ToArray()
         };
 }
 
 internal sealed partial class MemoryStore
 {
+    private const string PairedReadingCue = "paired_reading_cue";
+    private string SubmissionVersion(MemoryTurn turn) =>
+        B1Hash(SourceVersion("utterance", turn).Fingerprint + "|" + UtteranceAttribution.InputEvidence(turn));
+
     internal bool BackgroundPaperTextAllowed(string text)
     {
         // A nested player request may have granted a one-turn exception. It
@@ -97,7 +106,12 @@ internal sealed partial class MemoryStore
                 if (fp.Kind == "b1")
                 {
                     if (seenB1.Add(fp.Version))
-                        b1Refs.Add(new PaperSourceB1Ref("b1", fp.Version, fp.Sha256));
+                    {
+                        // The prior interpretation selected the pair but its text
+                        // was never supplied. Retain its original permission hash.
+                        string kind = owner.ReadingCue?.Ref.Version == fp.Version ? PairedReadingCue : "b1";
+                        b1Refs.Add(new PaperSourceB1Ref(kind, fp.Version, fp.Sha256));
+                    }
                 }
                 else
                 {
@@ -115,6 +129,23 @@ internal sealed partial class MemoryStore
 
     internal PersistedPaperSourceProof ToPersistedPaperSourceProof(PaperSourceSnapshot? snapshot)
     {
+        var own = OwnPaperProof(snapshot);
+        if (snapshot == null || snapshot.Reviewed.Length == 0) return own;
+        var proofs = snapshot.Reviewed.Append(own).ToArray();
+        if (proofs.Any(p => p.State is not (PersistedPaperSourceProof.StateTracked or PersistedPaperSourceProof.StateNoHistory)))
+            return PaperSourceSnapshot.UnverifiableSnapshot().PersistedProof!;
+        if (proofs.All(p => p.State == PersistedPaperSourceProof.StateNoHistory)) return own;
+        // Deduplicate full references (including dependencies), not just IDs.
+        return new PersistedPaperSourceProof(PersistedPaperSourceProof.StateTracked,
+            proofs.SelectMany(p => p.Records ?? Array.Empty<PaperSourceRecordRef>())
+                .GroupBy(r => System.Text.Json.JsonSerializer.Serialize(r), StringComparer.Ordinal)
+                .Select(group => group.First()).ToArray(),
+            proofs.SelectMany(p => p.B1Refs ?? Array.Empty<PaperSourceB1Ref>()).Distinct().ToArray(),
+            proofs.SelectMany(p => p.SceneIds ?? Array.Empty<string>()).Distinct(StringComparer.Ordinal).ToArray());
+    }
+
+    private PersistedPaperSourceProof OwnPaperProof(PaperSourceSnapshot? snapshot)
+    {
         if (snapshot == null)
             return PersistedPaperSourceProof.NoHistory();
         if (snapshot.Unverifiable)
@@ -127,6 +158,7 @@ internal sealed partial class MemoryStore
             return snapshot.PersistedProof;
 
         var recRefs = new List<PaperSourceRecordRef>();
+        bool paired = snapshot.B1Refs.Any(b => b.Kind == PairedReadingCue);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var turn in snapshot.Records)
         {
@@ -140,7 +172,10 @@ internal sealed partial class MemoryStore
                 turn.Revision,
                 SemanticTextHash(turn.Text),
                 deps.Length > 0 ? deps : null,
-                turn.SourceEventIds.Length > 0 ? turn.SourceEventIds.ToArray() : null));
+                turn.SourceEventIds.Length > 0 ? turn.SourceEventIds.ToArray() : null)
+            {
+                SubmissionVersion = paired && kind == "utterance" ? SubmissionVersion(turn) : null
+            });
         }
         var b1Refs = snapshot.B1Refs.Distinct().ToArray();
         var sceneIds = snapshot.SceneIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
@@ -169,6 +204,8 @@ internal sealed partial class MemoryStore
     {
         if (snapshot == null) return true; // Replies without historical material.
         if (snapshot.Unverifiable) return false;
+        foreach (var proof in snapshot.Reviewed)
+            if (!PaperSourcesPermitted(PaperSourceSnapshot.FromPersisted(proof), inheritAmbientPolicy: false)) return false;
         lock (_experienceLock)
         {
             IDisposable? mention = null;
@@ -203,9 +240,24 @@ internal sealed partial class MemoryStore
                         return false;
                     if (!IsMentionTextAllowed(entry.Text) || SuppressedTextMatches(entry.Text))
                         return false;
+                    bool cue = b1Ref.Kind == PairedReadingCue;
+                    if (cue && (b1Ref.Fingerprint?.Length != 64 || !ResolveB1(
+                        new("b1", entry.Version, b1Ref.Fingerprint, "permission"), doc, new(), false).Found))
+                        return false;
+                    // Match the paired reading's own source boundary. Only
+                    // uncited ambient native lines may drop out. Keep checking
+                    // corrections/retractions even for these, across the chain.
+                    IEnumerable<B1Ref> Footprint(B1Entry source)
+                    {
+                        if (!cue) return source.Packet.Footprint;
+                        var required = B1EntryPermissionFootprint(source).ToHashSet();
+                        return source.Packet.Footprint.Where(r => required.Contains(r)
+                            || UtteranceCorrected(r.Version) || B1Turn(r.Kind, r.Version) is not { } t
+                            || HasReviewRetractionFact(t));
+                    }
                     var checkedIds = new HashSet<string>(StringComparer.Ordinal) { entry.Version };
                     var queue = new Queue<B1Ref>(entry.Sources.Concat(entry.ObjectAnchors)
-                        .Concat(entry.Packet.Footprint).Concat(B1DisplayFootprint(entry.Packet)));
+                        .Concat(Footprint(entry)).Concat(B1DisplayFootprint(entry.Packet)));
                     while (queue.Count > 0)
                     {
                         var dep = queue.Dequeue();
@@ -217,7 +269,7 @@ internal sealed partial class MemoryStore
                                 return false;
                             if (!IsMentionTextAllowed(sub.Text) || SuppressedTextMatches(sub.Text))
                                 return false;
-                            foreach (var next in sub.Sources.Concat(sub.ObjectAnchors).Concat(sub.Packet.Footprint))
+                            foreach (var next in sub.Sources.Concat(sub.ObjectAnchors).Concat(Footprint(sub)))
                                 queue.Enqueue(next);
                         }
                         else
@@ -257,6 +309,8 @@ internal sealed partial class MemoryStore
                             || !IsMentionAllowed(current) || !IsNativeSupplyAllowed(current))
                             return false;
                         if (rec.Revision > 0 && current.Revision != rec.Revision)
+                            return false;
+                        if (rec.SubmissionVersion != null && rec.SubmissionVersion != SubmissionVersion(current))
                             return false;
                         if (rec.TextHash.Length > 0 && !string.Equals(SemanticTextHash(current.Text), rec.TextHash, StringComparison.OrdinalIgnoreCase))
                             return false;

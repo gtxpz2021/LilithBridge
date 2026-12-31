@@ -16,7 +16,8 @@ internal static class ChatGPTProtocol
         429 => "ChatGPT 请求受限或额度不足；请查看认证账户页的 Manage usage。没有自动重试。",
         _ => "ChatGPT 请求失败（HTTP " + status + "）；没有改用 API 密钥或其他账户。"
     };
-    internal static string Adapt(string responsesJson)
+    internal static string Adapt(string responsesJson) => AdaptTurn(responsesJson, null);
+    internal static string AdaptTurn(string responsesJson, ChatGPTTurnTransport? turn, ApiResponseDiagnostic? actual = null)
     {
         var body = JsonNode.Parse(responsesJson)!.AsObject();
         foreach (string field in new[] { "background", "conversation", "max_output_tokens", "max_tool_calls", "metadata", "moderation", "multi_agent", "prompt",
@@ -39,6 +40,7 @@ internal static class ChatGPTProtocol
                 ["description"] = "Local LilithBridge tools, subject to the existing player permissions.",
                 ["tools"] = JsonNode.Parse(tools.ToJsonString()) });
         }
+        turn?.Project(body, actual);
         return body.ToJsonString();
     }
     internal static void ValidateCompletion(string normalized)

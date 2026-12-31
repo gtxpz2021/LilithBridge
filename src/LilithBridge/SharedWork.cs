@@ -116,14 +116,9 @@ internal sealed partial class BridgeController
                 || !LilithRoomSandbox.IsPresentablePath(read.RelativePath) || string.IsNullOrWhiteSpace(args.Title)
                 || !owner.ReviewStore.AllowsOwnDraft(args.Title, text, DateTimeOffset.UtcNow)
                 || !owner.ReviewStore.AllowsOwnDraft(read.RelativePath, read.TextContent, DateTimeOffset.UtcNow)) return Fail("source_unavailable");
-            int w = args.Width, h = args.Height;
-            if ((w <= 0 || h <= 0) && room.TryReadPreferredStageSize(read.RelativePath, out int pw, out int ph))
-            {
-                if (w <= 0) w = pw;
-                if (h <= 0) h = ph;
-            }
+            var (w, h, _) = room.PresentationSize(read, args.Width, args.Height, null);
             if (owner.IsCancelled || token.IsCancellationRequested) return Fail("cancelled");
-            var work = room.KeepEdition(read, StageAirlockPolicy.ClampStageWidth(w), StageAirlockPolicy.ClampStageHeight(h));
+            var work = room.KeepEdition(read, w, h);
             if (work == null || owner.IsCancelled || token.IsCancellationRequested) return Fail("version_unavailable");
             var result = owner.EncounterWorkspace.WriteEdition(args.Title, text, null, "shared_work", null, work);
             if (!result.Ok || result.Meta == null) return Fail(result.Reason);

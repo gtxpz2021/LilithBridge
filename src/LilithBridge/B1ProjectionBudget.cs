@@ -106,6 +106,40 @@ internal static class B1ProjectionBudget
         packet.SuppliedChars = materials.Sum(m => m.Text.Length);
     }
 
+    // Optional, all-or-nothing. Never evict or reslice an earlier choice for
+    // this. Count even the full length of a folded quote against spare space.
+    internal static void TryRejoin(B1Packet packet, IReadOnlyList<B1Material> add,
+        IReadOnlyList<RequestSourceBody>? fallback)
+    {
+        if (packet.ProjectionBudget is not { } budget || add.Count == 0
+            || packet.SuppliedChars + add.Sum(m => m.Text.Length) > B1Continuity.MaxPacketChars
+            || add.Sum(m => m.Text.Length + m.Scope.Length + m.Conditions.Length) > B1Continuity.MaxResultChars
+            || add.Any(m => budget.Units.Any(u => u.SourceKeys.Contains(m.Ref.Key)))) return;
+        var trial = new B1Packet {
+            Id = packet.Id, UserEventId = packet.UserEventId, Diagnostic = packet.Diagnostic == "not_found"
+                || packet.Diagnostic == "qualification_restricted" ? "source_view_selected" : packet.Diagnostic,
+            SearchMode = packet.SearchMode, Availability = packet.Availability, FocusStatus = packet.FocusStatus,
+            SemanticAnchors = packet.SemanticAnchors, SearchCandidates = packet.SearchCandidates,
+            Materials = packet.Materials.Concat(add).ToList(),
+            Omissions = packet.Omissions.Where(o => !add.Any(m => m.Ref.Key == o.Ref.Key)).ToList()
+        };
+        OrderSurvivingB1LineageChronologically(trial.Materials);
+        int bytes = Encoding.UTF8.GetByteCount(fallback is { Count: > 0 }
+            ? B1Continuity.Render(trial, fallback) : B1Continuity.Render(trial));
+        if (bytes > B1Continuity.MaxPacketUtf8Bytes) return;
+        packet.Materials.Clear();
+        packet.Materials.AddRange(trial.Materials);
+        packet.Omissions.Clear();
+        packet.Omissions.AddRange(trial.Omissions);
+        packet.Diagnostic = trial.Diagnostic;
+        packet.SuppliedChars = packet.Materials.Sum(m => m.Text.Length);
+        B1Continuity.AssignShortRefs(packet);
+        foreach (var unit in add.GroupBy(m => m.ReplyRunFirst?.Key ?? m.Ref.Key))
+            budget.Units.Add(new(unit.Key, unit.First().ReplyRoot?.Key ?? "",
+                unit.Select(m => m.Ref.Key).ToArray(), unit.Sum(m => m.Text.Length)));
+        budget.InlineRenderedUtf8Bytes = bytes;
+    }
+
     // After budget selection has guaranteed that latest current heads survive
     // ahead of older historical versions, order surviving B1 entries within each
     // connected lineage chronologically (predecessor before successor) so

@@ -13,8 +13,8 @@ internal sealed partial class DeepSeekClient
     private static bool Observation(PendingNativeCall call) => call.Error.Length == 0 && call is
         { Kind: NativeToolKind.LilithRoom, RoomTool.Action: "inspect" }
         or { Kind: NativeToolKind.EncounterText, EncounterText.Action: "list_state" or "read_draft" or "read_kept" }
-        or { Kind: NativeToolKind.InspectInterventions, Intervention.Action: "query_facts" or "query_objections" }
-        or { Kind: NativeToolKind.Code, Code.Action: "list" or "read" };
+        or { Kind: NativeToolKind.InspectInterventions, Intervention.Action: "query_facts" or "query_objections" or "bubble_view" }
+        or { Kind: NativeToolKind.Code, Code.Action: "list" or "read" or "look" };
 
     private static PendingNativeCall[]? ReadAlongside(JsonElement calls, JsonElement message, DialogueRequest owner,
         NativeToolOffer offer, out int main)
@@ -54,13 +54,14 @@ internal sealed partial class DeepSeekClient
                 case SystemInterventionInspector.ToolName when offer.InspectInterventions:
                     if (SystemInterventionInspector.TryParse(args, out _) is { } query
                         && (query.Action == "trace_words" ? owner.CanTraceWords
-                            : owner.CanInspectInterventions && query.Action is "query_facts" or "query_objections"))
+                            : owner.CanInspectInterventions && (query.Action is "query_facts" or "query_objections"
+                                || query.Action=="bubble_view" && BubbleTrial.For(owner)!=null)))
                         return new(NativeToolKind.InspectInterventions, id, message, Intervention: query);
                     break;
                 case LilithCode.Name when offer.Code && owner.CanCompute:
                     // No guessed handles acquired from a sibling's return value.
-                    if (LilithCode.Parse(args, out _) is { Action: "list" or "read" } code
-                        && (code.Action == "list" || code.Command is "#activity" or "#turn" or "#actions" or CellStudies.Art or MixContour.Key or "#attachment" or "#page"
+                    if (LilithCode.Parse(args, out _) is { Action: "list" or "read" or "look" } code
+                        && (code.Action == "list" || code.Action == "look" && owner.Near || code.Command is "#activity" or "#turn" or "#actions" or CellStudies.Art or MixContour.Key or "#attachment" or "#page"
                             || owner.CodeResults.Contains(code.Command) || owner.HasFrameRef(code.Command)
                             || owner.HasHeldEdition(code.Command) || code.Command is "#web1" or "#web2"
                             || owner.IsWordInput(code.Command) || owner.LetterKeys.Contains(code.Command) || owner.ReadingKeys.Contains(code.Command) || owner.HasPointerKey(code.Command)

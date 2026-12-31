@@ -18,6 +18,7 @@ internal sealed partial class BridgeController
         if (reply.DeliveryOutcome.Length > 0 || _memoResultContinuation != null
             && ReferenceEquals(_memoResultContinuation.DialogueRequest, reply.DialogueRequest))
         { _queuedReply = null; return false; }
+        reply.Response.Tail?.Mark(reply, "handoff");
         if (!NativeLinkageAllows(reply)) return false;
         if (reply.MemoResultFinal && !_memory.PaperSourcesPermitted(reply.PaperSources))
         { CancelPendingDialogue(); return false; }

@@ -45,7 +45,7 @@ internal sealed partial class MemoryStore
                     || restored.LastDialogueService is {} service && !service.IsValid
                     || restored.LastCurrentDialogueService is {} currentService
                         && (!currentService.IsValid || !currentService.CurrentSessionCoverage)
-                    || restored.LastRevisitCompletion is {} completion && !ValidRevisitCompletion(completion)
+                    || !ValidRevisitHistory(restored)
                     || restored.RecentPassesSinceBacklog is < 0 or > 2
                     || restored.RequestOrigin is {} origin && !ValidReflectionRequestOrigin(origin)
                     || restored.PendingIntents?.Any(i => !ValidReflectionPendingIntent(i)) == true
@@ -56,7 +56,7 @@ internal sealed partial class MemoryStore
                         || work.Target.LastDialogueService is {} targetService && !targetService.IsValid
                         || work.Target.LastCurrentDialogueService is {} targetCurrentService
                             && (!targetCurrentService.IsValid || !targetCurrentService.CurrentSessionCoverage)
-                        || work.Target.LastRevisitCompletion is {} targetCompletion && !ValidRevisitCompletion(targetCompletion)
+                        || !ValidRevisitHistory(work.Target)
                         || work.Target.RequestOrigin is {} targetOrigin && !ValidReflectionRequestOrigin(targetOrigin)
                         || work.Request.PurposeContexts == null || work.Request.PurposeContexts.Any(c => c == null || !ValidReflectionPendingIntent(c.Intent))
                         || work.Request.Evidence == null || work.Request.Notes == null || work.Request.Lessons == null
@@ -176,7 +176,7 @@ internal sealed partial class MemoryStore
         for (int i = 0; i < archive.Count; i++)
         {
             var turn = archive[i]; byId[turn.EventId] = turn; positions[turn.EventId] = i;
-            if (turn.Role == "assistant" && turn.DeliveryState == "delivered" && turn.SourceEventId.Length > 0)
+            if (turn.Role == "assistant" && turn.DeliveryState == "delivered" && !string.IsNullOrEmpty(turn.SourceEventId))
                 replies[turn.SourceEventId] = turn;
         }
         return new(archive, byId, positions, replies, byId.Keys.ToHashSet(StringComparer.Ordinal));
@@ -382,7 +382,9 @@ internal sealed partial class MemoryStore
         {
             if (!_longTermEnabled || !_experienceArchiveEnabled || _reflectionReceiptUnavailable || File.Exists(ReflectionTransferLockPath)
                 || snapshot.Work is { } work && ReflectionWorkWasDeleted(work)
-                || (snapshot.LastRevisitCompletion != null || snapshot.Work?.Target.LastRevisitCompletion != null)
+                || (snapshot.LastRevisitCompletion != null || snapshot.Work?.Target.LastRevisitCompletion != null
+                    || snapshot.EarlierRevisits != null || snapshot.Work?.Target.EarlierRevisits != null
+                    || snapshot.ReferencedRevisits != null || snapshot.Work?.Target.ReferencedRevisits != null)
                     && SnapshotRevisitCompletionReferences(snapshot, DeletedReflectionSources())) return false;
             return WriteReflectionWindow(snapshot);
         }
@@ -465,7 +467,7 @@ internal sealed partial class MemoryStore
         int open = all.FindIndex(t => t.Role == "user" && !ReflectionDeliverySettled(t, archivedIds));
         if (open >= 0) all = all.Take(open).ToList();
         var denied=SuppressedExperienceIds();
-        all=all.Where(t=>!denied.Contains(t.EventId) && t.Role is "user" or "assistant"
+        all=all.Where(t=>!denied.Contains(t.EventId) && !IsLocalManagementInput(t) && t.Role is "user" or "assistant"
             && t.DeliveryState is "received" or "delivered" && IsMentionAllowed(t) && IsNativeSupplyAllowed(t)).ToList();
         int[] starts=all.Select((t,i)=>(t,i)).Where(x=>x.t.Role=="user").Select(x=>x.i).ToArray();
         int end=all.Count;

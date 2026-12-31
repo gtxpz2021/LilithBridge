@@ -1,6 +1,6 @@
-# 从输入框开始 · v0.5.3-beta
+# 从输入框开始 · v0.5.4-beta
 
-这是游戏内常用入口的速查页。安装前请先看[三步开始](../QUICK-START.md)。如果你是在旧版说明里看到「下载 Windows 安装 ZIP」，当前 Windows x64 Mono 游戏请直接用 [Setup.exe](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.3-beta/LilithBridge-Setup-0.5.3-beta-cn36-c07095aa.exe)。旧 IL2CPP 游戏继续使用 [v0.5.1-beta](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.1-beta)。
+这是游戏内常用入口的速查页。安装前请先看[三步开始](../QUICK-START.md)。如果你是在旧版说明里看到「下载 Windows 安装 ZIP」，当前 Windows x64 Mono 游戏请直接用 [Setup.exe](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.4-beta/LilithBridge-Setup-0.5.4-beta-cn37-3f8c282c.exe)。旧 IL2CPP 游戏继续使用 [v0.5.1-beta](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.1-beta)。
 
 ## 第一次开口
 
@@ -21,14 +21,21 @@
 | 指给她看画里的一处细节 | 工作台 · 看结果 → 放大图片 → 点图圈选 → 聊这里 |
 | 在电脑上找原件 | 工作台旁的「文件夹」 |
 | 让她先别看屏幕 | 模型与资料 → 对话过程 → 关闭看屏 |
+| 分开开关普通记忆与反思 | 模型与资料 → 推荐使用设置 |
 | 检查云端的后台用量设置 | 模型与资料 → 后台与费用 |
 
 想保存一局的信笺，可以在《风的邮局》结束后点「收信」，或在《云上拔河》结束后点「收下」。以后她可以翻到那一局，试试当时换一阵风或换个时机出手会怎样。
+
+支持合玩的互动作品可以「递给莉莉丝」。她也参与以后，点「收下这一版」，回到相同版次再「翻合玩信笺」。[曲谱、试晒和稿件](../NORMAL-USE.zh-CN.md#play)
+
+## 记下一句话
+
+单独发送 `记住：猫的名字叫豆包。`，看状态栏。要更正这条记录，可以发送 `更正记忆：“猫的名字叫豆包。”→“猫的名字叫豆沙。”`。平常聊到它时照常说话就好。[更多写法](../NORMAL-USE.zh-CN.md#memory)
 
 ## 需要帮忙时
 
 - [安装与升级](../NORMAL-USE.zh-CN.md#install) · [选择模型](../NORMAL-USE.zh-CN.md#models) · [费用与资料](../NORMAL-USE.zh-CN.md#privacy)
 - [找不到入口或没有回复](../NORMAL-USE.zh-CN.md#help) · [中断后怎样继续](../NORMAL-USE.zh-CN.md#recovery) · [回退和资料兼容](../UPGRADE-COMPATIBILITY.zh-CN.md)
-- [反馈前如何保护私人资料](../FEEDBACK.zh-CN.md) · [玩家指南全文](../NORMAL-USE.zh-CN.md) · [旧向导说明存档](https://github.com/gtxpz2021/LilithBridge/blob/v0.5.3-beta/docs/PLAYER-GUIDE.md)
+- [反馈前如何保护私人资料](../FEEDBACK.zh-CN.md) · [玩家指南全文](../NORMAL-USE.zh-CN.md)
 
 [返回首页](../README.md) · [架构入门](../ARCHITECTURE.md)

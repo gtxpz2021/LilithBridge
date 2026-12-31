@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace LilithBridge;
 
@@ -25,7 +26,12 @@ internal sealed record PaperSourceRecordRef(
     int Revision,
     string TextHash,
     DaySourceDependency[]? Dependencies = null,
-    string[]? SourceEventIds = null);
+    string[]? SourceEventIds = null)
+{
+    // Only a pair which distinguished the two submissions needs this.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SubmissionVersion { get; init; }
+}
 
 internal sealed record PaperSourceB1Ref(
     string Kind,
@@ -56,6 +62,9 @@ internal sealed class PendingPaperRecord
     public PaperRevisionTarget? RevisionTarget { get; set; }
     public PersistedPaperSourceProof? SourceProof { get; set; }
     public string QuarantineReason { get; set; } = "";
+    // Keep older, unpaused queues byte-compatible on the next save.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AwaitingReview { get; set; }
 }
 
 internal sealed class DeliveredPaperRecord
@@ -87,7 +96,12 @@ internal sealed class PaperTraceDocument
 internal sealed class PaperTraceStore
 {
     private const string FileName = "v4-ai-papers.json";
-    private const int MaxPending = 5;
+    // Holding a full queue must leave room for new notes. All ten can be
+    // paused together, but at most five can be ready at any one time.
+    internal const int MaxReadyPending = 5;
+    internal const int MaxStoredPending = MaxReadyPending + 5;
+    internal static bool CanEnqueue(int total, int ready) =>
+        total < MaxStoredPending && ready < MaxReadyPending;
     private const int MaxDelivered = 32;
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -150,8 +164,20 @@ internal sealed class PaperTraceStore
         CreatedAt = p.CreatedAt,
         RevisesPaperId = p.RevisesPaperId,
         RevisionTarget = p.RevisionTarget,
-        SourceProof = p.SourceProof,
-        QuarantineReason = p.QuarantineReason
+        // The leaves are immutable records, but proof and dependency arrays
+        // must not be shared with a turn's copy of the pending queue.
+        SourceProof = p.SourceProof is not { } proof ? null : proof with
+        {
+            Records = proof.Records?.Select(r => r == null ? null! : r with
+            {
+                Dependencies = r.Dependencies?.ToArray(),
+                SourceEventIds = r.SourceEventIds?.ToArray()
+            }).ToArray()!,
+            B1Refs = proof.B1Refs?.ToArray()!,
+            SceneIds = proof.SceneIds?.ToArray()!
+        },
+        QuarantineReason = p.QuarantineReason,
+        AwaitingReview = p.AwaitingReview
     };
 
     public IReadOnlyList<DeliveredPaperRecord> GetDeliveredSnapshot()
@@ -187,6 +213,12 @@ internal sealed class PaperTraceStore
         }
     }
 
+    internal bool IsUnread(string id)
+    {
+        lock (_lock)
+            return _doc.Delivered.Exists(d => d.Id == id && d.ReadAt == null);
+    }
+
     public int PendingCount
     {
         get
@@ -220,7 +252,7 @@ internal sealed class PaperTraceStore
         if (cleaned.Length == 0) return null;
         lock (_lock)
         {
-            if (_doc.Pending.Count >= MaxPending) return null;
+            if (!CanEnqueue(_doc.Pending.Count, _doc.Pending.Count(p => !p.AwaitingReview))) return null;
             var record = new PendingPaperRecord
             {
                 Id = "p_" + Guid.NewGuid().ToString("N")[..12],
@@ -234,6 +266,118 @@ internal sealed class PaperTraceStore
             _doc.Pending.Add(record);
             SaveLocked();
             return record;
+        }
+    }
+
+    // Bound to the full snapshot offered on this turn. Record equality alone
+    // would compare the arrays inside SourceProof by reference.
+    private int MatchingPendingLocked(PendingPaperRecord expected)
+    {
+        if (_doc.Version != 1 || expected == null || string.IsNullOrWhiteSpace(expected.Id)
+            || string.IsNullOrWhiteSpace(expected.Text) || !string.IsNullOrEmpty(expected.QuarantineReason)
+            || _doc.Delivered.Any(d => d.Id == expected.Id)
+            || _doc.UnverifiablePending.Any(p => p.Id == expected.Id)) return -1;
+        int index = _doc.Pending.FindIndex(p => p.Id == expected.Id);
+        if (index < 0 || _doc.Pending.FindIndex(index + 1, p => p.Id == expected.Id) >= 0) return -1;
+        return JsonSerializer.Serialize(_doc.Pending[index], Json) == JsonSerializer.Serialize(expected, Json)
+            ? index : -1;
+    }
+
+    internal bool PendingMatches(PendingPaperRecord expected)
+    {
+        lock (_lock)
+        {
+            try { return MatchingPendingLocked(expected) >= 0; }
+            catch { return false; }
+        }
+    }
+
+    // If the queue file was locked when the player spoke, an empty sidecar
+    // keeps old entries from silently becoming sendable on the next launch.
+    // Only a successful hold of the entire restored queue can clear it.
+    internal bool RecoveryHoldRequired => File.Exists(_path + ".hold");
+
+    internal void RecordFailedHold()
+    {
+        try { using var file = File.Open(_path + ".hold", FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read); }
+        catch (Exception e) { NativeEventLog.Trace("note.hold_not_durable", "mod", "system", e.GetType().Name); }
+    }
+
+    internal bool ClearRecoveryHold()
+    {
+        lock (_lock)
+        {
+            if (!RecoveryHoldRequired) return true;
+            if (_doc.Pending.Any(p => !p.AwaitingReview)) return false;
+            try { File.Delete(_path + ".hold"); return true; }
+            catch { return false; }
+        }
+    }
+
+    // Only the supplied snapshots participate. A missing decision holds that
+    // item for review, including across shutdown; later arrivals are untouched.
+    internal bool TryDecidePending(PendingPaperRecord[] expected, string[] withdraw, string[] resume)
+    {
+        lock (_lock)
+        {
+            string tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            bool ownsTemp = false;
+            try
+            {
+                if (expected == null || expected.Length == 0 || expected.Length > _doc.Pending.Count
+                    || withdraw == null || resume == null) return false;
+                var selected = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var item in expected)
+                {
+                    int index = MatchingPendingLocked(item);
+                    if (index < 0 || !selected.Add(_doc.Pending[index].Id)) return false;
+                }
+                var remove = new HashSet<string>(withdraw, StringComparer.Ordinal);
+                var release = new HashSet<string>(resume, StringComparer.Ordinal);
+                if (remove.Count != withdraw.Length || release.Count != resume.Length
+                    || remove.Overlaps(release) || !remove.IsSubsetOf(selected) || !release.IsSubsetOf(selected))
+                    return false;
+                var next = new PaperTraceDocument
+                {
+                    Version = _doc.Version,
+                    UnverifiablePending = _doc.UnverifiablePending,
+                    Delivered = _doc.Delivered
+                };
+                foreach (var item in _doc.Pending)
+                {
+                    if (remove.Contains(item.Id)) continue;
+                    if (!selected.Contains(item.Id)) { next.Pending.Add(item); continue; }
+                    var updated = ClonePending(item);
+                    updated.AwaitingReview = !release.Contains(item.Id);
+                    next.Pending.Add(updated);
+                }
+                // Include arrivals outside this turn's snapshot. Never apply
+                // only part of a choice or evict older notes to make room.
+                if (next.Pending.Count(p => !p.AwaitingReview) > MaxReadyPending) return false;
+                // A stale scratch file from an older save must not block a hold.
+                using (var file = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    ownsTemp = true;
+                    JsonSerializer.Serialize(file, next, Json);
+                    file.Flush(true);
+                }
+                // Check all records, including read receipts and unknown fields,
+                // before replacing the file. A typed reload would discard extras.
+                // Windows replacement also needs our own read handle closed.
+                using (var current = File.OpenRead(_path))
+                using (var disk = JsonDocument.Parse(current))
+                    if (JsonSerializer.Serialize(disk.RootElement, Json) != JsonSerializer.Serialize(_doc, Json))
+                        return false;
+                PortCompat.MoveFile(tmp, _path, true);
+                ownsTemp = false;
+                _doc = next;
+                return true;
+            }
+            catch { return false; }
+            finally
+            {
+                if (ownsTemp) try { File.Delete(tmp); } catch { }
+            }
         }
     }
 

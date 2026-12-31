@@ -21,12 +21,15 @@ internal sealed partial class MemoryStore
 {
     internal const string OwnTimeRevisitEntry = "own_time_tool_call";
     internal const string MainRevisitEntry = "main_tool_call";
-    private ThoughtRevisitTarget? RevisitVisibleTarget(MemoryTurn note, string body, string location)
+    private ThoughtRevisitTarget? RevisitVisibleTarget(MemoryTurn note, string body, string location,
+        Func<string, MemoryTurn?>? read = null)
     {
         if (note.Kind != "reflection.note" || body.Length == 0 || note.Origin != "reflection"
             || !(IsActiveLifecycle(note) || IsSettledLifecycle(note))) return null;
         var target = SourceVersion("note", note);
-        return CaptureExplicitRevisitTarget(note.EventId) == target ? new(target, body, location) : null;
+        var current = read == null ? CaptureExplicitRevisitTarget(note.EventId)
+            : read(note.EventId) is { } live ? SourceVersion("note", live) : null;
+        return current == target ? new(target, body, location) : null;
     }
 
     internal string DescribeRecentRevisitAnnotationForNote(MemoryTurn note)
@@ -69,6 +72,10 @@ internal sealed partial class MemoryStore
                 .DistinctBy(t => (t.EventId, SourceVersion("note", t))).ToArray();
             bool Shown(MemoryTurn t) => t.ProjectedThoughtLine.Length > 0
                 && actualContext.Contains(t.ProjectedThoughtLine, StringComparison.Ordinal);
+            var visible = pool.Where(t => t.ProjectedThoughtLine.Length > 0
+                ? Shown(t) : actualContext.Contains(DescribeThoughtVersion(t, pool), StringComparison.Ordinal)).ToArray();
+            var read = _longTermEnabled && _experienceArchiveEnabled && visible.Length > 0
+                ? CreateRevisitNoteReader(visible.Select(t => t.EventId)) : null;
             request.ThoughtSourceHandles.Clear();
             if (request.RequestConfig.CanExpandThoughtSources && request.ReviewToolEnabled && !request.IsAutonomousImpulse)
             {
@@ -87,13 +94,12 @@ internal sealed partial class MemoryStore
                 {
                     if (group.Count() != 1) continue;
                     var t = group.Single();
-                    if (RevisitVisibleTarget(t, t.Text, "current_context") is {} target)
+                    if (RevisitVisibleTarget(t, t.Text, "current_context", read) is {} target)
                         request.ThoughtSourceHandles.Add(group.Key, target.Target);
                 }
             }
-            request.RevisitBaseTargets = pool.Where(t => t.ProjectedThoughtLine.Length > 0
-                    ? Shown(t) : actualContext.Contains(DescribeThoughtVersion(t, pool), StringComparison.Ordinal))
-                .Select(t => RevisitVisibleTarget(t, t.Text, "current_context:note=" + t.EventId))
+            request.RevisitBaseTargets = visible
+                .Select(t => RevisitVisibleTarget(t, t.Text, "current_context:note=" + t.EventId, read))
                 .Where(t => t != null
                     && !(lastCompletion != null
                         && lastCompletion.Invocation.Target == t!.Target
@@ -115,7 +121,7 @@ internal sealed partial class MemoryStore
             {
                 // Bind only fully shown speech. A self-question, generation
                 // record or an interpretation of the scene is not evidence.
-                request.LastOpenedExchange = scene.Pages.All(p => p.BodyIncluded && p.Offset == 0
+                request.LastOpenedExchange = scene.ExchangeReply != null && scene.Pages.All(p => p.BodyIncluded && p.Offset == 0
                     && p.NextOffset == null && p.Text == p.Unit.Text) && scene.ActualSourceRecords.Count is >= 2 and <= 32
                     ? scene.ActualSourceRecords.Select(t => t.EventId).ToArray() : null;
             }
@@ -126,7 +132,19 @@ internal sealed partial class MemoryStore
                 if (!request.RevisitToolTargets.Any(t => t.Target == target.Target)) request.RevisitToolTargets.Add(target);
             }
             var bodies = new List<(MemoryTurn Turn, string Text)>();
-            if (outcome.RevisitRead is {} revisit) bodies.AddRange(revisit.Items.Select(i => (i.Turn, i.Text)));
+            if (outcome.RevisitRead is {} revisit)
+            {
+                bodies.AddRange(revisit.Items.Select(i => (i.Turn, i.Text)));
+                // In her own time a focused comparison is an intentional
+                // read too. Only offer a complete, still revisitable note.
+                if (alone && revisit.Options.Scope == "focus")
+                {
+                    var available = revisit.Items.Where(i => i.Material.Ref.Kind == "note"
+                        && (IsActiveLifecycle(i.Turn) || IsSettledLifecycle(i.Turn))).ToArray();
+                    if (available.Length == 1 && available[0] is { Offset: 0, NextOffset: null } i && i.Text == i.Turn.Text)
+                        AddTarget(i.Turn, i.Text, "tool:" + callId);
+                }
+            }
             if (outcome.ChatHistory is {} history) bodies.AddRange(history.Items.Where(i => i.BodyIncluded).Select(i => (i.Turn, i.Text)));
             if (outcome.DayArtifacts is {} days) bodies.AddRange(days.Items.Select(i => (i.Turn, i.Text)));
             if (outcome.ThoughtRead is {} thoughts && thoughts.Options.Scope == "record")
@@ -140,10 +158,8 @@ internal sealed partial class MemoryStore
                 .Concat(outcome.ThoughtRead?.Items.Select(i => i.Turn) ?? Array.Empty<MemoryTurn>())
                 .Concat(outcome.ThoughtRead?.AnchorTurn is {} anchor ? new[] { anchor } : Array.Empty<MemoryTurn>()),
                 Array.Empty<MethodSource>(), null, true);
-            var previous = request.RevisitToolBasis;
-            request.RevisitToolBasis = previous == null ? basis : new(
-                previous.Dependencies.Concat(basis.Dependencies).Distinct().ToArray(), previous.Complete && basis.Complete,
-                previous.GeneratedSources);
+            request.RevisitToolBasis = DialogueRequest.MergeReflectionBases(request.RevisitToolBasis, basis,
+                outcome.RevisitRead?.Purpose?.Basis);
         }
     }
 
@@ -175,7 +191,7 @@ internal sealed partial class MemoryStore
     private string? PreviousConversationId()
     {
         var previous = GetExperienceValidationTurns(includeSuppressed: true)
-            .Where(t => t.SessionId.Length > 0 && t.SessionId != _sessionId && IsConversationRecord(t))
+            .Where(t => t.SessionId.Length > 0 && t.SessionId != _sessionId && IsConversationRecord(t) && !IsLocalManagementInput(t))
             .MaxBy(t => (t.Timestamp, t.Sequence));
         return previous?.SessionId;
     }

@@ -17,13 +17,14 @@ internal sealed partial class MemoryStore
         var history=GetRequestHistorySelection(config,RevalidateRequestHistory(GetRequestHistory(config))).Select(t=>t.Copy()).ToArray();
         var snapshot=new ContextRelevanceSnapshot {Owner=owner,Generation=generation,Root=_root,Session=_sessionId,Query=query,
             ContextHash=RelevanceContextHash(history),History=history,Model=semantic?.ModelRevision??"none",Index=semantic?.IndexVersion??"none"};
-        var catalog=LogicalDialogueCatalog.Build(ReadExperiences());
+        var catalog=LogicalDialogueCatalog.Build(ReadExperiences().Where(t => !IsLocalManagementInput(t)).ToList());
         var ids=history.Select(t=>t.EventId).ToHashSet(StringComparer.Ordinal);
-        var historyOwners=LogicalDialogueCatalog.Build(history).Units.Select(u=>u.Key).ToHashSet(StringComparer.Ordinal);
+        var historyUnits=LogicalDialogueCatalog.Build(history).Units;
+        var historyOwners=historyUnits.Select(u=>u.Key).ToHashSet(StringComparer.Ordinal);
         var generatedReplies=GetQualifiedGeneratedReplies(query,config);
         var answerOwners=generatedReplies.Select(s=>new ContextRelevanceAnswerOwner(s,GeneratedMappedOriginals(s))).ToArray();
         snapshot.GeneratedIdentities=answerOwners.ToDictionary(a=>a.Source.Key,a=>a.Identity,StringComparer.Ordinal);
-        foreach(var unit in LogicalDialogueCatalog.Build(history).Units)
+        foreach(var unit in historyUnits)
         {
             var identity=ContextRelevanceViewIdentity.ForUnit(unit,answerOwners);
             foreach(var member in unit.Members)snapshot.HistoryIdentities[member.EventId]=identity;
@@ -67,7 +68,7 @@ internal sealed partial class MemoryStore
                 var provenance=Provenance(new[]{source.SourceUserId});
                 var sourceUser=provenance.FirstOrDefault(t=>t.EventId==source.SourceUserId&&t.Role=="user");
                 items.Add(new() {Id=wire,Kind="generated_reply",Version=source.VersionFingerprint,Text=source.BodyText,Role="assistant",Origin="generated_public_answer",
-                    Coverage="received_public_text;not_all_confirmed_said;player_reading_unknown",Timestamp=source.Metadata.CapturedAtUtc,Generated=source,
+                    Coverage="received_public_text;not_all_confirmed_said;player_reading_unknown",Timestamp=source.ReadMetadata.CapturedAtUtc,Generated=source,
                     Identity=snapshot.GeneratedIdentities[source.Key],
                     SourceUserId=source.SourceUserId,SourceUserText=sourceUser?.Text??"",SourceUserFingerprint=sourceUser==null?"":LogicalDialogueCatalog.RawFingerprint(sourceUser),
                     Provenance=provenance,HitStart=hit?.CharStart??DiscoveryHitOffset(source.BodyText,query,null),HitEnd=hit?.CharEnd??0,DiscoveryScore=hit?.Score??double.NegativeInfinity});
@@ -150,7 +151,7 @@ internal sealed partial class MemoryStore
         if(RelevanceContextHash(history)!=snapshot.ContextHash)return false;
         foreach(var source in snapshot.RecentGenerated)
             if(GetExactGeneratedReply(source.Key,snapshot.Query,config) is not {} live||live.VersionFingerprint!=source.VersionFingerprint)return false;
-        var catalog=LogicalDialogueCatalog.Build(ReadExperiences());
+        var catalog=LogicalDialogueCatalog.Build(ReadExperiences().Where(t => !IsLocalManagementInput(t)).ToList());
         bool RawCurrent(MemoryTurn old)=>catalog.FindByEvent(old.EventId)?.Members.FirstOrDefault(t=>t.EventId==old.EventId) is {} t
             &&LogicalDialogueCatalog.RawFingerprint(t)==LogicalDialogueCatalog.RawFingerprint(old)&&IsMentionAllowed(t)&&IsNativeSupplyAllowed(t);
         var thoughts=GetReflectionNotes(int.MaxValue).Concat(GetSettledNotes(int.MaxValue)).Concat(GetReflectionLessons(int.MaxValue))
@@ -176,7 +177,7 @@ internal sealed partial class MemoryStore
         var selected=plan.Selected.ToArray();
         // Exact original questions and thought sources are provenance, not fresh
         // relevance anchors. No sequence-neighbour or timestamp family inference.
-        var catalog=LogicalDialogueCatalog.Build(ReadExperiences());
+        var catalog=LogicalDialogueCatalog.Build(ReadExperiences().Where(t => !IsLocalManagementInput(t)).ToList());
         var provenance=selected.SelectMany(i=>i.Provenance).Select(t=>catalog.FindByEvent(t.EventId)).Where(u=>u!=null).DistinctBy(u=>u!.Key).ToArray();
         // Keep original typed discovery for separate B1 and explicit-thought consumers.
         var allowed=result.Candidates.Where(c=>c.Kind is not ("utterance" or "message" or "generated_reply")).ToList();

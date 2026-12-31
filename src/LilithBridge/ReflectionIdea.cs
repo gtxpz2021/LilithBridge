@@ -18,13 +18,17 @@ internal sealed partial class MemoryStore
                 return new(PrivateLineValidity.PermanentlyInvalidated, "idea_source_invalid");
             var suppressed = SuppressedExperienceIds();
             if (proof.Records.Any(r => suppressed.Contains(r.EventId)
-                    || r.SourceEventIds?.Any(suppressed.Contains) == true)
+                    || r.SourceEventIds?.Any(suppressed.Contains) == true
+                    || r.Dependencies?.Any(d => suppressed.Contains(d.EventId)) == true)
                 || proof.SceneIds.Any(suppressed.Contains))
                 return new(PrivateLineValidity.PermanentlyInvalidated, "idea_source_removed");
             if (PaperSourcesPermitted(PaperSourceSnapshot.FromPersisted(proof), inheritAmbientPolicy: true))
                 return new(PrivateLineValidity.Valid, "ok");
-            // Revoked or corrected history cannot indefinitely occupy the only
-            // slot. A mention pause or temporarily unavailable storage can.
+            // Distinguish permanent withdrawal from a temporary read boundary.
+            if (proof.B1Refs.Length > 0 && ReadB1Storage(true, initializeMissing: false) is { } doc
+                && proof.B1Refs.Any(b => doc.DeletedVersions.Contains(b.Version)
+                    || B1ManagementState(doc, b.Version) is "withdrawn" or "deleting" or "deleted" or "suppressed"))
+                return new(PrivateLineValidity.PermanentlyInvalidated, "idea_source_withdrawn");
             var corrections = ActiveCorrectionList();
             if (proof.Records.Any(r => r.Kind == "utterance"
                     && corrections.Any(c => c.SourceEventId != r.EventId && c.SourceEventIds.Contains(r.EventId))))
@@ -48,14 +52,19 @@ internal sealed partial class BridgeController
     [HideFromIl2Cpp]
     private void ConsiderReflectionIdea(MemoryStore.B1ReconsiderationOwner reflection, B1ReflectionAccepted accepted)
     {
-        if (!ReferenceEquals(reflection.Store, _memory) || !reflection.ExperienceAnchored) return;
+        if (!ReferenceEquals(reflection.Store, _memory) || !reflection.ExperienceAnchored
+            || reflection.OriginalWordsOnly && !_config.PairedReadingForLater) return;
         try
         {
             var proof = _memory.ToPersistedPaperSourceProof(_memory.CapturePaperSourcesForB1(reflection));
             string result = accepted.ForLater is { Length: > 0 } text
-                ? accepted.OnOccasion is { Length: > 0 } occasion
-                    ? HoldReflectionThread(text, occasion, proof, reflection.PaperOffer?.Target)
-                    : HoldReflectionLine(text, "", proof, reflection.PaperOffer?.Target, DateTimeOffset.UtcNow)
+                ? accepted.OnOccasion switch
+                {
+                    "next_exchange" when reflection.OriginalWordsOnly =>
+                        KeepReflectionFor(text, "", proof, null, DateTimeOffset.UtcNow, true),
+                    { Length: > 0 } occasion => HoldReflectionThread(text, occasion, proof, reflection.PaperOffer?.Target),
+                    _ => HoldReflectionLine(text, "", proof, reflection.PaperOffer?.Target, DateTimeOffset.UtcNow)
+                }
                 : HoldReflectionIdea(accepted.OptionalIdleImpulse!, proof, reflection.PaperOffer?.Target, DateTimeOffset.UtcNow);
             NativeEventLog.Trace("idle_life.reflection_idea", "mod", "system", result,
                 "kind=" + (accepted.OptionalIdleImpulse?.Act ?? "open"));
@@ -104,6 +113,11 @@ internal sealed partial class BridgeController
     [HideFromIl2Cpp]
     internal string HoldReflectionLine(string text, string proposedAct, PersistedPaperSourceProof proof,
         PaperRevisionTarget? paper, DateTimeOffset now)
+        => KeepReflectionFor(text, proposedAct, proof, paper, now, false);
+
+    [HideFromIl2Cpp]
+    private string KeepReflectionFor(string text, string proposedAct, PersistedPaperSourceProof proof,
+        PaperRevisionTarget? paper, DateTimeOffset now, bool exchange)
     {
         if (!_config.ProactiveEnabled || !_config.EmbodiedVerbsEnabled || !_config.EmbodiedIdleLifeEnabled
             || !B1CapabilityOwner.ReflectionEnabled(_config)) return "disabled";
@@ -111,8 +125,7 @@ internal sealed partial class BridgeController
             || text.Length > (proposedAct.Length == 0 ? 240 : LilithRoomTool.MaxIdeaChars)) return "invalid";
         var roomRoot = _roomSandbox?.RootPath ?? Path.Combine(DataPaths.Root(), "LilithRoom");
         using var mention = _memory.BeginMentionRequest("", false);
-        var slot = RestorePrivateLine(_config, roomRoot);
-        if (slot.Value != null) return "slot_occupied";
+        RestorePrivateLines(_config, roomRoot);
         var deps = Array.Empty<PrivateLineDependency>();
         if (paper != null)
         {
@@ -121,16 +134,11 @@ internal sealed partial class BridgeController
             if (fp.Length == 0) return "paper_changed";
             deps = new[] { new PrivateLineDependency("paper", paper.Id, fp) };
         }
-        var idea = new SessionState.PrivateLine(text, now, "quiet", "")
+        var idea = new SessionState.PrivateLine(text, now, exchange ? "next_exchange" : "quiet", "")
         {
             ReflectionBasis = proof, ProposedAct = proposedAct,
-            Dependencies = deps, WaitForPlayer = _selfOpportunityUsed
+            Dependencies = deps, WaitForPlayer = !exchange && _selfOpportunityUsed
         };
-        if (PrivateLineSourceGuard.Evaluate(idea, _memory, roomRoot).Validity != PrivateLineValidity.Valid)
-            return "source_not_available";
-        if (!_sessionState.ReplaceLine(slot, idea)) return "slot_changed";
-        if (_config.PersistedSelfDraftEnabled && !PersistedSelfDraftStore.Save(DataPaths.Root(), idea))
-            return "held_session_only";
-        return "held";
+        return _memory.KeepReflectionLine(_sessionState, idea, roomRoot, _config.PersistedSelfDraftEnabled);
     }
 }

@@ -121,12 +121,10 @@ internal sealed partial class BridgeController : MonoBehaviour
         {
             // BepInEx's global object already persists.
         }
-        _runtimeMemory = NaturalMemory.CreatePipeline(_memory, _config);
+        _runtimeMemory = RuntimeMemoryPipeline.Create(_memory, _config);
         TickSemanticRuntime();
         TickSttRuntime();
         TickTtsRuntime();
-        NativeEventLog.Trace("memory.natural.initialization", "mod", "system", "natural memory writer initialization",
-            "writer=" + _config.MemoryUserWriteEnabled + ";extract_every_turn=" + _config.AutonomousMemoryExtractEveryTurn);
         NativeEventLog.Trace("bridge.start", "mod", "system",
             "LilithBridge ready; native interactions are preserved");
     }
@@ -245,9 +243,10 @@ internal sealed partial class BridgeController : MonoBehaviour
         TrackNativeStateChanges();
         MaybeTriggerProactive();
         TickTestInput();
+        _memory.TickB1Lexicon(_systemReady && !_listening && !_requestPending && !_reflectionInProgress
+            && !_aiSpeechActive && !_sessionState.NativeDialogueActive && !_sessionState.PlayerOptionsShowing);
         TryScheduleMemoAnnotation();
         TryScheduleNoteSupplement();
-        TryDeliverPendingPaper();
         TryScheduleReflection();
         TryConsolidateDream();
         TickSharedActivity();
@@ -260,7 +259,10 @@ internal sealed partial class BridgeController : MonoBehaviour
             && LilithChoiceDirector.AllowsEnterWhenOptionsShowing(_sessionState.PlayerOptionsShowing, _choiceDirector.IsAiChoiceActive)
             && !NativeStateInspector.IsSleeping
             && NativeInput.IsGameForeground(), _listening ? _inputField : null);
+        bool showingReceipt = _saveStatus.HasMemoryReceipt;
         _saveStatus.Tick(transform, _inputField.StyleText, _memory, NativeInput.IsGameForeground());
+        if (showingReceipt && !_saveStatus.HasMemoryReceipt && _config.ReplyWindowSeconds > 0)
+            _replyWindowUntil = Time.unscaledTime + _config.ReplyWindowSeconds;
         NativeUiViewport.Tick();
         _inputField.TickMonitorLease();
         TickScreenCapture();
@@ -399,6 +401,8 @@ internal sealed partial class BridgeController : MonoBehaviour
             }
         }
 
+        // Let this frame's input (including opening the editor) go first.
+        TryDeliverPendingPaper();
         if (_queuedReply != null)
         {
             if (!CanShowReplyNow())
@@ -876,6 +880,7 @@ internal sealed partial class BridgeController : MonoBehaviour
                 bool lie = state.IsLieDown;
                 if (sleep != _lastSleep)
                 {
+                    if (sleep) _client?.IdleSocket.Reset();
                     _lastSleep = sleep;
                     _memory.AddEvent("character.state", sleep ? "Lilith fell asleep" : "Lilith woke up", "", "lilith");
                     _sessionState.AddSceneEvent(new LilithSceneEvent
@@ -1247,7 +1252,9 @@ internal sealed partial class BridgeController : MonoBehaviour
             {
                 var self = QuietDraftOpportunity(now, sinceInteraction, IdleLifeDirector.GetSystemIdleSeconds(),
                     sensoryInterruptCost == "high_focus", DateTimeOffset.UtcNow);
-                if (self != null) candidate = self;
+                if (self != null && !suppressedKinds.Contains(self.Kind)
+                    && !(self.Kind == "open_time" && suppressedKinds.Contains("reflection_idea")))
+                    candidate = self;
             }
             if ((candidate == null || candidate.Priority < SelfDraftPriority)
                 && !suppressedKinds.Contains("craft_return") && now >= _nextCraftReturnCheck && _craftWorker?.AwaitingReturn() is { } returningWork
@@ -1289,22 +1296,22 @@ internal sealed partial class BridgeController : MonoBehaviour
         if (dispatchedKind == "craft_return" && (suppliedCraft == null || _craftWorker?.ClaimReturn(suppliedCraft) != true)) return;
         bool dispatched = (string.Equals(dispatchedKind, "mid_session_linger", StringComparison.Ordinal)
             || string.Equals(dispatchedKind, "own_discovery", StringComparison.Ordinal)
-            || dispatchedKind is "own_draft" or "quiet_presence" or "reflection_idea" or "craft_return")
+            || dispatchedKind is "own_draft" or "quiet_presence" or "reflection_idea" or "open_time" or "craft_return")
             && _config.EmbodiedVerbsEnabled
             ? SubmitAutonomousImpulse(reason, dispatchedKind, suppliedDiscovery, suppliedCraft)
             : SubmitProactive(reason, dispatchedKind, suppliedDiscovery);
         if (!dispatched)
             return;
-        if (selectedSensoryProactiveSeq > 0)
-            _sensoryClient.AcknowledgeConsumed(_config, selectedSensoryProactiveSeq, consumedProactive: true);
-        _lastProactiveAt = now;
-        _proactivePacing.MarkDispatched(now, dispatchedKind, localNow, _config);
-        if (dispatchedKind is "mid_session_linger" or "own_draft" or "quiet_presence" or "reflection_idea")
+        WhenParticipationPrepared(() =>
         {
-            MarkSelfOpportunityDispatched();
-        }
-        NativeEventLog.Trace("meta.proactive.send", "mod", "system",
-            "proactive message sending", reason);
+            if (selectedSensoryProactiveSeq > 0)
+                _sensoryClient.AcknowledgeConsumed(_config, selectedSensoryProactiveSeq, consumedProactive: true);
+            _lastProactiveAt = now;
+            _proactivePacing.MarkDispatched(now, dispatchedKind, localNow, _config);
+            MarkDispatchedOpportunity(dispatchedKind);
+            NativeEventLog.Trace("meta.proactive.send", "mod", "system",
+                "proactive message sending", reason);
+        });
     }
 
     private static bool HasActiveNativeStoryForProactive()
@@ -1906,10 +1913,14 @@ internal sealed partial class BridgeController : MonoBehaviour
     [HideFromIl2Cpp]
     private void OnApiResult(ApiResult result)
     {
+        result.Response.Tail?.Mark(result, "on_result");
         CaptureReceivedPublicReply(result);
+        result.Response.Tail?.Mark(result, "captured");
         // A quiet receipt is terminal for this result object.
+        if (result.QuietDecision?.Reserved == true) return;
         if (result.DeliveryOutcome is "in_game" or "quiet" or "quiet_note" or "quiet_note_queued" or "quiet_note_skipped"
-            or "choices" or "choices_note" or "choices_note_queued" or "choices_note_skipped" or "delivery_unknown" or "expression") return;
+            or "choices" or "choices_note" or "choices_note_queued" or "choices_note_skipped" or "delivery_unknown" or "expression"
+            or "choices_unavailable" or "choices_queued" or "choices_queued_note" or "choices_queued_note_queued" or "choices_queued_note_skipped") return;
         result.DialogueRequest?.PreparationTrace?.Finish("api_result");
         if (!IsCurrentDialogue(result.DialogueRequest) || !NativeLinkageAllows(result)) return;
         if (CancelDeliveryForSleep(receivingResult: true)) return;
@@ -1947,18 +1958,26 @@ internal sealed partial class BridgeController : MonoBehaviour
             FinishUndeliveredReply(result, wasProactiveError);
             return;
         }
-        if (TrySettleExpression(result) || TrySettleProactiveSilence(result)) return;
+        if (TrySettleQuietDecision(result) || TrySettleExpression(result) || TrySettleProactiveSilence(result)) return;
         if (string.IsNullOrWhiteSpace(result.Text) && !NativeMemoReplySegments.AwaitingSettlement(result))
         {
             if (result.DialogueRequest?.StagedChoicePlan != null)
             {
-                bool shown = TryPresentStagedChoices(result, waitForLineDone: TemporaryOutputBlocksFinal);
+                bool accepted = TryPresentStagedChoices(result, waitForLineDone: TemporaryOutputBlocksFinal);
                 SettlePrivateLine(result);
                 CommitDeliveredRoomChanges(result);
                 _proactiveRequest = false;
                 _activeProactiveKind = "";
-                result.DeliveryOutcome = shown ? "choices" : "choices_unavailable";
-                _memory.EndReflectionDelivery(result.SourceUserEventId, result.DialogueRequest.Id, shown ? "completed" : "not_shown", shown);
+                string choiceUser = result.SourceUserEventId, choiceRequest = result.DialogueRequest.Id;
+                void SettleChoices(bool shown)
+                {
+                    result.DeliveryOutcome = shown ? "choices" : "choices_unavailable";
+                    _memory.EndReflectionDelivery(choiceUser, choiceRequest, shown ? "completed" : "not_shown", shown);
+                }
+                if (accepted && _choiceDirector.WatchPendingDisplay(SettleChoices))
+                    result.DeliveryOutcome = "choices_queued";
+                else
+                    SettleChoices(accepted);
                 return;
             }
             else
@@ -1969,6 +1988,7 @@ internal sealed partial class BridgeController : MonoBehaviour
                 {
                     _proactiveRequest = false;
                     _activeProactiveKind = "";
+                    if (result.DialogueRequest is { } emptyOwner) emptyOwner.SettledWithoutReply = true;
                     _memory.EndReflectionDelivery(result.SourceUserEventId, result.DialogueRequest?.Id ?? result.RequestId, "failed_or_empty", false);
                     return;
                 }
@@ -2019,6 +2039,7 @@ internal sealed partial class BridgeController : MonoBehaviour
                     _config,
                     list => repairRecallUsed = list);
                 _requestPending = true;
+                result.Response.Tail = null; // A repair adds a separate generation.
                 NativeEventLog.Trace("coherence.mismatch", "mod", "lilith",
                     "response mentioned the wrong touch area", mismatch);
                 Task.Run(async () =>
@@ -2172,6 +2193,7 @@ internal sealed partial class BridgeController : MonoBehaviour
                 NativeMemoTarget? memoTarget = memoCapture.Target;
                 PaperSourceSnapshot paperSources = _memory.CapturePaperSources(
                     paperCapture.Sources.Concat(_memory.GetRequestHistorySelection(requestConfig, finalRequestHistory)).Concat(recallFollowUpUsed ?? Array.Empty<MemoryTurn>()), _sessionState.RecentEvents, userText, !_proactiveRequest);
+                originalResult.Response.Tail = null; // Follow-up may resume this original reply.
                 Task.Run(async () =>
                 {
                     try
@@ -2247,6 +2269,7 @@ internal sealed partial class BridgeController : MonoBehaviour
                     _memory.CapturePaperSources(Array.Empty<MemoryTurn>(),Array.Empty<LilithSceneEvent>(),userText,true),
                     ()=>storyCheck?.Invoke()==true);
                 if(!TryBindRecallSupplement(originalResult,supplement))return;
+                originalResult.Response.Tail = null; // Follow-up may resume this original reply.
                 Task.Run(async () =>
                 {
                     try
@@ -2293,7 +2316,6 @@ internal sealed partial class BridgeController : MonoBehaviour
         // Keep request control restrictions at the final handoff as well as in
         // the client, without judging or replacing ordinary public wording.
         DeepSeekClient.ClearHistoricalRequestControls(result);
-        result.EnforceMemoryOperationOutcome();
         if (result.ClaimBoundary?.RequiresSourceCheck == true)
         {
             NativeEventLog.Trace("player_claim.boundary", "mod", "system",
@@ -2511,21 +2533,12 @@ internal sealed partial class BridgeController : MonoBehaviour
     [HideFromIl2Cpp]
     private void ApplyAutonomousMemory(ApiResult result)
     {
-        // Counters describe this reply only; a previous turn's totals must never
-        // leak into the delivery-time extraction gate.
-        result.MainModelCandidateCount = 0;
-        result.MainModelCandidateWrites = 0;
-        if (result.IsMemoryOperation || result.IsLocalFallback || !_config.AutonomousMemoryEnabled)
+        if (result.IsLocalFallback || !_config.AutonomousMemoryEnabled)
             return;
 
-        int candidates = 0;
-        int writes = 0;
         foreach (MemoryPatch patch in result.AutonomousMemoryPatches)
         {
-            candidates++;
             RuntimeProposalResult candidateResult = SubmitMainModelPatch(patch);
-            if (candidateResult.WriteSucceeded)
-                writes++;
             NativeEventLog.Trace("memory.phase2.main_model_candidate", "model", "lilith",
                 "main model proposal routed to candidate pipeline",
                 patch.Action + ";" + patch.Text
@@ -2537,8 +2550,7 @@ internal sealed partial class BridgeController : MonoBehaviour
 
         foreach (string text in result.AutonomousMemoryRemovals)
         {
-            // Removals are not main-model writes; they stay the auxiliary pass's
-            // work at the existing legacy boundary and are counted separately.
+            // A proposed removal is not a user-authorized operation.
             _runtimeMemory.LegacySink.Capture("main_model_forget", text);
             NativeEventLog.Trace("memory.phase2.legacy_forget_audit", "model", "lilith",
                 "main model forget captured as legacy audit only; not applied",
@@ -2547,10 +2559,7 @@ internal sealed partial class BridgeController : MonoBehaviour
 
         foreach (string text in result.AutonomousMemories)
         {
-            candidates++;
             RuntimeProposalResult candidateResult = SubmitMainModelText(text);
-            if (candidateResult.WriteSucceeded)
-                writes++;
             NativeEventLog.Trace("memory.phase2.main_model_candidate", "model", "lilith",
                 "main model remember routed to candidate pipeline",
                 text + ";state=" + candidateResult.State
@@ -2558,9 +2567,6 @@ internal sealed partial class BridgeController : MonoBehaviour
                 + ";reason=" + candidateResult.Reason
                 + ";write_succeeded=" + candidateResult.WriteSucceeded);
         }
-
-        result.MainModelCandidateCount = candidates;
-        result.MainModelCandidateWrites = writes;
     }
 
     [HideFromIl2Cpp]
@@ -2607,47 +2613,6 @@ internal sealed partial class BridgeController : MonoBehaviour
         });
     }
 
-    [HideFromIl2Cpp]
-    private void TryScheduleAutonomousMemoryExtraction(ApiResult result)
-    {
-        BridgeConfig requestConfig = _config;
-        AutonomousExtractionDecision decision = AutonomousExtractionPolicy.Evaluate(
-            requestConfig.AutonomousMemoryEnabled, requestConfig.MemoryUserWriteEnabled,
-            result.SourceUserEventId.Length > 0, result.MainModelCandidateWrites,
-            result.AutonomousMemoryRemovals.Count, requestConfig.AutonomousMemoryExtractEveryTurn);
-        if (!decision.ShouldSchedule) return;
-
-        NaturalMemoryRequest? request = _memory.CaptureNaturalMemoryRequest(
-            result.SourceUserEventId, result.SourceUserText, applyPreGate: requestConfig.NaturalMemoryPreGateEnabled);
-        if (request == null) return;
-        // Only report scheduled work after permission checks and local filtering.
-        NativeEventLog.Trace("memory.phase2.aux_extraction_gate", "mod", "system",
-            "delivery-time auxiliary extraction scheduled",
-            "candidates=" + result.MainModelCandidateCount + ";writes=" + result.MainModelCandidateWrites
-            + ";removals=" + result.AutonomousMemoryRemovals.Count + ";" + decision.Describe()
-            + ";pre_gate=" + requestConfig.NaturalMemoryPreGateEnabled);
-        System.Threading.Interlocked.Increment(ref _sharedActivityAuxRequests);
-        Task.Run(async () =>
-        {
-            try
-            {
-            string? raw = await _client.DecideNaturalMemoryAsync(requestConfig, request,
-                System.Threading.CancellationToken.None).ConfigureAwait(false);
-            NaturalMemoryDecision? operation = NaturalMemory.Parse(raw);
-            _mainThread.Enqueue(() =>
-            {
-                NaturalMemoryResult applied = _memory.ApplyNaturalMemoryDecision(request,
-                    _config.MemoryUserWriteEnabled && _config.AutonomousMemoryEnabled
-                        && _config.AutonomousMemoryExtractEveryTurn ? operation : null, _runtimeMemory);
-                if (applied.Applied && applied.Reason == "source_suppressed")
-                    _sessionState.SuppressSources(_memory.IsExperienceSuppressed);
-                NativeEventLog.Trace("memory.natural.settled", "mod", "system", "auxiliary natural memory decision settled",
-                    "action=" + (operation?.Action ?? "none") + ";applied=" + applied.Applied + ";reason=" + applied.Reason);
-            });
-            }
-            finally { System.Threading.Interlocked.Decrement(ref _sharedActivityAuxRequests); }
-        });
-    }
     /// <summary>
     /// Observation only (0.3.94). Records when the player asks her to confirm
     /// something he says he once said, and whether his own archived words support
@@ -3045,9 +3010,9 @@ internal sealed partial class BridgeController : MonoBehaviour
         _dayTaskInProgress = false;
         if (result == null)
         {
-            bool fallback = _memory.CreateDreamForDay(DateTimeOffset.Now.Date);
+            // Preserve the normal retry interval and leave this window uncovered.
             NativeEventLog.Trace("memory.day_task.empty", "mod", "system",
-                "day pass returned nothing", "local_fallback=" + fallback);
+                "day pass returned nothing", "saved=false");
             return;
         }
         bool saved = _memory.ApplyDayTask(result, snapshot, out string reason);

@@ -22,8 +22,17 @@ internal sealed partial class DialogueRequest
     // an ordinary quiet interval. HTTP and material limits are unchanged.
     internal int ReadLimit => ReviewContext.MaxCallsPerTurn + (PersonalTime && ScopedParticipationRead
         && SharedTurn == null && ReviewHandoff == null && ReviewBudget == null ? 1 : 0);
-    internal bool CanStartReviewRead=>(ReviewBudget?.Calls??ReviewCalls)<ReadLimit
-        &&ReviewBudget?.AllowsNewSteps!=false&&ReviewHttpLeft>1&&RemainingHttpAttempts>1&&!IsCancelled;
+    // Before admission we need this HTTP slot and a slot to answer after
+    // the read. At dispatch TryBeginHttp has already charged this packet.
+    // No new read, extra attempt or extension of an expired grant is issued.
+    private bool ReviewReadFits(int needed) => (ReviewBudget?.Calls ?? ReviewCalls) < ReadLimit
+        && ReviewBudget?.AllowsNewSteps != false && ReviewHttpLeft >= needed
+        && RemainingHttpAttempts >= needed && !IsCancelled;
+    internal bool CanStartReviewRead => ReviewReadFits(2);
+    internal bool ReviewHintStillUsable(int before, ReviewProcess? budget) =>
+        ReferenceEquals(budget, ReviewBudget)
+        && (HttpAttempts == before ? CanStartReviewRead
+            : HttpAttempts == before + 1 && ReviewReadFits(1));
     internal bool ChatHistoryRequestFits(long bytes)=>bytes>=0
         && bytes<=ChatHistoryMaxRequestBytes && ChatHistoryReservedBytes+bytes<=ChatHistoryMaxTotalBytes;
     internal bool ObserveChatHistoryRequestBytes(long bytes)

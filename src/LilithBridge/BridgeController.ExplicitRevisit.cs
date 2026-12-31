@@ -43,6 +43,7 @@ internal sealed partial class BridgeController
             var registration = token.Register(() => completion.TrySetCanceled(token));
             _mainThread.Enqueue(() => HoldReflectionStep(owner, memory, ReflectionMayPrepare, () =>
             {
+                ChatGPTPreparation.Ready(send, ChatGPTPreparation.Lane.Explicit);
                 try
                 {
                     if (!CurrentReflectionPreparation(owner, memory) || token.IsCancellationRequested)

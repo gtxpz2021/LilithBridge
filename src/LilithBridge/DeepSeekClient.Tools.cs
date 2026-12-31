@@ -10,6 +10,112 @@ namespace LilithBridge;
 
 internal sealed partial class DialogueRequest
 {
+    // One narrow continuation of the second actual receipt. Never raise the
+    // general read limit or revive automatic pointers when new reads close.
+    private sealed record LocatedReview(ReviewProcess? Budget, ReviewToolOutcome Page,
+        string Scope, Dictionary<string, ReviewToolArgs> Choices, ConversationPageAnchor? Earlier);
+    private LocatedReview? _locatedReview;
+
+    internal void RememberLocatedReview(ReviewToolArgs? original, ReviewToolOutcome page)
+    {
+        _locatedReview = null;
+        // Called inside RegisterReviewOutcome, after final byte fitting, clipping,
+        // deduplication and source registration. Don't acquire the process lock here.
+        if (ReviewCalls != ReviewContext.MaxCallsPerTurn || !RequestConfig.ReviewContextSlimSchema
+            || original is not { OperationId.Length: 0, IncludePriorThought: false }
+            || page.IsControlReceipt || page.InspectionBodiesOmitted || page.SourceSnapshot == null
+            || !ChatHistorySnapshots.Contains(page.SourceSnapshot) || page.Json != ReviewSuppliedText.LastOrDefault())
+            return;
+        var choices = new Dictionary<string,ReviewToolArgs>(StringComparer.Ordinal);
+        if (original.Mode == "read" && page.LogicalMessage is { Status: "ok", PreviousSession: true,
+            OlderInConversation: true, Window: null, Pages.Count: > 0 } prior
+            && prior.Pages.All(p => p.BodyIncluded && p.Offset == 0 && p.Text == p.Unit.Text)
+            && page.Json == prior.Json)
+        {
+            // The second page does not publish another earlier_ref. Bind the
+            // next step to this page's own first unit only, including its version.
+            var head = prior.Pages[0].Unit;
+            var earlier = prior.Earlier ?? new ConversationPageAnchor(head.Key, head.VersionFingerprint);
+            choices.Add("#earlier", new(original.Question,"read","",new[] { "#earlier" },false));
+            _locatedReview = new(ReviewBudget,page,"previous_session",choices,earlier);
+        }
+        else if (original is { Mode: "discover", Discovery: { Reading: true, Clue: null, ExchangeRef: null, Scope: null } }
+            && page.ContextDiscovery is { Reading: true, FollowingClue: false, ShortRefs: {} aliases, Items.Count: > 0 } found
+            && page.Json == found.Json)
+        {
+            foreach (var item in found.Items)
+            {
+                if (!aliases.TryGetValue(item.Reference,out var alias) || !TryResolveReviewHandle(alias,out var handle)
+                    || handle is not { Mode: "discover" } || handle.HistoryRef != item.Reference
+                    || handle.VersionFingerprint != item.Version || item.Version.Length == 0) continue;
+                choices[alias] = new(original.Question,"message","",Array.Empty<string>(),false,
+                    Message:new LogicalMessageReadOptions(item.Reference),
+                    Traversal:new ExperienceTraversalOptions("exchange") { AnchorVersion = item.Version });
+            }
+            if (found.NextCursor.Length > 0)
+                choices.Add("#next", original with { Discovery = original.Discovery with { Cursor = found.NextCursor } });
+            if (choices.Count > 0)
+                _locatedReview = new(ReviewBudget,page,"archive_search",choices,null);
+        }
+    }
+
+    private bool LocatedReviewAvailable(int remaining) =>
+        _locatedReview is {} l && !_disposed && !IsCancelled && ReviewToolEnabled
+        && RequestConfig.ReviewContextSlimSchema && ReadLimit == ReviewContext.MaxCallsPerTurn
+        && ReviewCalls == ReadLimit && (ReviewBudget?.Calls ?? ReviewCalls) == ReviewCalls
+        && ReferenceEquals(ReviewBudget,l.Budget) && ReviewBudget?.AllowsNewSteps != false
+        && (ReviewBudget == null || ReviewBudget.OriginEvent == UserEventId)
+        && ReviewHttpLeft >= remaining && RemainingHttpAttempts >= remaining
+        && (l.Earlier == null || CanReadPreviousConversation)
+        && !CanFinishPreviousReply && ReadingLocators().Length == 0
+        && ReviewSuppliedText.LastOrDefault() == l.Page.Json && ChatHistorySnapshots.Contains(l.Page.SourceSnapshot!);
+
+    internal object? LocatedReviewMenu()
+    {
+        if (!LocatedReviewAvailable(2) || _locatedReview is not {} l) return null;
+        string instruction = l.Earlier != null ? "previous_session 填 ref=#earlier 再往前一页。"
+            : "archive_search 填上一页的一个 ref 看那一回。"
+              + (l.Choices.ContainsKey("#next") ? "填 ref=#next 可翻同一次搜索的下一页。" : "");
+        return new { type = "function", function = new { name = ReviewContext.ToolName,
+            description = "可直接回答，也可沿刚才的结果再看一次。" + instruction
+                + "continue_last 不填 ref，仍按原规则取回结果或续页。",
+            parameters = new { type = "object", properties = new Dictionary<string,object> {
+                ["scope"] = new { type = "string", @enum = new[] { l.Scope, "continue_last" } },
+                ["ref"] = new { type = "string", @enum = l.Choices.Keys.ToArray() }
+            }, required = new[] { "scope" }, additionalProperties = false } } };
+    }
+
+    // Only a registered argument object, never a model-supplied query or cursor,
+    // can redeem the third read. The ordinary take/status/stop paths are unchanged.
+    internal ReviewToolArgs? LocatedStep(string scope, string alias)
+        => LocatedReviewAvailable(1) && _locatedReview is {} l && l.Scope == scope
+            && l.Choices.TryGetValue(alias,out var step) ? step : null;
+
+    private bool CanFinishLocatedReview(ReviewToolArgs? step)
+    {
+        if (step == null || !LocatedReviewAvailable(1) || _locatedReview is not {} l) return false;
+        foreach (var choice in l.Choices)
+        {
+            if (!ReferenceEquals(step,choice.Value)) continue;
+            if (step.Message != null && (!TryResolveReviewHandle(choice.Key,out var current)
+                || current is not { Mode:"discover" } || current.HistoryRef != step.Message.Reference
+                || current.VersionFingerprint != step.Traversal?.AnchorVersion)) return false;
+            return ReviewSupplyPermitted();
+        }
+        return false;
+    }
+
+    // An opt-in, single-turn paper stage. No host attached in the game.
+    // A draft is published by the owner only after a successful, permitted delivery.
+    internal Func<string, string>? PaperStage { get; set; }
+    internal string PaperMenu { get; set; } = "";
+    internal int PaperAttempts { get; set; }
+    internal bool PaperStaged { get; set; }
+
+    internal const string SetAside = "set_aside";
+    internal bool CanSetAside => CanLeaveLine && Future == null && SharedTurn == null
+        && LineAtStart?.Value != null && PrivateLinePermission != null;
+
     // The next quiet turn must be able to open personal drafts, even if
     // neither the workbench nor the room is enabled.
     internal bool CanAttachQuietDraft => CanLeaveLine && LineAtStart != null && SupportsPrivateLine
@@ -23,8 +129,7 @@ internal sealed partial class DialogueRequest
         && ReviewStore != null && (Future == null || Future.Thread.Head.After == "talk");
     internal bool CanAttachTopicDraft => CanAttachToTalk && CanUseEncounterText;
     internal bool CanAttachDraft => CanAttachQuietDraft || CanAttachTopicDraft;
-    internal bool IsTalkChoice(string target, string after) => CanAttachToTalk
-        && (Future == null ? MemoryStore.IsOccasion(target) && after == "talk" : target == "revise" && after == "");
+    internal bool IsTalkChoice(string target, string after) => CanAttachToTalk && IsTalkTarget(target, after);
     internal bool CanAttachTo(string target, string after) => target == "quiet"
         ? CanAttachQuietDraft && after == "" : CanUseEncounterText && IsTalkChoice(target, after);
 
@@ -46,7 +151,7 @@ internal sealed partial class DialogueRequest
 }
 
 // Kept only inside a completion transaction; never persisted as character state.
-internal enum NativeToolKind { Screen, Review, RejectAll, MethodManage, MethodRead, WorkReference, ExpressionYield, RevisitAction, PresentChoices, ScheduleAmbush, WebForage, StageAct, RoomRead, RoomWrite, RoomPreview, RoomPresent, WorkbenchDelegate, LilithRoom, LeaveLine, EncounterText, InspectInterventions, Code }
+internal enum NativeToolKind { Screen, Review, RejectAll, MethodManage, MethodRead, WorkReference, ExpressionYield, RevisitAction, PresentChoices, ScheduleAmbush, WebForage, StageAct, RoomRead, RoomWrite, RoomPreview, RoomPresent, WorkbenchDelegate, LilithRoom, LeaveLine, EncounterText, InspectInterventions, Code, DecideNotes, PlayTogether, PaperStage, Turntable }
 
 // Actual declarations of this single HTTP, never copied into another completion.
 internal sealed record NativeToolOffer(bool Screen, bool Review, ReviewProcess? StopTarget,
@@ -59,9 +164,16 @@ internal sealed record NativeToolOffer(bool Screen, bool Review, ReviewProcess? 
     // A fresh HTTP after a discarded, empty or malformed completion may
     // legitimately have a different reasoning mode than the original turn.
     internal bool ReducedThinking { get; init; }
+    internal Func<string, string>? Paper { get; init; }
     internal bool GameCards { get; init; }
+    internal Func<string,CancellationToken,Task<string>>? Turntable { get; init; }
+    internal PendingNoteReview? PendingNotes { get; init; }
+    internal Func<string,string>? TogetherAct { get; init; }
 }
-internal sealed record RejectedToolCall(string Id, string Message, string Reason = "");
+internal sealed record RejectedToolCall(string Id, string Message, string Reason = "")
+{
+    internal string? DeferredNotes { get; init; }
+}
 
 internal sealed record PendingNativeCall(NativeToolKind Kind, string Id, JsonElement AssistantMessage,
     ReviewToolArgs? Review = null, string Error = "",
@@ -72,7 +184,13 @@ internal sealed record PendingNativeCall(NativeToolKind Kind, string Id, JsonEle
     string RoomPath = "", string RoomContent = "", string RoomTitle = "", int RoomWidth = 380, int RoomHeight = 320,
     WorkbenchDelegateArgs? Workbench = null, LilithRoomToolArgs? RoomTool = null, SessionState.PrivateLine? Line = null,
     EncounterTextToolArgs? EncounterText = null, InterventionToolArgs? Intervention = null, CellCall? Code = null,
-    PendingNativeCall[]? Alongside = null);
+    PendingNativeCall[]? Alongside = null)
+{
+    internal string PaperArgs { get; init; } = "";
+    internal NoteDecision? Notes { get; init; }
+    internal string? TogetherArguments { get; init; }
+    internal string? Take { get; init; }
+}
 
 internal sealed partial class DeepSeekClient
 {
@@ -100,7 +218,7 @@ internal sealed partial class DeepSeekClient
                     check = field.GetString() ?? "";
                 else if (root.TryGetProperty("tool_calls", out _)
                     || root.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String
-                        && name.GetString() is LeaveLineName or EncounterTextTool.ToolName or ReviewContext.ToolName or LilithCode.Name or LilithRoomTool.ToolName or GameCardTool.Name
+                        && name.GetString() is LeaveLineName or PendingNoteReview.Tool or EncounterTextTool.ToolName or ReviewContext.ToolName or LilithCode.Name or LilithRoomTool.ToolName or GameCardTool.Name or "paper_stage" or TogetherName or TurntableName
                         && root.TryGetProperty("arguments", out _)) return true;
             }
             catch (JsonException) { }
@@ -114,14 +232,14 @@ internal sealed partial class DeepSeekClient
             || check.IndexOf("tool_call", ignore) >= 0 || check.IndexOf("function=", ignore) >= 0
             || check.IndexOf("invoke", ignore) >= 0 || check.IndexOf("tool▁", ignore) >= 0)
             && System.Text.RegularExpressions.Regex.IsMatch(check,
-                @"</?(?:[｜|]{1,2}DSML[｜|]{1,2}\s+(?:function_calls|calls|invoke|parameter)\b|[｜|]tool▁calls?▁(?:begin|end)[｜|]>|tool_call(?:s)?\s*>|function=(?:leave_for_later|encounter_text|review_context|lilith_code|lilith_room|game_cards)\b|invoke\s+name=[""'](?:leave_for_later|encounter_text|review_context|lilith_code|lilith_room|game_cards)[""'])",
+                @"</?(?:[｜|]{1,2}DSML[｜|]{1,2}\s+(?:function_calls|calls|invoke|parameter)\b|[｜|]tool▁calls?▁(?:begin|end)[｜|]>|tool_call(?:s)?\s*>|function=(?:leave_for_later|decide_pending_notes|encounter_text|review_context|lilith_code|lilith_room|paper_stage|play_together|game_cards|turntable)\b|invoke\s+name=[""'](?:leave_for_later|decide_pending_notes|encounter_text|review_context|lilith_code|lilith_room|paper_stage|play_together|game_cards|turntable)[""'])",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
             return true;
         // Some models put an entire private draft in a pseudo-XML block
         // after a sentence of ordinary speech. Request a clean retry, never
         // dispatch or display that payload. A bare name in prose is fine.
         if (check.IndexOf('<') >= 0 && System.Text.RegularExpressions.Regex.IsMatch(check,
-            @"</?(?:encounter_text|review_context|lilith_code|lilith_room|game_cards|inspect_system_interventions|capture_current_screen|revisit_thought|present_choices|web_forage|stage_act|schedule_ambush)(?:[""'\s>]|$)",
+            @"</?(?:decide_pending_notes|encounter_text|review_context|lilith_code|lilith_room|paper_stage|play_together|game_cards|turntable|inspect_system_interventions|capture_current_screen|revisit_thought|present_choices|web_forage|stage_act|schedule_ambush)(?:[""'\s>]|$)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
             return true;
         int direct = check.IndexOf("<" + LeaveLineName, ignore);
@@ -140,6 +258,8 @@ internal sealed partial class DeepSeekClient
             || check.IndexOf("</" + LeaveLineName, ignore) >= 0 && check.IndexOf("parameter", ignore) >= 0;
     }
 
+    internal const string NextExchangeTerms = "下次交谈答前提示一次。到时正常结束未续留就收起，不存作可翻的页。";
+
     private static object LeaveLineTool(DialogueRequest request)
     {
         bool slot = request.LineAtStart != null;
@@ -147,28 +267,44 @@ internal sealed partial class DeepSeekClient
         bool canAttach = request.CanAttachDraft;
         bool future = request.CanWriteFuture;
         bool defer = future && request.CanDeferQuiet;
+        bool talkPage = request.Future != null && request.CanAttachToTalk;
+        string first = request.SupportsFirstLook ? "选 first，先单看对方新说的这句和你的 text 一次，再看平时的材料。text 可写做法。" : "";
+        string topic = request.SupportsFirstLook ? "话题配 talk 或 first" : "话题配 talk";
+        bool aside = request.CanSetAside;
         bool ask = request.ExploredReply && request.CanAskAfterReply;
         var properties = new Dictionary<string, object>
         {
             ["when"] = new { type = "string", @enum = allowQuiet ? new[] { "next_exchange", "quiet" } : new[] { "next_exchange" } },
             ["text"] = new { type = "string", maxLength = 240 }
         };
+        if (aside && !future)
+            properties["when"] = new { type = "string", @enum = allowQuiet
+                ? new[] { "next_exchange", "quiet", DialogueRequest.SetAside }
+                : new[] { "next_exchange", DialogueRequest.SetAside } };
         if (future)
             properties["when"] = new { type = "string", maxLength = 112,
                 description = (ask ? "答完下一句再翻问题填 after_reply，只配 text" + (request.SawEveryday ? " 和可选的 without" : "") + "，不填 after。" : "")
-                    + (slot ? "下次交谈" + (ask ? "前就提醒" : "") + "填 next_exchange。" : "")
+                    + (slot ? "next_exchange " + NextExchangeTerms : "")
                     + (allowQuiet ? "独处时再看填 quiet。只有 quiet 能配 after_minutes。" : "")
                     + (defer ? "想等对方说到某件事，就用自己的话写下那个话题。这样收起当前提醒，不再计时。"
-                        : request.Future == null ? "想等某个话题或场合再遇见它，可用自己的话描述。" : "") };
-        if (defer)
-            properties["after"] = new { type = "string", @enum = new[] { "talk" },
-                description = "只用于具体话题，省略也是等对方谈起。不要同时填写分钟数。" };
+                        : request.Future == null ? "也可用自己的话描述场合，留成一页。"
+                            + (request.CanReadPreviousConversation ? "日后有 my_pages 时可主动翻。" : "") : "") };
+        if (defer || talkPage)
+            properties["after"] = new { type = "string", @enum = request.SupportsFirstLook ? new[] { "talk", "first" } : new[] { "talk" },
+                description = (defer ? "仅配具体话题，默认 talk 等对方谈起。"
+                    : "revise 默认回到 talk，等对方再谈起。换场合就把新话题写进 when 并填 after。") + first };
         else if (future && request.Future==null && request.CanReadPreviousConversation)
-            properties["after"]=new { type="string", @enum=request.RequestConfig.EmbodiedRoomTrialEnabled ? new[]{"try","talk","card"} : new[]{"try","talk"},
-                description="仅限 when 写具体话题。想换个做法试一次，选 try。碰上时提醒一次，过后翻 my_pages 能看你怎么接的、对方下一句说了什么。想先藏住猜想，等对方真谈起再拆用 talk，等你翻到后来收下的游戏信笺再拆用 card。" };
+        {
+            var choices = new List<string> { "try", "talk" };
+            if (request.SupportsFirstLook) choices.Add("first");
+            if (request.RequestConfig.EmbodiedRoomTrialEnabled) choices.Add("card");
+            properties["after"]=new { type="string", @enum=choices.ToArray(),
+                description="仅配具体话题。try 碰上提醒一次，事后翻 my_pages 可看自己怎么接的、对方下一句说了什么。talk 等对方谈起再拆。"
+                    + first + (request.RequestConfig.EmbodiedRoomTrialEnabled ? "card 等你翻到后来收下的游戏信笺再拆。" : "") };
+        }
         if (allowQuiet)
             properties["after_minutes"] = new { type = "integer", minimum = 1,
-                description = "仅 when=quiet 可选。至少等几分钟，仍须游戏运行且有空。"
+                description = "仅 when=quiet 可选。至少等几分钟，仍须游戏运行且有空。连续再看的间隔会拉长。"
                     + (request.IsAutonomousImpulse ? "独处时续留不填，通常要等对方再次开口。" : "") };
         if (ask && request.SawEveryday)
             properties["without"] = new { type = "string", @enum = new[] { DialogueRequest.EverydayId },
@@ -176,11 +312,11 @@ internal sealed partial class DeepSeekClient
         if (canAttach && request.HeldEditionKeys is { Length: > 0 } held)
             properties["draft_ref"] = new { type = "string", @enum = held,
                 description = (request.CanAttachQuietDraft ? "quiet 可选。" : "")
-                    + (request.CanAttachTopicDraft ? (request.Future == null ? "写具体话题并填 after=talk 可选。" : "revise 可重选。") : "")
+                    + (request.CanAttachTopicDraft ? (request.Future == null ? topic + " 可选。" : "改写可重选。") : "")
                     + "用本轮的 draft_ref 留下这一版的入口，不自动沿用。" };
         if (request.CanAttachReading && request.CanCompute && request.TrialReadings.Count > 0)
             properties["reading_ref"] = new { type = "string", @enum = request.TrialReadings.Keys.ToArray(),
-                description = (request.Future == null ? "具体话题配 after=talk，碰到时可自己翻开。" : "用于 revise。")
+                description = (request.Future == null ? topic + "。" : "改写时可重选。")
                     + (request.Future == null && request.TrialReadings.Values.Any(r => request.CanTryReading(r.Reading))
                         ? "读过 #seen 而没夹稿的程序也可选 after=try，到时提醒一次，材料另选。" : "")
                     + "可选。用过存稿会带上那一版，不用另填 draft_ref。以后由你决定是否运行。" };
@@ -191,6 +327,7 @@ internal sealed partial class DeepSeekClient
             {
                 name = LeaveLineName,
                 description = "给自己留一句话，玩家收不到。本轮正常结束才留下。"
+                    + (aside ? "眼前这一行也可以原样放回去，只填 when=set_aside，不用写 text。等对方再开口以后才有机会重遇。也可以由它去。其他写法都要填 text。" : "")
                     + (future ? request.Future == null
                         ? "可以等到合适的场合再想。"
                         : request.Future.Via == "try_once" || request.Future.Via == "try_back" && request.Future.NextWord.Length == 0
@@ -199,10 +336,11 @@ internal sealed partial class DeepSeekClient
                         ? "看过接下来的话，还想试一次，when 可以写另一个想试的场合。想在原来的场合试就填 revise。也可以用 shelve 收起来，或由它去。"
                         : "眼前这页私稿，when 填 revise 可改写，填 shelve 可收起来。用自己的话写下此刻的想法，不动也行。"
                         : "")
-                    + (!future && slot ? "下次交谈填 next_exchange" + (allowQuiet ? "，独处填 quiet" : "") + "。" : "")
+                    + (!future && slot ? "next_exchange " + NextExchangeTerms + (allowQuiet ? "独处时再看填 quiet。" : "") : "")
                     + (canAttach ? "想夹一版稿，先单独读或写稿，拿到 draft_ref 后再留话。" : "")
                     + (ask ? "when=after_reply 的问题仅在本次游戏里保留，答后可主动翻看。" : ""),
-                parameters = new { type = "object", additionalProperties = false, required = new[] { "when", "text" }, properties }
+                parameters = new { type = "object", additionalProperties = false,
+                    required = aside ? new[] { "when" } : new[] { "when", "text" }, properties }
             }
         };
     }
@@ -216,10 +354,14 @@ internal sealed partial class DeepSeekClient
             if (root.ValueKind != JsonValueKind.Object
                 || root.EnumerateObject().Any(p => p.Name is not ("when" or "text" or "after_minutes" or "after" or "draft_ref" or "reading_ref" or "without"))
                 || root.EnumerateObject().GroupBy(p => p.Name).Any(g => g.Count() != 1)
-                || !root.TryGetProperty("when", out var when) || when.ValueKind != JsonValueKind.String
-                || !root.TryGetProperty("text", out var content) || content.ValueKind != JsonValueKind.String)
+                || !root.TryGetProperty("when", out var when) || when.ValueKind != JsonValueKind.String)
                 return null;
             var target = (when.GetString() ?? "").Trim();
+            if (target == DialogueRequest.SetAside)
+                return request.CanSetAside && root.EnumerateObject().Count() == 1
+                    ? new SessionState.PrivateLine("", default, target, "") : null;
+            if (!root.TryGetProperty("text", out var content) || content.ValueKind != JsonValueKind.String)
+                return null;
             if (target == DialogueRequest.AfterReply)
             {
                 if (!request.CanAskAfterReply || root.EnumerateObject().Any(p => p.Name is not ("when" or "text" or "without")))
@@ -234,13 +376,26 @@ internal sealed partial class DeepSeekClient
             }
             if (root.TryGetProperty("without", out _)) return null;
             bool defer = request.CanDeferQuiet && MemoryStore.IsOccasion(target);
+            bool first = false;
+            string after = "";
+            if (root.TryGetProperty("after", out var field))
+            {
+                if (field.ValueKind != JsonValueKind.String || !request.CanWriteFuture || !request.CanReadPreviousConversation
+                    || field.GetString() is not ("try" or "talk" or "first" or "card")) return null;
+                first = field.GetString() == "first";
+                if (first && !request.SupportsFirstLook) return null;
+                after = first ? "talk" : field.GetString()!;
+                if (after == "talk" ? !request.IsTalkTarget(target, after)
+                    : request.Future != null || !MemoryStore.IsOccasion(target)
+                        || after == "card" && !request.RequestConfig.EmbodiedRoomTrialEnabled) return null;
+            }
             if (target is "quiet" or "next_exchange")
             {
                 if (request.LineAtStart == null || target == "quiet" && !request.RequestConfig.EmbodiedIdleLifeEnabled)
                     return null;
             }
             else if (!request.CanWriteFuture || (request.Future == null ? !MemoryStore.IsOccasion(target)
-                : target is not ("revise" or "shelve") && !(request.CanMoveTry && MemoryStore.IsOccasion(target)))) return null;
+                : target is not ("revise" or "shelve") && !((request.CanMoveTry || after == "talk") && MemoryStore.IsOccasion(target)))) return null;
             string line = (content.GetString() ?? "").Trim();
             if (line.Length is < 1 or > 240 || line.Any(char.IsControl)) return null;
             var now = DateTimeOffset.UtcNow;
@@ -250,14 +405,6 @@ internal sealed partial class DeepSeekClient
                 if (target != "quiet" || delay.ValueKind != JsonValueKind.Number || !delay.TryGetInt32(out int minutes)
                     || minutes < 1) return null;
                 due = now.AddMinutes(minutes);
-            }
-            string after="";
-            if(root.TryGetProperty("after",out var field))
-            {
-                if (field.ValueKind!=JsonValueKind.String || !request.CanWriteFuture || !request.CanReadPreviousConversation
-                    || !MemoryStore.IsOccasion(target) || request.Future!=null || field.GetString() is not ("try" or "talk" or "card")) return null;
-                after=field.GetString()!;
-                if(after=="card" && !request.RequestConfig.EmbodiedRoomTrialEnabled)return null;
             }
             if (defer)
             {
@@ -281,7 +428,7 @@ internal sealed partial class DeepSeekClient
                 reading = pair.Reading;
             }
             return new SessionState.PrivateLine(line, now, target, request.UserEventId ?? "")
-                { NotBeforeUtc = due, AfterEvidence = after, ChosenDraft = chosen, ChosenReading = reading };
+                { NotBeforeUtc = due, AfterEvidence = after, FirstLook = first, ChosenDraft = chosen, ChosenReading = reading };
         }
         catch (JsonException) { return null; }
         catch (InvalidOperationException) { return null; }
@@ -308,7 +455,26 @@ internal sealed partial class DeepSeekClient
 
         // A source or its permissions can change during the refresh between
         // parsing the response and executing the tool.
+        if (line.When == DialogueRequest.SetAside)
+        {
+            if (!request.CanSetAside || !ReferenceEquals(request.ReviewStore, memoryOwner)
+                || request.PrivateLinePermission?.Invoke() != true)
+            {
+                request.ReplacementDeclined = true;
+                return Refuse("line_unavailable");
+            }
+            request.StagedLine = line;
+            request.ReplacementDeclined = false;
+            return ReviewContext.Serialize(new { status = "pending_turn_completion", when = line.When,
+                meaning = "正常结束后原样放回去。等对方再开口以后，有合适的机会时再遇见。" });
+        }
         bool defer = MemoryStore.IsOccasion(line.When) && request.CanDeferQuiet && line.AfterEvidence == "talk";
+        if (line.FirstLook && (!request.SupportsFirstLook || line.AfterEvidence != "talk" || !request.IsTalkChoice(line.When, line.AfterEvidence)
+            || !ReferenceEquals(request.ReviewStore, memoryOwner) || request.FuturePermission?.Invoke() == false))
+        {
+            request.ReplacementDeclined = true;
+            return Refuse("first_look_unavailable");
+        }
         if (line.ChosenReading is { } method && (!request.IsReadingChoice(line.When, line.AfterEvidence, method)
             || !ReferenceEquals(request.ReviewStore, memoryOwner) || !request.CanKeepTrial(line.ChosenDraft, method)))
         {
@@ -335,6 +501,27 @@ internal sealed partial class DeepSeekClient
             request.ReplacementDeclined = true;
             return Refuse("draft_sources_incomplete_too_many_or_changed");
         }
+        if (MemoryStore.IsNewThread(line) && line.When != DialogueRequest.AfterReply)
+        {
+            string problem;
+            if (memoryOwner == null || !ReferenceEquals(memoryOwner, request.ReviewStore)
+                || !request.FutureAvailable || !MemoryStore.ThreadsEnabled(request.RequestConfig)) problem = "thread_unavailable";
+            else
+            {
+                using var scope = memoryOwner.ForWorkIn(request);
+                // A linked edition on an occasion belongs to the page, not
+                // the quiet-slot-only ChosenDraft field of the projected line.
+                var occasion = MemoryStore.IsEdit(line) ? request.Future?.Thread.Head.Occasion ?? "" : line.When;
+                var preview = FutureEntry.Create(occasion, line with { Dependencies = deps });
+                problem = memoryOwner.FutureSourceProblem(occasion, preview.Line, request.RequestConfig, roomRoot);
+            }
+            if (problem.Length > 0)
+            {
+                request.ReplacementDeclined = true;
+                return ReviewContext.Serialize(new { status = "not_executed", reason = problem, stage = "source_check",
+                    meaning = "这次留话没有保存。所需材料或权限当前无法核实。" });
+            }
+        }
         if (MemoryStore.IsNewThread(line) && !request.HasBasisForFuture(line, deps))
         {
             request.ReplacementDeclined = true;
@@ -345,10 +532,20 @@ internal sealed partial class DeepSeekClient
         if (line.When == DialogueRequest.AfterReply)
             return ReviewContext.Serialize(new { status = "pending_turn_completion", when = line.When,
                 without = line.WithoutEveryday ? DialogueRequest.EverydayId : null,
-                meaning = "这轮正常说完才留下。下一回普通交谈不会带入问题。答过以后再用 back_then 自己看，不会自动复盘。仅在本次游戏里保留。" });
+                read = request.RequestConfig.ReviewContextSlimSchema ? "review_context: scope=back_then, ref=after_reply, question=想核对的事"
+                    : "review_context: mode=read, source_refs=[\"after_reply\"], question=想核对的事",
+                meaning = "本轮回应成功才留下。下次普通交谈不提前给你问题。事后按需翻看气泡或表情的处理记录。本次游戏只保留最近一次结果。" });
+        if (line.When == "next_exchange")
+            return ReviewContext.Serialize(new { status = "pending_turn_completion", when = line.When,
+                meaning = "本轮正常结束才留下。" + NextExchangeTerms });
         if (line.ChosenReading != null && (line.AfterEvidence == "try" || request.Future?.Thread.Head.TryOnce == true))
             return ReviewContext.Serialize(new { status = "pending_turn_completion", when = line.When,
                 after = "try", reading_linked = true, meaning = "正常结束后留下。碰上时只提醒一次，材料到时再选，程序不会自动运行。" });
+        if (line.FirstLook)
+            return ReviewContext.Serialize(new { status = "pending_turn_completion", when = line.When,
+                after = "first", draft_linked = line.ChosenDraft != null, reading_linked = line.ChosenReading != null,
+                meaning = (defer ? "正常结束后收起这次独处提醒。" : "")
+                    + "碰上话题时先单看新话和这行一次，随后照常。到时要不要再留随你。" });
         if (defer || line.ChosenReading != null || line.ChosenDraft != null && line.When != "quiet")
             return ReviewContext.Serialize(new { status = "pending_turn_completion", when = line.When,
                 after = "talk", draft_linked = line.ChosenDraft != null, reading_linked = line.ChosenReading != null,
@@ -452,6 +649,48 @@ internal sealed partial class DeepSeekClient
             }
         }
     };
+
+    private const string TogetherName = "play_together";
+    private static object TogetherToolDefinition() => new
+    {
+        type = "function",
+        function = new
+        {
+            name = TogetherName,
+            description = "两人临时改玩法。聊天就能 fold(text) 私留一句，加 sign 则同时允许对方拆。offer(sign,when,text) 给对方一招，可换约。sign 自取，when 由接招者判断。"
+                + "text 填 ring 只传信、open 让对方拆你的折话、peek 借出眼前这一处、come 等对方叫你独走一步、go 等对方带你一起走。可用 + 合招，走法只选一种。走法可填 then=第二个信号，走完一步还要等对方再叫一次才走下一步。"
+                + "use(sign) 接对方给的招，cancel 撤自己的约，end 清场。look 看眼前，填 text=题名 则去那处。next 前进，back 回看。说话不会代为行动。",
+            parameters = new
+            {
+                type = "object", additionalProperties = false, required = new[] { "act" },
+                properties = new { act = new { type = "string" }, text = new { type = "string" },
+                    sign = new { type = "string" }, when = new { type = "string" }, then = new { type = "string" } }
+            }
+        }
+    };
+
+    // Treat every step as a possible edit. The host owns validation, state and the view it returns.
+    // Preserve the original arguments and JSON receipt, never retry the callback on a local fault.
+    private static string ExecuteTogether(DialogueRequest request, NativeToolOffer offer,
+        PendingNativeCall call, ApiResult current)
+    {
+        if (offer.TogetherAct is not { } act || call.TogetherArguments == null
+            || !request.CanExecuteNativeTool || !WorkSourcesPermitted(current, request)
+            || ReviewDeadlineReached(offer.Budget) || !request.TogetherAvailable
+            || !ReferenceEquals(act, request.TogetherAct))
+            return ReviewContext.Serialize(new { status = "not_executed", reason = "table_unavailable" });
+        request.TogetherCallsThisTurn++;
+        try
+        {
+            string receipt = act(call.TogetherArguments);
+            using var parsed = JsonDocument.Parse(receipt);
+            return receipt;
+        }
+        catch (Exception)
+        {
+            return ReviewContext.Serialize(new { status = "unknown", reason = "missing_table_receipt" });
+        }
+    }
 
     private static object PresentChoicesToolDefinition() => new
     {
@@ -564,20 +803,25 @@ internal sealed partial class DeepSeekClient
         bool receiptOnly = review && request.MayOfferPreviousReply && request.CanChooseNativeTool;
         var located = review && !newReviewRead && !receiptOnly && request.CanChooseNativeTool
             ? request.ReadingLocators() : Array.Empty<string>();
-        bool offerReview = review && (newReviewRead || receiptOnly || located.Length > 0 || retainedResult.Length > 0 || stop != null);
+        var tail = review && !newReviewRead && !receiptOnly && located.Length == 0 && request.CanChooseNativeTool
+            ? request.LocatedReviewMenu() : null;
+        bool offerReview = review && (newReviewRead || receiptOnly || located.Length > 0 || tail != null || retainedResult.Length > 0 || stop != null);
         if (located.Length > 0)
             tools.Add(ReviewContext.OpenLocatedThought(request.RequestConfig.ReviewContextSlimSchema, located,
                 retainedResult.Length > 0 ? retainedResult : stop?.Id ?? "", stop == null));
+        else if (tail != null) tools.Add(tail);
         else if (offerReview)
             tools.Add(request.RequestConfig.ReviewContextSlimSchema
                 ? ReviewContext.ToolDefinitionSlim(retainedResult.Length > 0 ? retainedResult : stop?.Id ?? "",
                     completedResultOnly: retainedResult.Length > 0 && stop == null, allowNewReads: newReviewRead,
                     allowArchive: request.ReviewStore?.HasLegacyArchive == true, previousConversation: request.CanReadPreviousConversation,
                     draftConversation: request.CanReadDraftConversation, receiptOnly: receiptOnly, privatePages: request.CanSeekFuture, trail: request.CanReadTrail, hearAgain: request.CanHearAgain,
-                    anotherTake: request.CanTakeAgain && request.CanStartReviewReconsider, plainTake: request.CanTakePlain, ownReplies: request.CanReadOwnReplies)
+                    anotherTake: request.CanTakeAgain && request.CanStartReviewReconsider, plainTake: request.CanTakePlain, ownReplies: request.CanReadOwnReplies,
+                    afterReply: request.CanLocateObservation)
                 : ReviewContext.ToolDefinition(retainedResult.Length > 0 ? retainedResult : stop?.Id ?? "",
                     completedResultOnly: retainedResult.Length > 0 && stop == null, allowNewReads: newReviewRead,
-                    allowReconsider: !autonomous && request.CanStartReviewReconsider, allowArchive: request.ReviewStore?.HasLegacyArchive == true, receiptOnly: receiptOnly));
+                    allowReconsider: !autonomous && request.CanStartReviewReconsider, allowArchive: request.ReviewStore?.HasLegacyArchive == true, receiptOnly: receiptOnly,
+                    afterReply: request.CanLocateObservation));
         else if (stop != null) tools.Add(ReviewContext.StopToolDefinition(stop.Id));
         if (!autonomous && request.MethodHttpOffer != null) { tools.Add(MethodToolDefinition(true)); tools.Add(MethodToolDefinition(false)); }
         bool expressionYield = request.RequestConfig.ExpressionYieldToolEnabled
@@ -621,9 +865,23 @@ internal sealed partial class DeepSeekClient
         if (encounterText) tools.Add(EncounterTextTool.DefinitionForTurn(request));
         bool inspectInterventions = request.CanInspectInterventions || request.OfferWordCheck;
         if (inspectInterventions) tools.Add(autonomous ? SystemInterventionInspector.ReadOnlyWordsTool()
-            : SystemInterventionInspector.ToolDefinition());
-        offer = new NativeToolOffer(screen, offerReview, stop, request.ReviewBudget, request.CanChooseNativeTool, autonomous ? null : request.MethodHttpOffer, workReference, Reconsider: !autonomous && review && request.CanStartReviewReconsider, Archive: newReviewRead && request.ReviewStore?.HasLegacyArchive == true, ExpressionYield: expressionYield, RevisitTargets: revisitTargets, PresentChoices: presentChoices, ScheduleAmbush: scheduleAmbush, WebForage: webForage, StageAct: stageAct, RoomRead: roomRead, RoomWrite: roomWrite, RoomPreview: roomPreview, RoomPresent: roomPresent, WorkbenchDelegate: workbench, LilithRoom: lilithRoom, LeaveLine: leaveLine, RevisitDeclared: staticRevisitTool, EncounterText: encounterText, InspectInterventions: inspectInterventions, Code: request.CanCompute) {GameCards=gameCards};
-        return tools.ToArray();
+            : BubbleTrial.Offer(request, SystemInterventionInspector.ToolDefinition()));
+        var deck = request.AvailableTurntable;
+        if (deck != null) tools.Add(TurntableMenu());
+        offer = new NativeToolOffer(screen, offerReview, stop, request.ReviewBudget, request.CanChooseNativeTool, autonomous ? null : request.MethodHttpOffer, workReference, Reconsider: !autonomous && review && request.CanStartReviewReconsider, Archive: newReviewRead && request.ReviewStore?.HasLegacyArchive == true, ExpressionYield: expressionYield, RevisitTargets: revisitTargets, PresentChoices: presentChoices, ScheduleAmbush: scheduleAmbush, WebForage: webForage, StageAct: stageAct, RoomRead: roomRead, RoomWrite: roomWrite, RoomPreview: roomPreview, RoomPresent: roomPresent, WorkbenchDelegate: workbench, LilithRoom: lilithRoom, LeaveLine: leaveLine, RevisitDeclared: staticRevisitTool, EncounterText: encounterText, InspectInterventions: inspectInterventions, Code: request.CanCompute) {GameCards=gameCards, Turntable=deck};
+        if (!autonomous && request.CanChooseNativeTool && !request.IsCancelled && !request.PaperStaged && request.PaperAttempts < 2
+            && request.PaperStage is { } paper && request.PaperMenu.Length > 0)
+        {
+            // A host supplies a schema, never message text or executable code from the model.
+            using var parameters = JsonDocument.Parse(request.PaperMenu);
+            tools.Add(new { type = "function", function = new {
+                name = "paper_stage",
+                description = "纸戏。写一行，字词就是演员。两个人可以各自挑一个寄身，揭开再排戏。也可以放着。",
+                parameters = parameters.RootElement.Clone()
+            } });
+            offer = offer with { Paper = paper };
+        }
+        return DeskTools.Project(request,tools.ToArray());
     }
 
     private static bool ReviewDeadlineReached(ReviewProcess? process) => process != null
@@ -792,6 +1050,12 @@ internal sealed partial class DeepSeekClient
             if(mode is not ("history" or "artifact" or "revisit" or "thought") && rootVersion.Length>0){error="root_version requires history mode";return false;}
             if(mode=="paper" && (scope is not ("focus" or "record") || before>0 || historyFind.Length>0 || (scope=="record" && !historyRef.StartsWith("paper:",StringComparison.Ordinal)) || (scope=="focus" && historyRef.Length>0)))
             {error="paper supports focus directory or record with a paper:<id> / #N handle";return false;}
+            if (!ParseDayClues(root, mode == "artifact" && query.Length == 0 && scope == "focus" && rootVersion.Length == 0
+                && historyRef.Length == 0 && cursor.Length == 0, out var clues, out error)) return false;
+            var dream = resolvedRefHandle?.Mode == "dream" ? resolvedRefHandle : resolvedRootHandle?.Mode == "dream" ? resolvedRootHandle : null;
+            if (dream != null && (mode != "artifact" || rootVersion != dream.RootVersion
+                || (historyRef.Length != 0 && historyRef != dream.HistoryRef)))
+            { error = "a dream link belongs to its own artifact"; return false; }
             if(mode=="artifact"&&(scope=="versions"||before>0||scope!="focus"&&rootVersion.Length==0))
             {error="artifact supports focus discovery or a known root with sources/record";return false;}
             if(mode=="revisit" && (rootVersion.Length>0 || scope=="versions" || before>0 || historyFind.Length>0
@@ -842,15 +1106,18 @@ internal sealed partial class DeepSeekClient
             if(!ParseExperienceTraversalOptions(root,mode,out var traversal,out error))return false;
             if(!ParseContextDiscoveryOptions(root,mode,out var discovery,out error))return false;
             if(!ParseThoughtReadOptions(root,mode,scope,historyRef,resolvedRefHandle,out var thoughtVersion,out var thoughtDomain,out error))return false;
-            if (mode == "read" && refs.Contains("back_then"))
+            if (mode == "read" && (refs.Contains("back_then") || refs.Contains(DialogueRequest.AfterReply)))
             {
-                if (request?.CanHearAgain != true || refs.Count != 1 || includePrior || offset != 0 || traversal != null)
+                bool observed = refs.Contains(DialogueRequest.AfterReply);
+                if (request?.CanHearAgain != true || refs.Count != 1 || includePrior || offset != 0 || traversal != null
+                    || observed && (query.Length != 0 || !request.CanReadAnswerQuestion))
                 { error = "back_then requires a single exchange"; return false; }
                 args = new ReviewToolArgs(questionText, "discover", query, Array.Empty<string>(), false,
-                    Discovery: new ContextDiscoveryOptions { Reading = true, ExchangeRef = "" });
+                    Discovery: new ContextDiscoveryOptions { Reading = true, ExchangeRef = observed ? DialogueRequest.AfterReply : "" });
                 return true;
             }
-            args = new ReviewToolArgs(questionText, mode, query, refs, includePrior, offset,operationId,rootVersion,HistoryOptions:mode is "history" or "artifact" or "revisit" or "thought" or "paper"?new ChatHistoryReadOptions(scope,historyRef,before,offset,cursor,bodyChars,historyFind):null,Archive:archive,Message:message,Discovery:discovery,Traversal:traversal,RevisitId:revisitId,ThoughtVersion:thoughtVersion,ThoughtDomain:thoughtDomain);
+            args = new ReviewToolArgs(questionText, mode, query, refs, includePrior, offset,operationId,rootVersion,HistoryOptions:mode is "history" or "artifact" or "revisit" or "thought" or "paper"?new ChatHistoryReadOptions(scope,historyRef,before,offset,cursor,bodyChars,historyFind):null,Archive:archive,Message:message,Discovery:discovery,Traversal:traversal,RevisitId:revisitId,ThoughtVersion:thoughtVersion,ThoughtDomain:thoughtDomain)
+                { DayClues = clues, DreamLink = dream };
             return true;
         }
     }
@@ -878,19 +1145,63 @@ internal sealed partial class DeepSeekClient
             reference = (refValue.GetString() ?? "").Trim();
             if (reference.Length > 256) { error = "ref is too long"; return false; }
         }
+        if (!ParseDayClues(root, scope == "day_dreams" && query.Length == 0 && reference.Length == 0, out var clues, out error)) return false;
+        // Only an exact, already offered continuation may omit the question.
+        // New searches, arbitrary ids and stale handles still require it.
+        if (scope == "my_thoughts" && query.Length == 0 && !root.TryGetProperty("question", out _)
+            && request != null && root.EnumerateObject().All(p => p.Name is "scope" or "ref"))
+            questionText = request.QuestionForLocatedThought(reference);
+        if (scope is "previous_session" or "archive_search" && reference.Length > 0 && query.Length == 0
+            && request?.LocatedStep(scope,reference) is {} selected
+            && root.EnumerateObject().All(p => p.Name is "scope" or "ref" or "question")
+            && root.EnumerateObject().GroupBy(p => p.Name).All(g => g.Count() == 1))
+        { args = selected; return true; }
         if (scope != "continue_last" && questionText.Length == 0) { error = "question is required"; return false; }
+        if (scope is "my_trail" or "my_thoughts")
+        {
+            string prefix = scope == "my_trail" && reference.StartsWith("history:", StringComparison.Ordinal) ? "history:" : "";
+            if (reference.StartsWith(prefix + "b1:材料", StringComparison.Ordinal))
+            {
+                if (query.Length != 0 || request?.ReadableB1?.FormationVersion(request.B1Packet,
+                    reference[(prefix.Length + 3)..]) is not { } key)
+                { error = "use the note label offered in this request without query"; return false; }
+                reference = prefix + key;
+            }
+        }
+        if (scope != "my_trail" && reference.StartsWith("#prev-", StringComparison.Ordinal))
+        { error = "trail_reference_requires_my_trail"; return false; }
 
         switch (scope)
         {
             case "my_replies":
-                if (request?.CanReadOwnReplies != true || reference.Length > 0)
+                if (request?.CanReadOwnReplies != true || reference.Length > 0
+                    && (BubbleTrial.For(request) != null || reference != "both"
+                        && (!reference.StartsWith('#') || !request.TryResolveReviewHandle(reference, out var seen)
+                            || seen is not { Mode: "discover", VersionFingerprint.Length: > 0 }
+                            || seen.HistoryRef.StartsWith("generated/", StringComparison.Ordinal))))
                 { error = "own_replies_unavailable"; return false; }
-                args = new ReviewToolArgs(questionText, "read", query, new[] { "my_replies" }, false);
+                args = new ReviewToolArgs(questionText, "read", query, new[] { "my_replies" }, false)
+                    { ReplyPlace = reference.Length == 0 ? null : reference };
                 return true;
             case "my_trail":
-                if (request?.CanReadTrail != true || reference.Length > 0)
+                if (request?.CanReadTrail == true && query.Length == 0
+                    && reference.StartsWith("history:", StringComparison.Ordinal)
+                    && request.IsCitationReference(reference[8..]))
+                {
+                    args = new ReviewToolArgs(questionText, "read", "", new[] { "my_trail" }, false,
+                        ThoughtDomain: "trail_history", ThoughtVersion: reference[8..]);
+                    return true;
+                }
+                if (request?.CanReadTrail == true && query.Length == 0 && request.IsCitationReference(reference))
+                {
+                    args = new ReviewToolArgs(questionText, "read", "", new[] { "my_trail" }, false,
+                        ThoughtDomain: "personal_links", ThoughtVersion: reference);
+                    return true;
+                }
+                if (request?.CanReadTrail != true || reference.Length > 0 &&
+                    (query.Length > 0 || !request.CanHearAgain || request.FindTrailAnchor(reference) == null))
                 { error = "no_thought_trail_in_this_request"; return false; }
-                args = new ReviewToolArgs(questionText, "read", query, new[] { "my_trail" }, false);
+                args = new ReviewToolArgs(questionText, "read", query, new[] { reference.Length > 0 ? reference : "my_trail" }, false);
                 return true;
             case "my_pages":
                 if (request?.CanSeekFuture != true || reference.Length > 0)
@@ -918,6 +1229,16 @@ internal sealed partial class DeepSeekClient
             }
             case "recent_chat":
             {
+                // A visible archive address in the wrong scope isn't a search term.
+                // The local record map only resolves u:/a: here; leave the miss explicit.
+                if (query.Length == 0 && reference.StartsWith("#v", StringComparison.Ordinal))
+                {
+                    if (request == null || !request.TryGetVisibleArchiveUnit(reference, out var visible)
+                        || visible == null || visible.SessionId == request.ReviewSessionIdentity)
+                    { error = "recent_chat uses current conversation references"; return false; }
+                    args = new ReviewToolArgs(questionText, "read", "", new[] { reference }, false);
+                    return true;
+                }
                 if (reference.Length > 0 && (reference.StartsWith("u:", StringComparison.Ordinal)
                     || reference.StartsWith("a:", StringComparison.Ordinal)
                     || IsContinuityReference(reference)
@@ -936,7 +1257,12 @@ internal sealed partial class DeepSeekClient
                 if (request?.CanHearAgain != true || scope == "answer_again" && !request.CanTakeAgain
                     || scope == "plain_take" && (!request.CanTakePlain || !request.CanStartReviewReconsider))
                 { error = "conversation_unavailable"; return false; }
-                if (reference.Length > 0)
+                if (reference == DialogueRequest.AfterReply)
+                {
+                    if (scope != "back_then" || query.Length != 0 || !request.CanReadAnswerQuestion)
+                    { error = "after_reply_requires_back_then_without_query"; return false; }
+                }
+                else if (reference.Length > 0)
                 {
                     string alias = request.ExchangeAlias(reference);
                     if (alias.Length == 0)
@@ -949,11 +1275,34 @@ internal sealed partial class DeepSeekClient
                 return true;
             case "archive_search":
             {
-                if (reference.StartsWith('#') && !IsContinuityReference(reference))
+                if (reference.StartsWith("related:#", StringComparison.Ordinal))
+                {
+                    // Use a literal clue from this turn's visible range.
+                    if (request == null || !request.TryGetVisibleArchiveUnit(reference[8..], out var seed)
+                        || seed == null || !DialogueRequest.CanLocateVisibleArchiveUnit(seed))
+                    { error = "no_visible_clue_on_this_turn"; return false; }
+                    if (queryValue.ValueKind == JsonValueKind.String && queryValue.GetString()!.Length > ReviewContext.MaxQueryChars)
+                    { error = "select_a_shorter_clue"; return false; }
+                    if (query.Length == 0) query = seed.Text.Trim();
+                    if (query.Length == 0 || query.Length > ReviewContext.MaxQueryChars
+                        || !query.Any(char.IsLetterOrDigit) || !seed.Text.Contains(query, StringComparison.Ordinal))
+                    { error = "select_words_from_this_line_or_search_without_ref"; return false; }
+                    args = new ReviewToolArgs(questionText, "discover", query, Array.Empty<string>(), false,
+                        Discovery: new ContextDiscoveryOptions { Reading = true,
+                            Clue = request.NextArchiveClue(reference[8..], seed) });
+                    return true;
+                }
+                string direction = reference.StartsWith("before:#", StringComparison.Ordinal) ? "before"
+                    : reference.StartsWith("after:#", StringComparison.Ordinal) ? "after" : "exchange";
+                if (direction != "exchange") reference = reference[(direction.Length + 1)..];
+                bool shownOnly = reference.StartsWith("#v", StringComparison.Ordinal);
+                string expected = "";
+                if (reference.StartsWith('#') && (direction != "exchange" || !IsContinuityReference(reference)))
                 {
                     if (request == null || !request.TryResolveReviewHandle(reference, out var handle)
                         || handle is not { Mode: "discover" })
                     { error = "no_matching_archive_reference_on_this_turn"; return false; }
+                    expected = handle.VersionFingerprint;
                     reference = handle.HistoryRef;
                 }
                 if (IsContinuityReference(reference))
@@ -966,7 +1315,7 @@ internal sealed partial class DeepSeekClient
                 {
                     args = new ReviewToolArgs(questionText, "message", query, Array.Empty<string>(), false,
                         Message: new LogicalMessageReadOptions(reference, "", 0, 0),
-                        Traversal: new ExperienceTraversalOptions("exchange", "", 16384));
+                        Traversal: new ExperienceTraversalOptions(direction, "", 16384) { AnchorVersion = expected, ShownOnly = shownOnly });
                     return true;
                 }
                 args = new ReviewToolArgs(questionText, "discover", query, Array.Empty<string>(), false,
@@ -975,6 +1324,42 @@ internal sealed partial class DeepSeekClient
             }
             case "my_thoughts":
             {
+                bool original = reference.StartsWith(ThoughtMessagePrefix, StringComparison.Ordinal);
+                if (original || reference.StartsWith(ThoughtSourcesPrefix, StringComparison.Ordinal))
+                {
+                    string alias = reference[(original ? ThoughtMessagePrefix : ThoughtSourcesPrefix).Length..];
+                    if (query.Length != 0 || root.EnumerateObject().Any(p => p.Name is not ("question" or "scope" or "ref" or "query"))
+                        || root.EnumerateObject().GroupBy(p => p.Name).Any(g => g.Count() != 1)
+                        || !alias.StartsWith('#') || request == null || !request.TryResolveReviewHandle(alias, out var handle)
+                        || handle is not { Mode: "thought", VersionFingerprint.Length: 64 }
+                        || request.ChatHistorySnapshots.Select(s => s.ListedThought(handle)).FirstOrDefault(i => i != null) is not {} item)
+                    { error = "use_a_returned_thought_locator_without_query"; return false; }
+                    if (original)
+                    {
+                        if (item.Material.Ref.Kind != "utterance" || item.MessageRef.Length == 0)
+                        { error = "no_message_on_this_thought_row"; return false; }
+                        args = new ReviewToolArgs(questionText, "message", "", Array.Empty<string>(), false,
+                            Message: new LogicalMessageReadOptions(item.MessageRef));
+                        return true;
+                    }
+                    if (item.Material.Ref.Kind is not ("note" or "lesson" or "reading"))
+                    { error = "no_sources_on_this_thought_row"; return false; }
+                    args = new ReviewToolArgs(questionText, "thought", "", Array.Empty<string>(), false,
+                        HistoryOptions: new ChatHistoryReadOptions("sources", handle.HistoryRef, 0, 0, "", 700, ""),
+                        ThoughtVersion: handle.VersionFingerprint);
+                    return true;
+                }
+                if (reference.StartsWith("revisit:", StringComparison.Ordinal))
+                {
+                    if (query.Length != 0 || request == null || !request.TryResolveReviewHandle(reference[8..], out var visit)
+                        || visit is not { Mode: "revisit" }
+                        || root.EnumerateObject().Any(p => p.Name is not ("scope" or "ref" or "question" or "query"))
+                        || root.EnumerateObject().GroupBy(p => p.Name).Any(g => g.Count() != 1))
+                    { error = "use the revisit link from a thought in this turn"; return false; }
+                    args = new ReviewToolArgs(questionText, "revisit", "", Array.Empty<string>(), false,
+                        HistoryOptions: new ChatHistoryReadOptions(), RevisitId: visit.HistoryRef);
+                    return true;
+                }
                 if (reference.StartsWith("b1:", StringComparison.Ordinal))
                 {
                     if (reference.Length > 35) { error = "ref entry invalid"; return false; }
@@ -1028,12 +1413,14 @@ internal sealed partial class DeepSeekClient
                 {
                     string historyRef = reference;
                     string rootVer = "";
+                    ReviewCandidateHandle? dreamLink = null;
                     if (reference.StartsWith('#'))
                     {
                         if (request == null || !request.TryResolveReviewHandle(reference, out var handle))
                         { error = "ref short handle not offered in this turn"; return false; }
                         historyRef = handle!.HistoryRef;
                         rootVer = handle.RootVersion;
+                        if (handle.Mode == "dream") dreamLink = handle;
                     }
                     if (rootVer.Length == 0 && historyRef.StartsWith("day:", StringComparison.Ordinal))
                         rootVer = historyRef[4..];
@@ -1041,11 +1428,12 @@ internal sealed partial class DeepSeekClient
                     { error = "day_dreams ref requires a returned short handle (#1) or day:<id>"; return false; }
                     args = new ReviewToolArgs(questionText, "artifact", query, Array.Empty<string>(), false,
                         RootVersion: rootVer,
-                        HistoryOptions: new ChatHistoryReadOptions("record", historyRef, 0, 0, "", 1600, ""));
+                        HistoryOptions: new ChatHistoryReadOptions("record", historyRef, 0, 0, "", dreamLink == null ? 1600 : 12000, ""))
+                        { DreamLink = dreamLink };
                     return true;
                 }
                 args = new ReviewToolArgs(questionText, "artifact", query, Array.Empty<string>(), false,
-                    HistoryOptions: new ChatHistoryReadOptions("focus", "", 0, 0, "", 700, ""));
+                    HistoryOptions: new ChatHistoryReadOptions("focus", "", 0, 0, "", 700, "")) { DayClues = clues };
                 return true;
             }
             case "papers":
@@ -1111,6 +1499,9 @@ internal sealed partial class DeepSeekClient
                         "take", "", Array.Empty<string>(), false, OperationId: retainedOp);
                     return true;
                 }
+                if (query.Length == 0 && reference.Length == 0
+                    && request?.LocatedStep("archive_search","#next") is {} next)
+                { args = next; return true; }
                 ReviewLastContinuation? cont = request?.IsAutonomousImpulse == true
                     ? request.OwnContinuation : request?.ReviewHandoff?.LastContinuation;
                 if (cont == null)
@@ -1126,7 +1517,7 @@ internal sealed partial class DeepSeekClient
                     case "message" when cont.MessageRef.Length > 0 && cont.MessageScope.Length > 0 && cont.Cursor.Length > 0:
                         args = new ReviewToolArgs(q, "message", cont.Query, Array.Empty<string>(), false,
                             Message: new LogicalMessageReadOptions(cont.MessageRef, "", 0, 0),
-                            Traversal: new ExperienceTraversalOptions(cont.MessageScope, cont.Cursor, 16384));
+                            Traversal: new ExperienceTraversalOptions(cont.MessageScope, cont.Cursor, 16384) { ShownOnly = cont.ShownOnly });
                         return true;
                     case "message" when cont.MessageRef.Length > 0 && cont.Cursor.Length > 0:
                         args = new ReviewToolArgs(q, "message", cont.Query, Array.Empty<string>(), false,
@@ -1237,13 +1628,19 @@ internal sealed partial class DeepSeekClient
         if (request.RequestConfig.IsOpenAI && !OpenAIProtocol.ValidToolContinuation(message, calls))
             return RejectCompletion(envelope, "invalid_tool_response", "OpenAI tool continuation items are missing or inconsistent");
 
+        if (envelope.PlanTurn?.ClaimCalls(seenCallIds) == false)
+            return RejectCompletion(envelope, "ws_duplicate_call", "本轮工具调用标识重复，未再次执行。");
         var alongside = ReadAlongside(calls, message, request, offer, out int main);
         List<RejectedToolCall>? extras = null;
         for (int i = 1 + (alongside?.Length ?? 0); i < calls.GetArrayLength(); ++i)
         {
             extras ??= new List<RejectedToolCall>();
+            var fn = calls[i].GetProperty("function");
+            bool oneNoteDecision = offer.PendingNotes != null && fn.GetProperty("name").GetString() == PendingNoteReview.Tool
+                && calls.EnumerateArray().Count(c => c.GetProperty("function").GetProperty("name").GetString() == PendingNoteReview.Tool) == 1;
             extras.Add(new RejectedToolCall(calls[i].GetProperty("id").GetString()!,
-                "该项未执行。可分别尝试，或先看已返回的结果。", "outside_read_batch"));
+                "该项未执行。可分别尝试，或先看已返回的结果。", "outside_read_batch")
+                { DeferredNotes = oneNoteDecision ? fn.GetProperty("arguments").GetString() : null });
         }
         var result = ReadPrimary(calls[main], calls, message, request, offer, extras, envelope);
         // A stale selection after a previous step is a result for this id,
@@ -1284,8 +1681,46 @@ internal sealed partial class DeepSeekClient
             return ReadWorkReferenceCall(args.GetString()!, id.GetString()!, message, extras, envelope);
         if (toolName == RevisitActionToolName)
             return ReadRevisitActionCall(args.GetString()!, id.GetString()!, message, extras, envelope);
+        if (toolName == "paper_stage")
+        {
+            if (offer.Paper == null || !ReferenceEquals(offer.Paper, request.PaperStage)
+                || request.PaperStaged || !request.CanExecuteNativeTool || request.IsAutonomousImpulse)
+                return RejectCompletion(envelope, "rejected_tool_request", "Paper stage not offered");
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.PaperStage, id.GetString()!, message.Clone(),
+                RejectedExtras: extras) { PaperArgs = args.GetString()! };
+            envelope.Response.Outcome = "accepted_tool_call";
+            return "";
+        }
+        if (toolName == PendingNoteReview.Tool)
+        {
+            if (offer.PendingNotes is not { Settled: false } pending || !ReferenceEquals(pending, request.PendingNotes)
+                || !request.CanExecuteNativeTool || request.IsAutonomousImpulse)
+                return RejectCompletion(envelope, "rejected_tool_request", "Pending notes were not offered");
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            // Other tools following the primary operation already receive
+            // outside_read_batch. Do not misreport the first valid decision
+            // as stale. Two independent decisions on one queue are ambiguous.
+            bool ambiguous = calls.EnumerateArray().Skip(1).Any(c =>
+                c.GetProperty("function").GetProperty("name").GetString() == PendingNoteReview.Tool);
+            var decision = ambiguous ? null : pending.Parse(args.GetString()!);
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.DecideNotes, id.GetString()!, message.Clone(),
+                Error: decision == null ? "invalid_selection" : "", RejectedExtras: extras) { Notes = decision };
+            envelope.Response.Outcome = decision == null ? "accepted_tool_call_invalid" : "accepted_tool_call";
+            return "";
+        }
         if (toolName == ExpressionYieldToolName)
             return ReadExpressionYieldCall(args.GetString()!, id.GetString()!, message, extras, envelope);
+        if (toolName == TogetherName && offer.TogetherAct != null)
+        {
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.PlayTogether, id.GetString()!,
+                message.Clone(), RejectedExtras: extras) { TogetherArguments = args.GetString() };
+            envelope.Response.Outcome = "accepted_tool_call";
+            return "";
+        }
         if (toolName == PresentChoicesToolName)
         {
             if (!offer.PresentChoices || request.PresentChoicesHandler == null)
@@ -1445,6 +1880,21 @@ internal sealed partial class DeepSeekClient
             envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.Code, id.GetString()!, message.Clone(),
                 Error: problem, RejectedExtras: extras, Code: code);
             envelope.Response.Outcome = code == null ? "accepted_tool_call_invalid" : "accepted_tool_call";
+            return "";
+        }
+        if (toolName == TurntableName)
+        {
+            if (offer.Turntable == null || !ReferenceEquals(offer.Turntable, request.AvailableTurntable))
+            {
+                if (TryBatchReject(envelope, calls, message, id.GetString()!, "turntable unavailable")) return "";
+                return RejectCompletion(envelope, "rejected_tool_request", "turntable unavailable");
+            }
+            if (RejectExpiredExecution(envelope, calls, message)) return "";
+            if (!request.CanExecuteNativeTool)
+                return RejectCompletion(envelope, "attempt_limit", "Tool execution is no longer permitted");
+            envelope.PendingNativeCall = new PendingNativeCall(NativeToolKind.Turntable, id.GetString()!, message.Clone(),
+                RejectedExtras: extras) { Take = args.GetString() };
+            envelope.Response.Outcome = "accepted_tool_call";
             return "";
         }
         if (toolName is LilithRoomTool.ToolName or GameCardTool.Name)
@@ -1781,6 +2231,7 @@ internal sealed partial class DeepSeekClient
     {
         DialogueRequest request = envelope.DialogueRequest!;
         request.ResetRevisitToolContext(); // This actual transcript only; the once-per-request receipt survives rebuilding.
+        request.BindDreamLinks(runtimeBlocks);
         int successful = 0, prompts = 0, completions = 0, reasoning = 0, hits = 0, misses = 0;
         ApiResult current = envelope;
         int baseCount=messages.Count;
@@ -1790,6 +2241,7 @@ internal sealed partial class DeepSeekClient
         int initialTokens = payload.TryGetValue("max_tokens", out var initial) && initial is int limit ? limit : 0;
         // Receipts only live alongside this actual native transcript. They are
         // never reused in a later turn or a freshly rebuilt completion chain.
+        using var planTurn = ChatGPTTurnTransport.Begin(envelope, purpose, requireVisibleText, history, IdleSocket);
         var readReceipts = new NativeReadReceipts();
         var bench = config.IsLocal ? new LocalWorkbench() : null;
         async Task RefreshBoundary()
@@ -1804,10 +2256,32 @@ internal sealed partial class DeepSeekClient
             var actualProtocol=messages.Skip(baseCount).ToArray();
             messages.Clear();messages.AddRange(prepared.Messages);baseCount=messages.Count;messages.AddRange(actualProtocol);
             runtimeBlocks=prepared.RuntimeBlocks;history=prepared.History;historyProjection=prepared.Projection;
+            request.BindDreamLinks(runtimeBlocks);
             current.PublicViewSources=envelope.PublicViewSources;
         }
         try
         {
+            if (purpose == "dialogue" && !imageAttached && request.AfterThisTurn?.Head.FirstLook == true)
+            {
+                var preview = await FirstLookAsync(config, request, envelope, memoryOwner,
+                    ResolveCurrentUserSource(history, request, memoryOwner, userText, false), token).ConfigureAwait(false);
+                if (preview != null)
+                {
+                    prompts += preview.PromptTokens; completions += preview.CompletionTokens;
+                    reasoning += preview.ReasoningTokens; hits += preview.PromptCacheHitTokens;
+                    misses += preview.PromptCacheMissTokens;
+                    if (request.FirstLookMaterial == null)
+                    {
+                        current = preview;
+                        current.RawText = ""; current.ReasoningContent = "";
+                        return null;
+                    }
+                }
+            }
+            // Outside the tool transcript. Reattach only to this ordinary request
+            // after a semantic refresh. Never replay it as a player's utterance.
+            object? firstLook = request.FirstLookMaterial is { } material
+                ? new { role = "system", content = material } : null;
             for (int round = 0; ; round++)
             {
                 if (request.WorkPrototype is { } work && work.Outcome != "running") request.Cancel();
@@ -1819,21 +2293,46 @@ internal sealed partial class DeepSeekClient
                 // A native tool continuation reuses its actual transcript. If a
                 // supplied B view becomes unavailable/withdrawn, do not resend
                 // it under a local-storage fallback label.
-                if (round > 0 && !CheckB1Continuation(config, request, memoryOwner, userText, current))
+                if ((round > 0 || firstLook != null) && !CheckB1Continuation(config, request, memoryOwner, userText, current))
                     return null;
+                // Optional B1 was prepared before a private reading. Do not
+                // dispatch a previously built main body after revocation.
+                if (firstLook != null && request.PendingPayloadIncludesB1 && request.B1DisabledForRequest)
+                {
+                    current.Error = "Automatic material changed during first reading";
+                    current.Response.Outcome = "source_permission_changed";
+                    return null;
+                }
                 // Reserve another HTTP for the tool result before offering a tool.
                 // Capability can change after a tool result. Refresh declarations
                 // for every outbound round without rewriting its native transcript.
                 if(!MethodProtocolPermitted(request))
                 { current.Error="Method source changed; obsolete protocol will not be replayed";current.Response.Outcome="method_source_changed";return null; }
+                if (firstLook != null) messages.Insert(1, firstLook);
                 request.ReviewAuxiliaryBudgetAllowed=CanBudgetReconsider(config,request,payload,messages);
                 request.PreparingWorkMaterial = request.AvailableWorkReferenceRead() is { InlineEntries.Length: > 0, LocalDispatchAt: not null };
             PrepareNativeOffer:
-                request.MethodHttpOffer=PrepareMethodOffer(request,memoryOwner);
+                using (PreparationTiming.Measure("send.method_offer"))
+                    request.MethodHttpOffer=PrepareMethodOffer(request,memoryOwner);
                 object[] tools = NativeToolDefinitions(request, out NativeToolOffer offer);
                 // Reuse the actual transcript and previous receipts. A missing
                 // final response cannot start another action or replay a write.
                 if (finishReplyOnly || bench?.AtRest == true) offer = offer with { SelectionAllowed = false };
+                // Bind only on ordinary chat and ordinary participation. Do not widen any special
+                // offer, auxiliary request, HTTP budget or private read batch.
+                if (offer.SelectionAllowed && request.TogetherAvailable && request.TogetherAct is { } tableAct
+                    && (request.IsAutonomousImpulse ? purpose == "proactive" : purpose == "dialogue"))
+                {
+                    tools = tools.Append(TogetherToolDefinition()).ToArray();
+                    offer = offer with { TogetherAct = tableAct };
+                }
+                if (offer.SelectionAllowed && purpose == "dialogue" && request.SharedTurn == null && request.AtOldTurn == null
+                    && request.PendingNotes is { Settled: false, Presented: true } notes && !request.IsAutonomousImpulse
+                    && request.ReviewToolEnabled && notes.SourcesAllowed())
+                {
+                    tools = tools.Append(PendingNoteReview.Definition()).ToArray();
+                    offer = offer with { PendingNotes = notes };
+                }
                 if (easedThinking) offer = offer with { ReducedThinking = true };
                 current.NativeToolOffer = offer;
                 if (initialTokens > 0 && !config.IsOpenAI)
@@ -1887,7 +2386,7 @@ internal sealed partial class DeepSeekClient
                 object? workReceipt = request.WorkPrototype?.ReceiptMessage();
                 if(workReceipt!=null)messages.Add(workReceipt);
                 object? revisitOfferMsg = !request.IsAutonomousImpulse && round > 0 && offer.RevisitTargets is { Length: > 0 } && request.RevisitToolTargets.Count > 0
-                    ? new { role = "system", content = RevisitActionOfferContext(offer.RevisitTargets) }
+                    ? new { role = "system", content = RevisitActionOfferContext(offer.RevisitTargets, request) }
                     : null;
                 if (revisitOfferMsg != null) messages.Add(revisitOfferMsg);
                 // Optional previous-turn work data is separate from native tool protocol.
@@ -1931,16 +2430,30 @@ internal sealed partial class DeepSeekClient
                 // RefreshBoundary can run again after a native call arrives.
                 // Report the base the model actually asked about, not a later one.
                 var askedFrom = request.PreparedPresentation;
-                CaptureExpressionSourceFootprint(memoryOwner,request,history,current,imageAttached);
+                using (PreparationTiming.Measure("send.expression_total"))
+                    CaptureExpressionSourceFootprint(memoryOwner,request,history,current,imageAttached);
                 string? text;
+                var renderedCarrier = request.VisibleArchiveCarrier;
                 try
                 {
-                    text = await SendCompletionAsync(config, config.Model, SerializeTimed(payload),
+                    current.PlanTurn = planTurn;
+                    text = await SendCompletionAsync(config, config.Model, SerializeVisibleArchivePayload(config, payload, request, offer,
+                        purpose == "dialogue" && requireVisibleText ? current : null),
                         "main", round == 0 ? purpose : purpose + ":tool", current, token,
                         runtimeBlocks, history, historyProjection).ConfigureAwait(false);
                 }
                 finally
                 {
+                    current.PlanTurn = null;
+                    current.ChooseExchangeHint = null;
+                    current.CurrentLocators = null;
+                    // AtAnswerDispatch has already checked this exact wire.
+                    // Never carry the optional suffix into a later projection.
+                    if (renderedCarrier != null && request.VisibleArchiveCarrier is {} currentCarrier
+                        && !ReferenceEquals(renderedCarrier, currentCarrier)
+                        && ReferenceEquals(renderedCarrier.Message, currentCarrier.Message))
+                        request.VisibleArchiveCarrier = renderedCarrier;
+                    if(firstLook!=null)messages.Remove(firstLook);
                     if(correction!=null)messages.Remove(correction);
                     if(revisitOfferMsg!=null)messages.Remove(revisitOfferMsg);
                     if(previousWork!=null)messages.Remove(previousWork);
@@ -1956,7 +2469,7 @@ internal sealed partial class DeepSeekClient
                     // fallback and cannot synthesize a native call or call id.
                     if (text==null || current.Response.FinishReason!="stop") return null;
                     successful++;
-                    request.ObserveResponse(imageAttached,current.Response.HttpStatus);
+                    request.ObserveModelResponse(imageAttached,current.Response);
                     token.ThrowIfCancellationRequested();
                     await RefreshBoundary().ConfigureAwait(false);
                     if(!CheckB1Continuation(config, request, memoryOwner, userText, current)) return null;
@@ -1976,6 +2489,9 @@ internal sealed partial class DeepSeekClient
                 }
                 if (text == null)
                 {
+                    // Never repair a WS frame, switch transport or replay an
+                    // operation. Only an accepted native call extends this chain.
+                    if (current.Response.WebSocket != null) return null;
                     if (!finishReplyOnly && successful > 0 && request.RemainingHttpAttempts == 0
                         && !offer.SelectionAllowed && current.Response.Outcome == "private_markup_in_content"
                         && !ReviewDeadlineReached(current.NativeToolOffer?.Budget) && request.ReserveBodyRepair())
@@ -1983,7 +2499,7 @@ internal sealed partial class DeepSeekClient
                         // Body only. The malformed material never enters messages.
                         finishReplyOnly = true;
                         request.RetriedPrivateMarkup = true;
-                        request.ObserveResponse(imageAttached, current.Response.HttpStatus);
+                        request.ObserveModelResponse(imageAttached, current.Response);
                         continue;
                     }
                     if (finishReplyOnly || request.RetriedPrivateMarkup || request.RemainingHttpAttempts <= 0
@@ -1993,7 +2509,7 @@ internal sealed partial class DeepSeekClient
                         && request.CanChooseNativeTool && initialTokens > 0 && initialTokens < config.CraftMaxTokens)
                     {
                         writingCode = true;
-                        request.ObserveResponse(imageAttached, current.Response.HttpStatus);
+                        request.ObserveModelResponse(imageAttached, current.Response);
                         continue;
                     }
                     // A length stop with no text produced no accepted protocol. Give
@@ -2049,12 +2565,17 @@ internal sealed partial class DeepSeekClient
                         && successful > 0 && requireVisibleText && !request.IsAutonomousImpulse && request.UserEventId.Length > 0)
                         finishReplyOnly = true;
                     else return null;
-                    request.ObserveResponse(imageAttached, current.Response.HttpStatus);
+                    request.ObserveModelResponse(imageAttached, current.Response);
                     continue;
                 }
                 successful++;
-                request.ObserveResponse(imageAttached, current.Response.HttpStatus);
-                if (current.PendingNativeCall is not { } primary) return text;
+                request.ObserveModelResponse(imageAttached, current.Response);
+                if (current.PendingNativeCall is not { } primary)
+                {
+                    planTurn?.Offer(current);
+                    return text;
+                }
+                if (current.Response.WebSocket != null) planTurn!.Check(current);
                 readsOnly &= Observation(primary) && (primary.Alongside == null || primary.Alongside.All(Observation));
                 token.ThrowIfCancellationRequested();
                 // Every retained assistant message derives from this HTTP's
@@ -2081,15 +2602,26 @@ internal sealed partial class DeepSeekClient
                 }
                 // A completed, validated expression may be displayed by an
                 // explicitly attached harness while the actual tool runs.
-                if (request.SharedTurn?.PlayTurn != true)
+                if (request.SharedTurn?.PlayTurn != true && primary.Kind != NativeToolKind.DecideNotes)
                     OfferWorkPrelude(request, primary, current, userText, memoryOwner);
                 foreach (var (call, denied) in InModelOrder(primary))
                 {
                     token.ThrowIfCancellationRequested();
+                    if (current.Response.WebSocket != null)
+                    {
+                        planTurn!.Check(current);
+                        if (!WorkSourcesPermitted(current, request) || !TrySharedDispatch(current, () => true))
+                            return RejectCompletion(current, "source_permission_changed", "资料已撤回，本轮未执行后续工具。");
+                    }
                     if (denied != null)
                     {
+                        string? receipt = denied.DeferredNotes is { } arguments && offer.PendingNotes is { } notesAtOffer
+                            && ReferenceEquals(notesAtOffer, request.PendingNotes) && !request.IsCancelled
+                            && request.ReviewToolEnabled && WorkSourcesPermitted(current, request)
+                            ? notesAtOffer.DeferredReceipt(arguments, request.CanChooseNativeTool && !ReviewDeadlineReached(offer.Budget))
+                            : null;
                         messages.Add(new { role = "tool", tool_call_id = denied.Id,
-                            content = ReviewContext.Serialize(new { status = "not_executed", reason = denied.Reason, error = denied.Message }) });
+                            content = receipt ?? ReviewContext.Serialize(new { status = "not_executed", reason = denied.Reason, error = denied.Message }) });
                         continue;
                     }
                     if (primary.Alongside != null && (!request.CanExecuteNativeTool || request.IsCancelled
@@ -2097,6 +2629,21 @@ internal sealed partial class DeepSeekClient
                     {
                         messages.Add(new { role = "tool", tool_call_id = call.Id,
                             content = ReviewContext.Serialize(new { status = "not_executed", reason = "read_window_closed" }) });
+                        continue;
+                    }
+                    if (call.Kind == NativeToolKind.PlayTogether)
+                    {
+                        string receipt = ExecuteTogether(request, offer, call, current);
+                        messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
+                        continue;
+                    }
+                    if (call.Kind == NativeToolKind.DecideNotes)
+                    {
+                        string receipt = offer.PendingNotes is { } offered && ReferenceEquals(offered, request.PendingNotes)
+                            && WorkSourcesPermitted(current, request)
+                            ? await offered.Execute(call.Notes, CaptureWorkSourcesPermission(current, request)).ConfigureAwait(false)
+                            : ReviewContext.Serialize(new { status = "not_applied", reason = "source_changed" });
+                        messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
                         continue;
                     }
                     if (call.Kind == NativeToolKind.RevisitAction)
@@ -2167,6 +2714,37 @@ internal sealed partial class DeepSeekClient
                         messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
                         continue;
                     }
+                    if (call.Kind == NativeToolKind.PaperStage)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        string receipt = ReviewContext.Serialize(new { status = "not_executed" });
+                        if (offer.Paper is { } paper && ReferenceEquals(paper, request.PaperStage)
+                            && !request.PaperStaged && request.CanExecuteNativeTool && !request.IsCancelled
+                            && WorkSourcesPermitted(current, request))
+                        {
+                            request.PaperAttempts++;
+                            try
+                            {
+                                receipt = paper(call.PaperArgs);
+                                request.PaperStaged = true;
+                            }
+                            catch (FormatException invalid)
+                            {
+                                receipt = ReviewContext.Serialize(new { status = "not_staged", reason = invalid.Message });
+                            }
+                        }
+                        messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
+                        continue;
+                    }
+                    if (call.Kind == NativeToolKind.Turntable)
+                    {
+                        var receipt = offer.Turntable is { } deck && ReferenceEquals(deck, request.AvailableTurntable)
+                            && request.CanExecuteNativeTool && WorkSourcesPermitted(current, request)
+                            ? await deck(call.Take ?? "{}", token).ConfigureAwait(false)
+                            : ReviewContext.Serialize(new { status = "not_executed", reason = "turntable_unavailable" });
+                        messages.Add(new { role = "tool", tool_call_id = call.Id, content = receipt });
+                        continue;
+                    }
                     if (call.Kind == NativeToolKind.StageAct)
                     {
                         string receipt;
@@ -2214,6 +2792,9 @@ internal sealed partial class DeepSeekClient
                             ? ReviewContext.Serialize(new { status = "invalid_arguments", reason = ReviewErrorReason(call.Error) })
                             : call.Intervention.Action != "trace_words" && !request.CanInspectInterventions
                             ? ReviewContext.Serialize(new { status = "not_executed", reason = "read_only" })
+                            : BubbleTrial.IsAction(call.Intervention.Action)
+                            ? BubbleTrial.Ask(request, call.Intervention.Action, call.Intervention.BubbleArgs,
+                                !config.InterventionInquiryEnabled || askedFrom != null && !ReferenceEquals(askedFrom, request.PreparedPresentation))
                             : call.Intervention.Action == "link_discussion"
                             ? SystemInterventionInspector.LinkDiscussion(DataPaths.Root(),call.Intervention.InterventionId,request)
                             : SystemInterventionInspector.ExecuteFromTurn(config, DataPaths.Root(), purpose, call.Intervention,
@@ -2225,7 +2806,7 @@ internal sealed partial class DeepSeekClient
                     {
                         if (call.Code == null || !request.CanCompute)
                         {
-                            var failure = ReviewContext.Serialize(new { status = "not_executed", reason = call.Error });
+                            var failure = LilithCode.Refusal(call.Error);
                             bench?.Observe(call.Code, failure, null);
                             messages.Add(new { role = "tool", tool_call_id = call.Id, content = failure });
                             continue;
@@ -2267,6 +2848,8 @@ internal sealed partial class DeepSeekClient
                             return null;
                         if (roomImg != null && request.CanCompute && DeepSeekModels.AllowsImages(config))
                             roomReceipt = ReferenceFrame(roomReceipt, roomImg, request);
+                        if (call.RoomTool.Action == "inspect" && request.Near && request.Across is { } across)
+                            roomReceipt = across(roomReceipt);
                         var roomContent = ToolContentWithVision(roomReceipt, roomImg, config);
                         if (roomContent.Attached) imageAttached = true;
                         messages.Add(new { role = "tool", tool_call_id = call.Id, content = roomContent.Content });
@@ -2483,6 +3066,9 @@ internal sealed partial class DeepSeekClient
                                 : ReviewHandoff.ReadContinuation(call.Review, outcome.Json);
                         if (outcome.OpenedFuture != null && !outcome.IsControlReceipt && !outcome.InspectionBodiesOmitted)
                             request.TakeFuture(outcome.OpenedFuture);
+                        if (outcome.OpenedTrail is { Anchors.Length: > 0 } trail
+                            && !outcome.IsControlReceipt && !outcome.InspectionBodiesOmitted)
+                            request.SuppliedTrail = trail;
                         PrivateLineSourceGuard.ObserveReview(request, outcome);
                         if (call.Kind == NativeToolKind.Review && call.Review?.Mode is not ("status" or "stop" or "take" or "reconsider"))
                             request.NoteLookup(outcome);
@@ -2496,9 +3082,12 @@ internal sealed partial class DeepSeekClient
                         if(outcome.IsControlReceipt)request.ReviewControlReceipts.Add(outcome.Json);
                         else request.ReviewSuppliedText.Add(outcome.Json);
                         messages.Add(new { role = "tool", tool_call_id = call.Id, content = outcome.Json });
+                        if (call.Kind == NativeToolKind.Review && !outcome.IsControlReceipt)
+                            request.RememberLocatedReview(call.Review,outcome);
                         request.OfferReading(outcome);
                         request.StageB1ReadIndex(call.Id, outcome);
                         request.StageOpenedPage(call.Id, outcome);
+                        if (call.Kind == NativeToolKind.Review) request.MarkVisitRead(call.Id, call.Review, outcome);
                         if (outcome.LogicalMessage is { Then: { } scene } openedScene && !outcome.InspectionBodiesOmitted
                             && !outcome.IsControlReceipt && openedScene.Pages.All(p => p.BodyIncluded))
                         {

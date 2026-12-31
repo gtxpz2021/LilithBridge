@@ -6,29 +6,22 @@ namespace LilithBridge;
 internal sealed partial class BridgeController
 {
     [HideFromIl2Cpp]
-    internal bool TryHandleMemoryCommand(MemoryTurn? input, out UserMemoryOperationResult? naturalOutcome)
+    internal bool TryHandleMemoryCommand(MemoryTurn? input)
     {
-        naturalOutcome = null;
         if (input == null)
             return false;
         NativeEventLog.Flush();
         string? priorWork = _reflectionWindow.Snapshot.Work?.Request.RequestId;
-        UserMemoryOperationResult? outcome = _memory.ApplyUserCommand(input,
-            _config.AutonomousMemoryEnabled && _config.MemoryUserWriteEnabled && _config.AutonomousMemoryExtractEveryTurn);
+        UserMemoryOperationResult? outcome = _memory.TryApplyUserMemoryCommand(input);
         if (outcome == null)
             return false;
+        _memory.CloseLocalManagementInput(input);
         if (_reflectionPreparation is { } owner
             && (priorWork != null && _reflectionWindow.Snapshot.Work == null
                 || !_memory.ReflectionPreparationCurrent(owner)))
             CancelReflectionPreparation("memory_source_removed");
-        if (outcome.ContinueDialogue)
-        {
-            naturalOutcome = outcome;
-            NativeEventLog.Trace("memory.natural_result", "mod", "system", outcome.Reason,
-                "applied=" + outcome.Succeeded + ";candidates=" + outcome.Candidates
-                + ";target=" + outcome.TargetId + ";revision=" + outcome.Revision);
-            return false;
-        }
+        // A local transaction has no generated utterance or delivery lifecycle.
+        _saveStatus.ShowMemoryReceipt(outcome);
         if (outcome.RemovedTexts is { Length: > 0 } texts)
         {
             _sessionState.RecentEvents.RemoveAll(e => _memory.IsExperienceSuppressed(e.EventId)
@@ -39,9 +32,6 @@ internal sealed partial class BridgeController
             _sessionState.Relationship.RemoveTextReferences(texts);
             RemoveInvalidPendingPapers();
         }
-        QueueGeneratedReply(outcome.CreateReply(input));
-        _queuedReplyBlockedByStory = HasActiveNativeStory();
-        _proactiveRequest = false;
         // Ids and counters only: the matched text never enters the log (proposal §6).
         NativeEventLog.Trace("memory.explicit_result", "mod", "system", outcome.Reason,
             "match=" + (outcome.Match.Length > 0 ? outcome.Match : "direct")

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -47,7 +49,8 @@ internal static class CellObservation
         return new("#turn", ReviewContext.Serialize(new
         {
             basis = "发起本次操作时已装入的基础材料计数。未含工具回执或新输入。送入不代表采用，引用可指向相同正文。",
-            p.History, p.RecallBoundary, p.Recall, b1 = p.Continuity, persona = p.Words?.Persona,
+            first_send = owner.FirstSendWait(),
+            p.History, p.RecallBoundary, p.Recall, p.ClaimRecords, b1 = p.Continuity, persona = p.Words?.Persona,
             p.EncounterNotice, p.Arranged, p.LegacyShaping, p.DepthAnchor, p.EverydayStyle,
             occasion = Occasion(owner)
         }));
@@ -64,6 +67,41 @@ internal static class CellObservation
 
     internal sealed record Activity(CellInput Table, object Summary);
     internal static CellInput? Recent(string root, DialogueRequest owner) => owner.RecentAttempts(root)?.Table;
+
+    // A missing status or a ws_* failure alone says nothing about the route.
+    // Retain only fixed labels; never copy the transport object or raw outcome.
+    private static (string Via, string Result) Classify(JsonElement d, int? status, string state)
+    {
+        bool http = status is >= 100 and <= 599 || Number(d, "http_send_started_ms").HasValue;
+        string via = http ? "http" : "unknown";
+        if (d.TryGetProperty("turn_transport", out var t) && t.ValueKind == JsonValueKind.Object
+            && Value(t, "route") == "websocket")
+        {
+            if (http || status is > 0 || !t.TryGetProperty("websocket", out var ws) || ws.ValueKind != JsonValueKind.Object
+                || Number(ws, "connection_packet") is not > 0 || Value(ws, "mode") is not ("1" or "after_tool")
+                || Value(ws, "send_state") is not ("not_sent" or "started_or_unknown" or "local_send_complete"))
+                return ("unknown", "unknown");
+            via = "websocket";
+            if (state is "accepted" or "accepted_tool_call" && Value(ws, "send_state") != "local_send_complete")
+                return (via, "unknown");
+        }
+        return (via, state switch
+        {
+            "accepted" or "accepted_without_finish_reason" => "reply_accepted",
+            "accepted_tool_call" => "tool_accepted",
+            "cancelled" or "ws_cancelled" => "cancelled",
+            "accepted_tool_call_invalid" or "accepted_tool_call_batch_rejected" or "accepted_tool_call_not_executed"
+                or "accepted_tool_call_limit" or "rejected_tool_request" or "authorization_revoked" or "selection_changed"
+                or "source_permission_changed" or "recall_source_changed" or "ws_duplicate_call" => "rejected",
+            "http_error" or "timeout" or "response_error" or "transport_error" or "invalid_response"
+                or "invalid_tool_response" or "invalid_json" or "rejected_finish_reason" or "private_markup_in_content"
+                or "openai_stream_error" or "chatgpt_incomplete" or "chatgpt_usage_limit" or "openai_rate_limit"
+                or "ws_handshake" or "ws_proxy" or "ws_tls" or "ws_send" or "ws_read" or "ws_closed" or "ws_error"
+                or "ws_unknown_event" or "ws_invalid_event" or "ws_terminal" or "ws_order" or "ws_sequence"
+                or "ws_binding" or "ws_model" or "ws_duplicate" or "ws_control" or "ws_limit" or "ws_binary" => "failed",
+            _ => "unknown"
+        });
+    }
 
     internal static Activity? Read(string root, DialogueRequest owner)
     {
@@ -82,6 +120,7 @@ internal static class CellObservation
         while (n < bytes.Length && (got = stream.Read(bytes, n, bytes.Length - n)) > 0) n += got;
         var lines = Encoding.UTF8.GetString(bytes, 0, n).Split('\n');
         var rows = new List<object>();
+        var signals = new List<(string Via, string Result)>();
         var groups = new Dictionary<string, int>(StringComparer.Ordinal);
         int beforeSend = 0, noStatus = 0, httpErrors = 0, continuations = 0;
         for (int i = lines.Length - 2; i >= (start == 0 ? 0 : 1) && rows.Count < 64; --i)
@@ -107,8 +146,10 @@ internal static class CellObservation
                 string asked = Value(d, "requested_tool");
                 var limit = Number(d, "max_output_tokens");
                 int? status = Number(d, "http_status");
+                var signal = Classify(d, status, state);
+                signals.Add(signal);
                 if (phase == "not_sent") beforeSend++;
-                else if (!(status > 0)) noStatus++;
+                else if (!(status > 0) && signal.Via != "websocket") noStatus++;
                 else if (status >= 400) httpErrors++;
                 bool followup = reason.EndsWith(":tool", StringComparison.Ordinal);
                 if (followup) continuations++;
@@ -134,12 +175,42 @@ internal static class CellObservation
         }
         if (rows.Count == 0) return null;
         rows.Reverse();
-        var summary = new
+        object summary = new
         {
             scope = "本轮以前能查到的主模型请求尝试，不含本轮。工具被拒与 HTTP 发送前中断是两件事。实际展示、未送达轮数和根因不在此表。",
             attempts = rows.Count, followups = continuations, not_sent = beforeSend,
             other_no_http_status = noStatus, http_error_status = httpErrors
         };
+        if (signals.Any(s => s.Via == "websocket"))
+        {
+            object Counts(string via)
+            {
+                var set = signals.Where(s => s.Via == via).ToArray();
+                return new
+                {
+                    attempts = set.Length, reply_accepted = set.Count(s => s.Result == "reply_accepted"),
+                    tool_accepted = set.Count(s => s.Result == "tool_accepted"), rejected = set.Count(s => s.Result == "rejected"),
+                    failed = set.Count(s => s.Result == "failed"), cancelled = set.Count(s => s.Result == "cancelled"),
+                    unknown = set.Count(s => s.Result == "unknown")
+                };
+            }
+            summary = new
+            {
+                scope = "本轮以前的主模型尝试，按每次接收结果统计。WebSocket 不适用 HTTP 状态。无状态不能推断失败。回复接纳不证明展示，工具请求接纳不证明执行。拒绝含未执行的工具请求。未发是另计的阶段，未送达轮数和根因未知。",
+                attempts = rows.Count, followups = continuations, not_sent = beforeSend,
+                other_no_http_status = noStatus, http_error_status = httpErrors,
+                by_transport = new { websocket = Counts("websocket"), http = Counts("http"), unknown = Counts("unknown") }
+            };
+            signals.Reverse();
+            for (int i = 0; i < rows.Count; ++i)
+            {
+                var row = JsonSerializer.SerializeToNode(rows[i], ReviewContext.Json)!.AsObject();
+                row["transport"] = signals[i].Via;
+                row["result"] = signals[i].Result;
+                if (signals[i].Via == "websocket") row["status"] = null;
+                rows[i] = row;
+            }
+        }
         return new(new CellInput("#activity", ReviewContext.Serialize(new
         {
             basis = "从旧到新。group 相同属同一轮，followup 是工具续轮。phase=not_sent 表示发送前中断。工具请求不证明执行，accepted 不证明展示。日志可截尾，空值未知。",
@@ -155,8 +226,52 @@ internal static class CellObservation
     }
 }
 
+// A live, one-use anchor. Do not reconstruct it from history, which may be
+// reused across failed submissions, or from the end timestamp of an API event.
+internal sealed record PlayerSubmission(MemoryStore Store, string Session, string User, long Tick, DateTimeOffset Utc)
+{
+    internal static PlayerSubmission? Start(MemoryStore store, MemoryTurn? turn) =>
+        turn is { Role: "user", Origin: "user", DeliveryState: "received", EventId.Length: > 0, SessionId.Length: > 0 }
+            && turn.SessionId == store.ReviewSessionIdentity
+            ? new(store, turn.SessionId, turn.EventId, Stopwatch.GetTimestamp(), DateTimeOffset.UtcNow) : null;
+}
+
 internal sealed partial class DialogueRequest
 {
+    internal PlayerSubmission? Submission;
+    private sealed record FirstSend(PlayerSubmission Start, DateTimeOffset Utc, long TotalMs, long AttemptMs);
+    private FirstSend? _firstSend;
+
+    private bool OwnsSubmission(PlayerSubmission start) => CanInspectInterventions && SharedTurn == null
+        && start.User == UserEventId && start.Session == ReviewSessionIdentity
+        && ReferenceEquals(start.Store, ReviewStore) && start.Store.ReviewSessionIdentity == start.Session;
+
+    internal void ObserveFirstSend(ApiResult packet, string purpose, long preparationMs)
+    {
+        // Consume at the first local MAIN marker, even if transport then fails.
+        // An unverified first marker cannot be replaced by a later continuation.
+        var start = Interlocked.Exchange(ref Submission, null);
+        if (start == null || purpose != "dialogue" || !OwnsSubmission(start)
+            || packet.RequestId != Id || packet.SourceUserEventId != UserEventId
+            || packet.Response.RecoveryAttempt != 0) return;
+        long elapsed = (long)((Stopwatch.GetTimestamp() - start.Tick) * 1000d / Stopwatch.Frequency);
+        if (preparationMs >= 0 && elapsed >= preparationMs)
+            _firstSend = new(start, DateTimeOffset.UtcNow, elapsed, preparationMs);
+    }
+
+    private FirstSend? CurrentFirstSend => _firstSend is { } first && OwnsSubmission(first.Start) ? first : null;
+    internal bool HasFirstSendWait => CurrentFirstSend != null;
+    internal object? FirstSendWait()
+    {
+        if (CurrentFirstSend is not { } first) return null;
+        return new
+        {
+            basis = "从对方这次提交到本机首次标记发送，单位毫秒。总耗时已含本次尝试的发送准备。未计回复和显示，不知道对方何时看到。",
+            submitted_local = first.Start.Utc.ToLocalTime(), marked_local = first.Utc.ToLocalTime(),
+            total_ms = first.TotalMs, included_preparation_ms = first.AttemptMs
+        };
+    }
+
     // Both the factual inquiry and any program read the same frozen observation.
     private CellObservation.Activity? _lastAttempts;
     private bool _observedAttempts;

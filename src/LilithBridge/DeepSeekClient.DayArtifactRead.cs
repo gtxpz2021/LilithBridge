@@ -12,7 +12,10 @@ internal sealed partial class DeepSeekClient
             ||request.ReviewSessionIdentity!=owner.ReviewSessionIdentity||request.ReviewDataRoot!=DataPaths.Root()
             ||request.ReviewConfigRoot!=config.DataDirectory)return ReviewProcess.Empty("unavailable","artifact_owner_mismatch");
         request.ChatHistoryBudgetActive=true;
-        var packet=owner.ReadDayArtifacts(args.RootVersion,args.Query,args.HistoryOptions??new(),request.ReviewCurrentText,config);
+        var packet=owner.ReadDaySelection(args.RootVersion,args.Query,args.HistoryOptions??new(),request.ReviewCurrentText,config,args.DayClues);
+        if (args.DreamLink is { } link && (!request.HasDreamLink(link) || packet.Roots.Count != 1
+            || packet.Roots[0].EventId != link.RootVersion || owner.DreamVersion(packet.Roots[0]) != link.VersionFingerprint))
+            return ReviewProcess.Empty("unavailable", "dream_link_changed_or_withdrawn");
         if(packet.Items.Count==0)return new(DayArtifactJson(packet,request),0,0,0,0,0,0,false,ReadDataVersion:packet.DataVersion);
         var snapshot=new ReviewSourceSnapshot(config,request,owner,args.Question,Array.Empty<MemoryTurn>(),derived,offer,dayArtifacts:packet);
         if(!snapshot.IsPermitted())return ReviewProcess.Empty("unavailable","source_changed");
@@ -26,18 +29,31 @@ internal sealed partial class DeepSeekClient
         return ReviewContext.Serialize(new{
             status=p.Status,reason=p.Reason,mode="artifact",history_scope=p.Options.Scope,
             use="reading_material_only; generated/expressed history is distinct from truth of described events; may reinterpret, ignore, or leave no note",
-            discovery="qualified artifacts only; optional literal query, otherwise newest first; this page is not all history or a statement of current interests",
+            discovery=p.RootVersion.Length > 0 ? "按指定记录查读。"
+                : p.Clues != null ? "分别在可查的梦、遐想和日结正文里找连续原词。每项最多展示最新一条的片段，更多可用单项 query 查。"
+                : p.Query.Length > 0 ? "只在可查的梦、遐想和日结正文找一段连续文字，含空格。没找到整句不代表各词都没有。分开找可改填 clues 数组。"
+                : "在可查的梦、遐想和日结中从新往旧翻。question 不作搜索词。",
+            literal_query=p.RootVersion.Length == 0 && p.Query.Length > 0 ? p.Query : null,
+            clue_results=p.Clues?.Select(c =>
+            {
+                var hit = p.Items.FirstOrDefault(i => i.Turn.EventId == c.NewestId);
+                return new { clue=c.Clue, matches=c.Count,
+                    shown=hit != null, in_excerpt=hit?.Text.Contains(c.Clue, StringComparison.OrdinalIgnoreCase) == true,
+                    newest_ref=hit == null ? null : request.RegisterReviewHandle("artifact", "day:"+c.NewestId, rootVersion:c.NewestId) };
+            }),
             root_version=rootAlias,scope_complete=p.ScopeComplete,
             next_cursor=p.NextCursor.Length>0?p.NextCursor:null,
             next_locator=p.NextCursor.Length>0?(object)new{mode="artifact",root_version=rootAlias,
                 history_scope=p.RootVersion.Length>0?"sources":"focus",history_cursor=p.NextCursor,query=p.Query}:null,
+            time_basis=p.Items.Count > 0 ? "recorded_local 是本机当地的记录时间，time 是同一时刻的原始时间戳。" : null,
             records=p.Items.Select(i=>{
                 string itemAlias=request.RegisterReviewHandle("artifact",i.SourceKind+":"+i.Turn.EventId,rootVersion:i.OwnerId);
                 string ownerAlias=i.OwnerId.Length>0?request.RegisterReviewHandle("artifact","day:"+i.OwnerId,rootVersion:i.OwnerId):"";
                 string dayRootAlias=i.SourceKind=="day"?request.RegisterReviewHandle("artifact","day:"+i.Turn.EventId,rootVersion:i.Turn.EventId):"";
                 return new{
                     history_ref=itemAlias,artifact_owner=ownerAlias,kind=i.Turn.Kind,
-                    material_type=i.SourceKind,role=i.Turn.Role,origin=i.Turn.Origin,time=i.Turn.Timestamp.ToString("O"),
+                    material_type=i.SourceKind,role=i.Turn.Role,origin=i.Turn.Origin,
+                    recorded_local=DialogueRequest.LocalRecordTime(i.Turn),time=i.Turn.Timestamp.ToString("O"),
                     delivery=i.Turn.DeliveryState,validity=i.Turn.Validity,lifecycle=i.Turn.LifecycleState,revision=i.Turn.Revision,
                     label=i.Turn.Kind==MemoryStore.DayDreamKind?"你当时生成的梦／想象；描写不证明外部事件发生":
                         i.Turn.Kind==MemoryStore.DayConsolidationKind?"你当时的归拢；是整理而非新事实":

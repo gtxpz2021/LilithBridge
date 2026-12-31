@@ -27,6 +27,10 @@ internal sealed partial class DeepSeekClient
         {
             claim = boundary.Claim,
             candidates = boundary.Sources.Select(t => new { event_id = t.EventId, text = t.Text,
-                speaker = t.Role, origin = t.Origin, kind = t.Kind, at = t.Timestamp })
+                speaker = t.Role, origin = t.Origin, kind = t.Kind, at = t.Timestamp,
+                request_kind = t.RequestKind,
+                input_source = t.Origin == "game" ? "玩家的原生选项"
+                    : UtteranceAttribution.InputEvidence(t) ?? "玩家（输入方式未记录）",
+                reported = UtteranceAttribution.Reported(t.Role, t.Text) })
         }, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 }

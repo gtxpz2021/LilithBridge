@@ -30,6 +30,9 @@ internal sealed record B1Material(B1Ref Ref, string Text, string Scope, DateTime
     [JsonIgnore] internal string OriginKeys { get; init; } = "";
     [JsonIgnore] internal string ReadOnlyCorrectionRoot { get; init; } = "";
     [JsonIgnore] internal (int Start, int End)? EpisodeFocusHint { get; init; }
+    // Resolved with the live source. Older saved packets cannot establish
+    // whether an unlabelled submission was direct or of unknown origin.
+    [JsonIgnore] internal string? SubmissionLabel { get; init; }
 }
 internal sealed record B1SourceRange(int Offset, int Chars, int TotalChars,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TextBasis = null);
@@ -58,6 +61,8 @@ internal sealed class B1Packet
     // Request-local execution evidence, never a stored formation source or a
     // model-readable locator/citation grant. Older stored packets have none.
     internal B1ProjectionBudgetObservation? ProjectionBudget { get; set; }
+    // Request-local link to one note already present, never a new source.
+    internal string FormationLookupKey { get; set; } = "";
 }
 internal sealed class B1Choice
 {
@@ -76,6 +81,90 @@ internal sealed class B1Choice
 }
 internal sealed class B1Entry
 {
+    [JsonIgnore] private EntryDigest? Digest;
+    // Only the digest of the serialized entry. All reachability, suppression,
+    // currentness, source and live receipt checks still execute on every read.
+    // The key is the actual immutable entry and the current ordered contents
+    // of every mutable collection below it. No cache survives its owner.
+    internal sealed class EntryDigest
+    {
+        private readonly B1Ref[] _sources, _anchors, _footprint, _semantic;
+        private readonly B1Material[] _materials;
+        private readonly B1Delivery[]?[] _replies;
+        private readonly B1SourceRange[]?[] _ranges;
+        private readonly B1Omission[] _omissions;
+        private readonly KeyValuePair<string,B1Ref>[] _short;
+        private readonly int _supplied;
+        private readonly string _diagnostic;
+        private readonly string _management;
+        private string? OtherDigest; private sealed record Pair(string? Head, string Hash); private Pair? CurrentPair;
+
+        private EntryDigest(B1Entry e, string management)
+        {
+            var p = e.Packet;
+            _management = management;
+            _sources = e.Sources.ToArray(); _anchors = e.ObjectAnchors.ToArray();
+            _footprint = p.Footprint.ToArray(); _semantic = p.SemanticAnchors.ToArray();
+            _materials = p.Materials.ToArray();
+            _replies = _materials.Select(m => m.DisplayedReplyFragments?.ToArray()).ToArray();
+            _ranges = _materials.Select(m => m.SuppliedRanges?.ToArray()).ToArray();
+            _omissions = p.Omissions.ToArray(); _short = p.ShortRefs.ToArray();
+            _supplied = p.SuppliedChars; _diagnostic = p.Diagnostic;
+        }
+        private static bool Same<T>(IReadOnlyList<T>? live,T[]? saved) where T:class
+        {
+            if (live == null || saved == null) return live == null && saved == null;
+            if (live.Count != saved.Length) return false;
+            for (int i=0; i<saved.Length; ++i)
+                if(!ReferenceEquals(live[i],saved[i])) return false;
+            return true;
+        }
+        // B1Entry scalar fields, packet identities, delivery, range, material,
+        // omission and reference records are init-only. Packet mutable fields
+        // and lists are checked explicitly. Never compare by key or size alone.
+        private bool Matches(B1Entry e, string management)
+        {
+            var p = e.Packet;
+            if (_management != management || _supplied != p.SuppliedChars || _diagnostic != p.Diagnostic
+                || !Same(e.Sources,_sources) || !Same(e.ObjectAnchors,_anchors)
+                || !Same(p.Footprint,_footprint) || !Same(p.SemanticAnchors,_semantic)
+                || !Same(p.Materials,_materials) || !Same(p.Omissions,_omissions)
+                || p.ShortRefs.Count != _short.Length) return false;
+            int n=0;
+            foreach (var pair in p.ShortRefs) {
+                if (pair.Key != _short[n].Key || !ReferenceEquals(pair.Value, _short[n].Value)) return false;
+                ++n;
+            }
+            for(int i=0; i<_materials.Length; ++i)
+                if (!Same(_materials[i].DisplayedReplyFragments,_replies[i])
+                    || !Same(_materials[i].SuppliedRanges,_ranges[i])) return false;
+            return true;
+        }
+        private static bool Plain<T>(IReadOnlyList<T>? values)
+            => values == null || values.GetType()==typeof(T[]) || values.GetType()==typeof(List<T>);
+        internal static string Get(B1Entry e,string management,bool current,string? head)
+        {
+            string Compute()=>MemoryStore.B1Hash(JsonSerializer.Serialize(e) + "|management=" + management
+                + (current ? "|" + head : ""));
+            if (e.Packet is not {} p || e.Sources == null || e.ObjectAnchors == null ||
+                p.Footprint == null || p.SemanticAnchors == null || p.Materials == null ||
+                p.Omissions == null || p.ShortRefs == null) return Compute();
+            var saved = e.Digest;
+            if (saved == null || !saved.Matches(e, management))
+            {
+                if (p.Materials.Any(m => m == null || !Plain(m.DisplayedReplyFragments) || !Plain(m.SuppliedRanges)))
+                    return Compute();
+                e.Digest = saved = new EntryDigest(e,management);
+            }
+            if(!current) return saved.OtherDigest ??= Compute();
+            if (saved.CurrentPair is {} pair && pair.Head == head) return pair.Hash;
+            var value = Compute();
+            saved.CurrentPair = new Pair(head,value);
+            return value;
+        }
+    }
+
+
     public string Version { get; init; } = "";
     public string LogicalId { get; init; } = "";
     public int Revision { get; init; } = 1;
@@ -109,7 +198,11 @@ internal sealed partial class B1Document
     public List<B1Receipt> Receipts { get; init; } = new();
     public List<B1Delivery> Deliveries { get; init; } = new();
 }
-internal sealed record B1Commit(bool Saved, string Outcome, string Version = "");
+internal sealed record B1Commit(bool Saved, string Outcome, string Version = "")
+{
+    // Fixed local reason only. Not part of the stored entry or replay journal.
+    internal string? ReadingRejection { get; init; }
+}
 internal sealed record B1Resolution(bool Found, string Reason, B1Material? Material = null);
 
 internal static class B1Continuity
@@ -186,7 +279,8 @@ internal static class B1Continuity
         if (m.DiscoverySource != null)
         {
             if (refs.TryGetValue(m.DiscoverySource.Key, out var discovery)) row["discovery_source"] = discovery;
-            row["discovery_qualification"] = "lexical_discovery_hint_not_object_binding";
+            row["discovery_qualification"] = m.DependencyRole == "direct_citation"
+                ? "direct_citation_in_note_not_object_binding" : "lexical_discovery_hint_not_object_binding";
         }
         if (m.Relation.Length > 0)
         {

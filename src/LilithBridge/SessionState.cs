@@ -75,7 +75,7 @@ internal sealed class NativeStateSnapshot
     }
 }
 
-internal sealed class SessionState
+internal sealed partial class SessionState
 {
     // Session-local request receipts, not a persisted memory/vision store.
     internal MomentTape Moments { get; } = new();
@@ -108,8 +108,11 @@ internal sealed class SessionState
     public bool PlayerRecentlyReturned { get; set; }
     public ForegroundAppInfo? ForegroundApp { get; set; }
     public string ScreenPlacementLine { get; set; } = "";
-    // One session-local draft. Even an empty slot has identity so a stale
-    // delivery can never recreate a draft across a reset or another settlement.
+    // Transport pace for a continuation she explicitly chose. The author's
+    // own not-before time stays intact, even when this pace is reset.
+    internal sealed record Renewal(int Count, DateTimeOffset EarliestUtc);
+
+    // Each thought carries only its own time, provenance and chosen edition.
     internal sealed record PrivateLine(string Text, DateTimeOffset WrittenAt, string When, string Origin)
     {
         internal PrivateLineDependency[]? Dependencies { get; init; }
@@ -126,6 +129,7 @@ internal sealed class SessionState
         internal PersistedPaperSourceProof? ReflectionBasis { get; init; }
         internal string ProposedAct { get; init; } = "";
         internal string AfterEvidence { get; init; } = "";
+        internal bool FirstLook { get; init; }
         // Spending an idle opportunity must survive a restart, including when
         // the model writes a successor draft or the transport fails.
         internal bool WaitForPlayer { get; init; }
@@ -134,16 +138,17 @@ internal sealed class SessionState
         internal DateTimeOffset? NotBeforeUtc { get; init; }
         // Transport pacing. Never present this as a time she selected.
         internal DateTimeOffset? RetryAfterUtc { get; init; }
+        // Ordinary spacing of a preceding delivery, independent of a
+        // personal appointment, a retry, and the continuation queue.
+        internal DateTimeOffset? OpeningAfterUtc { get; init; }
+        internal Renewal? Pace { get; init; }
+        internal bool Due(DateTimeOffset now) =>
+            !(NotBeforeUtc > now || RetryAfterUtc > now || OpeningAfterUtc > now || Pace?.EarliestUtc > now);
         // The clock changes eligibility for delivery, never the interval
         // that can be inspected once the line is actually in hand.
         internal bool FromPrivateOpportunity => When == "quiet" && Origin.Length == 0
             && Guid.TryParseExact(OriginRequest, "N", out _) && Guid.TryParseExact(OriginSession, "N", out _);
     }
-    internal sealed record LineSlot(PrivateLine? Value);
-    private LineSlot _lineSlot = new(null);
-    internal LineSlot CurrentLineSlot => System.Threading.Volatile.Read(ref _lineSlot);
-    internal bool ReplaceLine(LineSlot expected, PrivateLine? updated) =>
-        ReferenceEquals(System.Threading.Interlocked.CompareExchange(ref _lineSlot, new LineSlot(updated), expected), expected);
     public string RoomDynamicNotice { get; set; } = "";
     public PocketDiscovery? PocketDiscovery { get; set; }
     public string LastUserText { get; set; } = "";
@@ -231,7 +236,7 @@ internal sealed class SessionState
     {
         RecentEvents.Clear();
         WorkingDesk.Clear();
-        System.Threading.Interlocked.Exchange(ref _lineSlot, new LineSlot(null));
+        ResetPrivateLines();
         _conversationStarted = _openingHandled = _playerActed = false;
         _lastUserEvent = null;
         _lastReplyEvent = null;
@@ -314,7 +319,7 @@ internal sealed class SessionState
             switch (sceneEvent.Kind)
             {
                 case SceneEventKind.UserInput:
-                    playerTexts.Add(sceneEvent.Details);
+                    playerTexts.Add(DescribeSceneEvent(sceneEvent));
                     break;
                 case SceneEventKind.OptionSelected:
                     selectedOptions.Add(sceneEvent.Details);
@@ -349,7 +354,7 @@ internal sealed class SessionState
                     latestForeground = sceneEvent.Details;
                     break;
                 case SceneEventKind.DialogueStart:
-                    playerTexts.Add(sceneEvent.Details);
+                    playerTexts.Add("玩家说：" + sceneEvent.Details);
                     break;
                 case SceneEventKind.StageChoiceInteraction:
                     stageChoiceEvents.Add(sceneEvent.Details);
@@ -358,7 +363,7 @@ internal sealed class SessionState
         }
 
         foreach (string text in playerTexts)
-            builder.AppendLine("- 玩家说：" + text);
+            builder.AppendLine("- " + text);
         foreach (string option in selectedOptions)
             builder.AppendLine("- 玩家选择：" + option);
         for (int i = Math.Max(0, stageChoiceEvents.Count - 2); i < stageChoiceEvents.Count; i++)
@@ -437,7 +442,7 @@ internal sealed class SessionState
             switch (sceneEvent.Kind)
             {
                 case SceneEventKind.UserInput:
-                    lines.Add("我记得玩家说：" + sceneEvent.Details);
+                    lines.Add("我记得" + DescribeSceneEvent(sceneEvent));
                     break;
                 case SceneEventKind.Touch:
                 case SceneEventKind.NativeHitArea:
@@ -752,7 +757,7 @@ internal sealed class SessionState
     {
         return sceneEvent.Kind switch
         {
-            SceneEventKind.UserInput => "玩家说：" + sceneEvent.Details,
+            SceneEventKind.UserInput => (sceneEvent.FromChoiceClick ? "玩家点选：" : "玩家说：") + sceneEvent.Details,
             SceneEventKind.NativeHitArea => "玩家触摸了莉莉丝的" + AreaName(sceneEvent.Area),
             SceneEventKind.Touch => "玩家触摸了莉莉丝" + (sceneEvent.Area.Length > 0 ? "的" + AreaName(sceneEvent.Area) : ""),
             SceneEventKind.LongPress => "玩家长按了莉莉丝" + (sceneEvent.Area.Length > 0 ? "（" + AreaName(sceneEvent.Area) + "）" : ""),

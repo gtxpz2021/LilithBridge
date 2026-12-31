@@ -23,7 +23,9 @@ internal sealed partial class DeepSeekClient
             var basis=(history??Array.Empty<MemoryTurn>()).Concat(owner.B1HostFootprint).Concat(owner.MethodRuntimeSources).ToArray();
             string captureError;
             bool onlyGeneratedGuard=owner.HasGeneratedReplySupplyGuard&&owner.StorySupplyChecks.Count==1&&owner.ReviewCalls==0&&!owner.HasReviewSupply;
-            sources=store.CaptureMethodSources(owner,out captureError,basis,tracked,onlyGeneratedGuard);
+            using (PreparationTiming.Measure("send.capture_sources"))
+                sources=store.CaptureMethodSources(owner,out captureError,basis,tracked,onlyGeneratedGuard);
+            using (PreparationTiming.Measure("send.check_sources"))
             if(sources!=null&&(sources.Length>2048||!store.MethodSourcesPermitted(sources,"",owner.B1ReadConfig)))
             {
                 captureError=sources.Length>2048?"footprint_exceeds_persist_cap":"query_scoped_source_not_persistently_transferable";

@@ -129,7 +129,7 @@ internal sealed partial class NativeOpenAISettings
         if(_customModel.placeholder is TMP_Text hint)hint.text=config.UsesChatGPT?"点击上方模型，从当前账户目录选择":"自定义 API 模型 ID（可选）";
         _pages[0].Find("ApplyModel").GetComponent<Button>().interactable = !config.UsesChatGPT;
         _backgroundDetails.text = config.UsesChatGPT
-            ? "此 ChatGPT 账户的后台工作缺省开启；明确关闭项保留。记忆提取、反思等会使用计划额度。\n可用推荐设置核对账户 Terra / low；缺少时请自行选择，不回退到 API。\n采用普通 HTTP/SSE 请求，不使用服务器 background 模式，也不发送输出上限参数。"
+            ? "此 ChatGPT 账户的后台工作缺省开启；明确关闭项保留。后台反思会使用计划额度。\n可用推荐设置核对账户 Terra / low；缺少时请自行选择，不回退到 API。\n采用普通 HTTP/SSE 请求，不使用服务器 background 模式，也不发送输出上限参数。"
             : _apiBackgroundDetails;
         if (_authTask is { IsCompleted: true })
         {

@@ -1,8 +1,8 @@
 # 安装、更新与恢复怎样衔接
 
-[v0.5.3-beta 下载页](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.3-beta) · [三步开始](../QUICK-START.md) · [网络与离线资源](../INSTALL-CHAIN.zh-CN.md) · [升级与回退](../UPGRADE-COMPATIBILITY.zh-CN.md)
+[v0.5.4-beta 下载页](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.4-beta) · [三步开始](../QUICK-START.md) · [网络与离线资源](../INSTALL-CHAIN.zh-CN.md) · [升级与回退](../UPGRADE-COMPATIBILITY.zh-CN.md)
 
-**先正常退出游戏和舞台，备份实际使用的资料目录。** 运行本版 Setup（安装器 `.36`），核对游戏位置和预计下载量，点「一键安装」或「一键更新」。插件和加载器随包提供，直接使用包内版本时无需先到 GitHub 检查更新。首次使用可以进游戏后再配置对话服务。
+**先正常退出游戏和舞台，备份实际使用的资料目录。** 运行本版 Setup（安装器 `.37`），核对游戏位置和预计下载量，点「一键安装」或「一键更新」。插件和加载器随包提供，直接使用包内版本时无需先到 GitHub 检查更新。首次使用可以进游戏后再配置对话服务。
 
 ## 从哪个入口开始
 
@@ -10,6 +10,7 @@
 | --- | --- |
 | 第一次装到 Steam 的 Mono 游戏 | 默认准备本地记忆检索。网络不便时可先取消检索，之后再加装。是否允许向对话服务发送第一作资料片段，单独勾选。 |
 | 已有插件或保留了原资料目录 | 直接运行新版 Setup，默认沿用原服务与已有组件开关。要加装语音或调整资料来源，展开「更多选项」。 |
+| 从 `v0.5.3-beta` 的安装器 `.36` 检查更新 | 校验并交给 `.37`。保留已保存的组件与第一作资料选项。未保存的密钥需重新填写。 |
 | 从 `v0.5.2-beta` 的安装器 `.35` 点「检查项目更新」 | 校验更新 ZIP 后切到新版窗口。请核对原窗口带来的检索、语音等选择，再点「确认并继续」。旧窗口没有传递第一作资料选择和授权。[查看交接细节](HANDOFF-PROTOCOL.md) |
 | 游戏已更新到 Mono，手头只有 `v0.5.1-beta` 或更早的安装器 | 旧向导不能在 Mono 游戏上完成交接，请直接下载新版 Setup。游戏本体仍使用 IL2CPP 时请继续使用 [v0.5.1-beta](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.1-beta)。 |
 
@@ -48,4 +49,4 @@
 
 安装与恢复按目标 DLL 的实际摘要识别读写能力。[反思回执检查](../tools/installer-source/src/ReflectionWorkCompatibility.cs)对本版已识别的读写器核对文件可读性与摘要，保留未完成的工作供下次启动处理。旧读写器若需逐字段检查，非空的 `PendingIntents` 或 `ImportedTransfers` 可能要求复核。`Work` 为空也无法单独证明降级安全。
 
-[持久化兼容检查](../tools/installer-source/src/PersistentStateCompatibility.cs)还会检查 B1 数据库文件头、生成记录和转移状态。回退到旧版时会额外核对草稿、反思工作和作品账本的新字段。无法确认旧版能够保留这些字段时，向导会阻止切换。手动替换 DLL 会绕过这些检查。加载链的许可与待核实事项见[许可说明](../LICENSE-STATUS.md)。
+[持久化兼容检查](../tools/installer-source/src/PersistentStateCompatibility.cs)还会检查 B1 数据库文件头、生成记录和转移状态。回退到旧版时会额外核对多份留话、合玩格子、重读历史、反思工作和作品账本的新字段。无法确认旧版能够保留这些字段时，向导会阻止切换。手动替换 DLL 会绕过这些检查。加载链的许可与待核实事项见[许可说明](../LICENSE-STATUS.md)。

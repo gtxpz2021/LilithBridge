@@ -1,6 +1,8 @@
-# 安装与首次使用网络清点（v0.5.3-beta / cn36 / Mono）
+# 安装与首次使用网络清点（v0.5.4-beta / cn37 / Mono）
 
 新装默认进游戏后再配置服务。升级默认沿用服务和可选组件开关。安装器「更多选项」中可指定离线目录或关闭联网补齐。第一作资料库不会自动授予模型读取权限。
+
+[当前资源清单](INSTALL-NETWORK-INVENTORY.json)列出 48 项资源记录，包含随包项、旧版参考和按需下载项。更新没有更换语音包或 BGE 模型。下文的实网抽查沿用之前的记录，本次仅对照了文件与下载逻辑。
 
 ## 本地检索依赖如何下载
 
@@ -9,13 +11,13 @@
 3. **弱网切换**。双源文件首次尝试每个来源的响应超时为 12 秒。单源和符合条件的重试为 45 秒，读写超时为 45 秒。它们不代表整份文件必须在这些时间内下完。可重试的网络故障每个来源最多追加一次尝试。若同一镜像连续两个文件网络失败且官方回退成功，接下来最多四个同镜像文件先试官方，随后恢复镜像优先。单个文件 404 不会让整批改走官方。
 4. **中断后**。保留缓存，重开向导。服务器返回正确的分段响应时可从 `.part` 续传，返回完整文件时重新写入。文件仍须通过完整校验。磁盘写入失败请先检查空间与权限。
 
-> 本轮抽查了三个公开资源的 HTTPS 响应。清华的 networkx 和 ModelScope 的模型权重入口返回 200。交大的 torch 经 `ftp.sjtu.edu.cn` 同路径转到 `s3.jcloud.sjtu.edu.cn`，本次网络在最后一跳 TLS 握手失败。向导保留 PyTorch 官方回退。抽查未下载完整文件，实际安装仍需逐项校验。
+> v0.5.3-beta 发布前抽查了三个公开资源的 HTTPS 响应。清华的 networkx 和 ModelScope 的模型权重入口返回 200。交大的 torch 经 `ftp.sjtu.edu.cn` 同路径转到 `s3.jcloud.sjtu.edu.cn`，当时的网络在最后一跳 TLS 握手失败。向导保留 PyTorch 官方回退。抽查未下载完整文件，实际安装仍需逐项校验。
 
 ## 各阶段网络来源
 
 | 阶段 | 当前实际来源与复用 | 国内优先/内置措施 | 校验与未验 |
 |---|---|---|---|
-| 安装入口、插件、向导、Mono.Cecil 与语料 | 单 EXE 内嵌 | 初装无需另从 GitHub 获取插件 | 插件 `c07095aa…`，载荷按清单校验 |
+| 安装入口、插件、向导、Mono.Cecil 与语料 | 单 EXE 内嵌 | 初装无需另从 GitHub 获取插件 | 插件 `3f8c282c…`，载荷按清单校验 |
 | Python 3.12.10，14,515,433 B | 固定 NuGet URL，已内置 | 正常流程不需 NuGet 下载；缓存校验复用 | 原 size/SHA；随包 LICENSE 保留 |
 | Mono 加载链，共 36 个文件 | `setup/payload/mono/` 内置 | 无需在线获取加载器 | `install-manifest.json` 绑定 `loader-files-mono5.json`。逐项核对长度和 SHA-256，BCL 来源与许可见下文 |
 | 旧 IL2CPP 加载器（BepInEx 6 be.769+32fb12f，34,325,441 B） | 已从安装缓存移除，无需下载或手动补包 | Mono 安装和旧版迁移均不需要旧 ZIP | 保留 `old_il2cpp` 的 227 条旧文件校验记录。仍可识别、备份并迁移原有旧加载器 |
@@ -34,14 +36,14 @@
 
 ## Mono 加载链适配、来源与许可
 
-`v0.5.3-beta` 面向 Steam 更新后的 **Unity 2021.3.45f2 Mono** 游戏。随包内置 **BepInEx 5.4.23.6 + Doorstop 4.6.0**，配 `BepInEx\unstripped_corlib` 的 4 个 BCL 覆盖 DLL、`BepInEx.cfg [Preloader.Entrypoint] Type = MonoBehaviour`、`BepInEx\patchers\LilithBridge.MonoPublicizer.dll`（只公开方法/类型，`fields=0`）、插件与 9 个依赖 DLL。旧 IL2CPP 加载器、interop、unity-libs、cache、dotnet 在迁移时移入 `loader-migrations\<id>\before\`，不再被 Mono 流程使用。
+`v0.5.4-beta` 面向 Steam 更新后的 **Unity 2021.3.45f2 Mono** 游戏。随包内置 **BepInEx 5.4.23.6 + Doorstop 4.6.0**，配 `BepInEx\unstripped_corlib` 的 4 个 BCL 覆盖 DLL、`BepInEx.cfg [Preloader.Entrypoint] Type = MonoBehaviour`、`BepInEx\patchers\LilithBridge.MonoPublicizer.dll`（只公开方法/类型，`fields=0`）、插件与 9 个依赖 DLL。旧 IL2CPP 加载器、interop、unity-libs、cache、dotnet 在迁移时移入 `loader-migrations\<id>\before\`，不再被 Mono 流程使用。
 
 - **来源与 pin**：36 条 Mono 文件 pin、227 条旧 IL2CPP loader pin 与旧根辅助/stale 路径记录在 `tools/setup/loader-files-mono5.json`；`install-manifest.json` 的 `mono.catalog_sha256` 绑定该文件。
 - **BCL 覆盖层（必须披露）**：`System.dll` / `System.Core.dll` 取自 Unity 2022.3.14f1 的另一款游戏 BCL，`System.Net.Http.dll` / `Mono.Security.dll` 取自 Unity 2021.3.45 官方 corlibs；编译引用为 `corlibs-2021.3.45`。该布局已在迁移后的真实游戏上验证可用，但 **provenance 与再分发许可尚未完成法务审阅，发行前必须确认；本版不声称已获再分发授权**。若需统一 BCL 版本，应重新验证布局。
 - **BepInEx 5 许可**：BepInEx 5.4.23.6 的官方 LICENSE 是 **MIT**（`THIRD-PARTY-SOURCES/BepInEx5/` 有精确源码与 `BepInEx.Harmony` 子模块）；Doorstop 4.6.0 是 **LGPL-2.1**（`THIRD-PARTY-SOURCES/UnityDoorstop/` 有对应源码）；HarmonyX / MonoMod / Mono.Cecil / .NET 依赖为 MIT（`LICENSES/`）。旧 BepInEx 6 的源码和 LGPL-2.1 许可仍保留在 `THIRD-PARTY-SOURCES/BepInEx/`，其传递依赖通知仍待逐项核查。逐文件映射见 `THIRD-PARTY-SOURCES/MonoLoader/README.md`。
 - **公共化 patcher**：`LilithBridge.MonoPublicizer.dll` 为项目自有 BepInEx 5 preloader patcher，仅公开方法/类型；字段公共化会触发 `level0 corrupted`，不在发行/迁移中启用。
-- **历史版本**。本版省去约 34 MB 的旧加载器压缩包，旧版迁移校验仍在。旧 IL2CPP 游戏继续用 `v0.5.1-beta`。已切换到 Mono 游戏时请从 [v0.5.3-beta 发布页](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.3-beta) 下载新安装器。
-- 安装器 `0.1.5.36`（`installer_schema: 21` / `min_installer_schema: 21`）随包提供 Installer/Handoff。下载策略和文件清单不能保证任一网络的实时可达性。
+- **历史版本**。自 v0.5.3-beta 起省去约 34 MB 的旧加载器压缩包，旧版迁移校验仍在。旧 IL2CPP 游戏继续用 `v0.5.1-beta`。已切换到 Mono 游戏时请从 [v0.5.4-beta 发布页](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.4-beta) 下载新安装器。
+- 安装器 `0.1.5.37`（`installer_schema: 22` / `min_installer_schema: 22`）随包提供 Installer/Handoff。下载策略和文件清单不能保证任一网络的实时可达性。
 
 Unity 基础库/旧 interop 的来源证据（历史）：[同一提交 InteropManager](https://raw.githubusercontent.com/BepInEx/BepInEx/32fb12f/Runtimes/Unity/BepInEx.Unity.IL2CPP/Il2CppInteropManager.cs) 与 [官方 Unity 库站](https://unity.bepinex.dev/)；旧 IL2CPP 游戏仍按 `v0.5.1-beta` 的边界处理。
 

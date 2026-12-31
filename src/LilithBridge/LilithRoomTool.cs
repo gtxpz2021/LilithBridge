@@ -372,6 +372,11 @@ internal static class LilithRoomTool
             foreach (var p in root.EnumerateObject()) if (!keys.Add(p.Name)) return false;
             string action = name.GetString() ?? "";
             var shared = new LilithRoomToolArgs("shared", "", "", "", "");
+            // Writing games advertise a line field. An empty unused field
+            // must not prevent inspecting the work or returning the turn.
+            if (turn.PlayTurn && owner.GameWriting && action is "inspect" or "shared" or "pass"
+                && root.TryGetProperty("line",out var unused) && unused.ValueKind==JsonValueKind.String
+                && unused.GetString()=="")keys.Remove("line");
             if (turn.PlayTurn && owner.AtRope && action is "try_pull" or "invent")
             {
                 bool test=action=="try_pull";
@@ -465,7 +470,7 @@ internal static class LilithRoomTool
                 else if (action == "pass") args = shared with { TrialOp = "pass" };
                 else if (action == "inspect" && owner.Pens!=null && owner.PaperAtHand && BridgeController.IsPaper(turn.EntryHash))
                     args = shared with { TrialOp="brush", Brush=new("","","",""), TrialFrameSeq=owner.SharedFrame };
-                else if (action == "inspect") args = new LilithRoomToolArgs("inspect", turn.PresentedPath, turn.PlayTurn ? "script" : "", "", "");
+                else if (action == "inspect") args = new LilithRoomToolArgs("inspect", turn.PresentedPath, turn.PlayTurn ? "turn_script" : "", "", "");
                 else if (owner.SharedFrame > 0 && owner.SharedMoves != null
                     && owner.SharedMoves.TryGetValue(action, out var point))
                     args = shared with { TrialOp = "click", TrialFrameSeq = owner.SharedFrame, TrialX = point.X, TrialY = point.Y };

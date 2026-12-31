@@ -9,6 +9,7 @@ namespace LilithBridge;
 
 internal sealed record ExperienceBodyView(string Block, string DataJson, IReadOnlyList<RequestSourceBody> Bodies)
 {
+    internal MemoryTurn[]? MappedCopies { get; init; }
     // Renderer-owned selection receipt. A rendered neighbour is body supply,
     // not another semantic seed. Never reconstruct this from free JSON/text.
     internal string ProgramBlockId { get; init; } = "";
@@ -18,6 +19,67 @@ internal sealed record ExperienceBodyView(string Block, string DataJson, IReadOn
     internal IReadOnlyList<string> SparkEventIds {get;init;} = Array.Empty<string>();
     internal IReadOnlyList<string> ProbeEventIds {get;init;} = Array.Empty<string>();
 }
+// The two searches still own separate ranks, labels and source locations.
+// When the stored order is unambiguous, both receipts describe one visible
+// passage. Never split or parse the original words to reconstruct a row.
+internal sealed class RecallPassage
+{
+    private readonly IReadOnlyList<LogicalDialogueUnit> _lexical, _semantic;
+    private readonly LogicalDialogueUnit[] _order;
+    private readonly Dictionary<string, int> _positions;
+    private readonly string[] _lines;
+
+    private RecallPassage(IReadOnlyList<LogicalDialogueUnit> lexical, IReadOnlyList<LogicalDialogueUnit> semantic,
+        LogicalDialogueUnit[] order)
+    {
+        _lexical = lexical;
+        _semantic = semantic;
+        _order = order;
+        _positions = order.Select((u, i) => (u.Key, i)).ToDictionary(t => t.Key, t => t.i, StringComparer.Ordinal);
+        _lines = new string[order.Length];
+    }
+
+    internal static IReadOnlyList<LogicalDialogueUnit> UnitsOf(IReadOnlyList<MemoryTurn> turns) =>
+        turns is LogicalDialogueSelection selected ? selected.Units : LogicalDialogueCatalog.Build(turns).Units;
+
+    internal static RecallPassage? TryJoin(IReadOnlyList<MemoryTurn> lexical, IReadOnlyList<MemoryTurn> semantic)
+    {
+        if (lexical.Count == 0 || semantic.Count == 0) return null;
+        var a = UnitsOf(lexical); var b = UnitsOf(semantic);
+        var order = a.Concat(b).OrderBy(u => u.Timestamp).ThenBy(u => u.FirstSequence).ToArray();
+        if (a.Count == 0 || b.Count == 0 || order.Any(u => u.Timestamp == default || u.FirstSequence <= 0
+                || u.SessionId.Length == 0) || order.Sum(u => u.SourceSpans.Count) != lexical.Count + semantic.Count
+            || order.Select(u => u.Key).Distinct(StringComparer.Ordinal).Count() != order.Length
+            || order.SelectMany(u => u.SourceSpans).Select(s => s.EventId).Distinct(StringComparer.Ordinal).Count()
+                != lexical.Count + semantic.Count) return null;
+        // One message can span multiple bubbles. If the clocks overlap
+        // across messages or disagree with the stored order, keep both
+        // original readings. Do not invent a chronology across sessions.
+        var last = new Dictionary<string, long>(StringComparer.Ordinal);
+        MemoryTurn? prior = null;
+        foreach (var unit in order)
+        foreach (var turn in unit.Members)
+        {
+            if (turn.Timestamp == default || turn.Sequence <= last.GetValueOrDefault(unit.SessionId)
+                || prior != null && (turn.Timestamp < prior.Timestamp
+                    || turn.Timestamp == prior.Timestamp && unit.SessionId != prior.SessionId))
+                return null;
+            last[unit.SessionId] = turn.Sequence;
+            prior = turn;
+        }
+        return new(a, b, order);
+    }
+
+    internal IReadOnlyList<LogicalDialogueUnit> Units(string id) => id == "lexical" ? _lexical : _semantic;
+    internal LogicalDialogueUnit? Previous(LogicalDialogueUnit unit)
+    {
+        int i = _positions[unit.Key];
+        return i > 0 ? _order[i - 1] : null;
+    }
+    internal void Record(LogicalDialogueUnit unit, string line) => _lines[_positions[unit.Key]] = line;
+    internal string Body() => string.Join(Environment.NewLine, _lines) + Environment.NewLine;
+}
+
 internal sealed record ConversationWindowEdge(string Session, string EventId, long Sequence);
 internal sealed record ConversationPageAnchor(string Key, string Version, ConversationWindowEdge? Window = null)
 {
@@ -45,11 +107,16 @@ internal sealed record LogicalMessageReadPacket(string Status, string Reason,
 {
     [JsonIgnore] internal IReadOnlyList<ReplySetting>? ReplySettings { get; init; }
     [JsonIgnore] internal HeardThen? Then { get; init; }
+    [JsonIgnore] internal LogicalMessagePage? ExchangeReply =>
+        Then is { HasSpeech: true } focus && focus.InputIndex + 1 < Pages.Count ? Pages[focus.InputIndex + 1] : null;
     internal bool IncludeOpportunities { get; init; }
     [JsonIgnore] internal PointedManuscript? Pointed { get; init; }
     internal bool OfferPointed { get; init; }
     internal bool SlimSchema { get; init; }
     [JsonIgnore] internal DraftConversationRead? DraftRead { get; init; }
+    [JsonIgnore] internal PendingConversation? PendingRead { get; init; }
+    [JsonIgnore] internal EditionConversationRead? EditionRead { get; init; }
+    [JsonIgnore] internal object? NextEditionRead { get; init; }
     internal bool DraftMaterialOmitted { get; init; }
     internal bool OfferMoreDraft { get; init; }
     internal bool PreviousSession { get; init; }
@@ -71,7 +138,7 @@ internal sealed record LogicalMessageReadPacket(string Status, string Reason,
         .SelectMany(p => p.SourceViews).Distinct().ToArray();
     internal string Json => ReplySettings != null && Pages.All(p => p.BodyIncluded) ? ReplySetting.Render(this, ReplySettings)
         : Then != null && Pages.All(p => p.BodyIncluded) ? Then.Render(this)
-        : (PreviousSession || Window != null || DraftRead != null) && Pages.All(p => p.BodyIncluded)
+        : (PreviousSession || Window != null || DraftRead != null || PendingRead != null && Status == "ok" || EditionRead != null) && Pages.All(p => p.BodyIncluded)
         ? LogicalMessageProjection.ConversationJson(this) : LogicalMessageProjection.PacketJson(this);
     internal LogicalMessageReadPacket ProjectBodies(IReadOnlyCollection<string> bodyKeys, string reason = "logical_message_count_budget") => this with {
         Pointed = Pages.Count == 1 && bodyKeys.Contains(Pages[0].Unit.Key) ? Pointed : null,
@@ -133,6 +200,52 @@ internal static class LogicalMessageProjection
                 sourceStart != 0 || sourceStart + length != raw.Text.Length, RawTextPreserved: true));
         }
         return result;
+    }
+
+    // Autonomous slim recent_chat only. The packet retains all fingerprints,
+    // source records and proof ranges. For a whole, contiguous message each
+    // bubble maps to exactly one complete source. Give that mapping once.
+    internal static object? CompactRecent(LogicalMessagePage page, LogicalMessageReadPacket packet)
+    {
+        var unit = page.Unit;
+        if (!page.BodyIncluded || page.Offset != 0 || page.NextOffset != null || page.Text != unit.Text
+            || unit.HasGaps || !unit.HeadKnown || page.SourceViews.Count != unit.SourceSpans.Count
+            || unit.SourceSpans.Count != unit.Members.Count) return null;
+        var members = unit.Members;
+        if (members.Count == 1 && ManuscriptReference.RecordedOn(members[0])) return null;
+        var index = new List<object>(members.Count);
+        int at = 0;
+        for (int i = 0; i < members.Count; i++)
+        {
+            var raw = members[i]; var span = unit.SourceSpans[i]; var view = page.SourceViews[i];
+            if (raw.Origin != unit.Origin || raw.Role != unit.Role || raw.SessionId != unit.SessionId
+                || raw.SourceEventId != unit.SourceEventId || raw.EventId != span.EventId
+                || span.OffsetInUnit != at || span.SourceOffset != 0 || span.Chars != raw.Text.Length
+                || view.Offset != 0 || view.Truncated || view.TotalChars != span.Chars
+                || view.Text != raw.Text || view.Id != ReviewContext.ShortId(raw)) return null;
+            index.Add(new {
+                event_id = raw.EventId, source_ref = view.Id, offset_in_unit = at, chars = span.Chars,
+                delivery_state = raw.DeliveryState, sequence = raw.Sequence, revision = raw.Revision,
+                time = raw.Timestamp.ToString("O"),
+                source_revision_association = packet.SourceContexts.TryGetValue(raw.EventId, out var context) && context.Length > 0
+                    ? "natural_revision_link_present; earlier_wording_is_history_not_current_fact" : null,
+                reported_speech = UtteranceAttribution.Reported(raw.Role, raw.Text)
+            });
+            at += span.Chars;
+        }
+        if (at != page.Text.Length) return null;
+        var entry = new {
+            message_ref = unit.Key, role = unit.Role, origin = unit.Origin, session_id = unit.SessionId,
+            request_id = unit.RequestId, source_event_id = unit.SourceEventId,
+            unit_kind = unit.IsMessage ? "message" : "independent_utterance",
+            coverage = unit.Coverage, head_known = unit.HeadKnown, tail_known = unit.TailKnown, has_gaps = false,
+            offset = 0, total_chars = page.Text.Length, speaker = UtteranceAttribution.ArchiveSpeaker(unit),
+            text = page.Text, body_included = true, supplied_view_complete = true,
+            next_offset = page.NextOffset, next_cursor = page.NextCursor,
+            member_index = index, text_basis = "raw_utf16", program_gaps = Array.Empty<object>()
+        };
+        return packet.IncludeOpportunities && UtteranceAttribution.ProgramOpportunity(unit) is {} opportunity
+            ? ContextDiscoveryScope.Attach(entry, "program_opportunity", opportunity) : entry;
     }
 
     internal static object Message(LogicalDialogueUnit unit, int offset, string text, bool bodyIncluded,
@@ -207,7 +320,17 @@ internal static class LogicalMessageProjection
                 ["time"] = unit.Timestamp.ToLocalTime().ToString("O"),
                 ["speaker"] = UtteranceAttribution.ArchiveSpeaker(unit), ["text"] = page.Text
             };
-            if (packet.DraftRead is {} draft)
+            if (packet.PendingRead is {} note)
+            {
+                entry["page_position"] = messages.Count + 1;
+                entry["relation_to_note"] = note.Original(unit) ? "写纸条所用材料里的交谈" : "写纸条之后的交谈";
+            }
+            else if (packet.EditionRead is {} edition)
+            {
+                entry["page_position"] = messages.Count + 1;
+                entry["relation_to_edition"] = edition.Relation(unit);
+            }
+            else if (packet.DraftRead is {} draft)
             {
                 entry["page_position"] = messages.Count + 1;
                 entry["relation_to_draft"] = draft.Relation(unit);
@@ -233,7 +356,7 @@ internal static class LogicalMessageProjection
                 if (unit.HasGaps) entry["has_gaps"] = true;
                 if (labels.TryGetValue(unit.SourceEventId, out var user))
                 {
-                    if (packet.DraftRead == null) entry["reply_to"] = user.Unit.Key;
+                    if (packet.DraftRead == null && packet.PendingRead == null && packet.EditionRead == null) entry["reply_to"] = user.Unit.Key;
                     else entry["reply_to_position"] = user.Position;
                 }
                 else entry["player_link"] = unit.SourceEventId.Length == 0 ? "not_recorded" : "outside_page";
@@ -245,6 +368,23 @@ internal static class LogicalMessageProjection
             messages.Add(entry);
             prior = unit;
         }
+        if (packet.PendingRead is { } pending)
+            return ReviewContext.Serialize(new {
+                status = packet.Status, reason = packet.Reason, mode = "message",
+                read_domain = "qualified_archive_logical_messages_read_only",
+                written = pending.Paper.CreatedAt.ToLocalTime().ToString("O"),
+                original = pending.IncludeOriginal ? new { status = "你当时写下的纸条原稿，尚未投递", text = pending.Paper.Text } : null,
+                messages,
+                completeness_note = messages.Count == 0 ? "只有纸条原稿，没有可核对的当时交谈。"
+                    : "按时间摘录，可能缺段。当时的材料未必是写纸条的理由，后来的话也可能已经换题。"
+            });
+        if (packet.EditionRead != null)
+            return ReviewContext.Serialize(new {
+                status = packet.Status, reason = packet.Reason, mode = "message",
+                read_domain = "qualified_archive_logical_messages_read_only",
+                messages, omitted_by_limit = packet.DraftMaterialOmitted, next = packet.NextEditionRead,
+                completeness_note = "只列有记录的存稿同轮输入、同请求已展示的回答，以及对方后来明确指向这一版的交谈。可能有缺段，不能据此确定创作原因。"
+            });
         if (packet.DraftRead != null)
             return ReviewContext.Serialize(new {
                 status = packet.Status, reason = packet.Reason, mode = "message",
@@ -291,9 +431,14 @@ internal sealed partial class MemoryStore
 {
     internal static ExperienceBodyView RenderExperienceBodyView(IReadOnlyList<MemoryTurn> turns, string blockId = "experience_recall", IEnumerable<string>? directEventIds = null, IEnumerable<string>? anchorEventIds = null, IEnumerable<string>? sparkEventIds = null, bool includeHeader = true, IEnumerable<string>? probeEventIds = null,
         bool includeOpportunities = false)
+        => RenderDialogueExperienceView(turns, null, blockId, directEventIds, anchorEventIds, sparkEventIds, includeHeader, probeEventIds, includeOpportunities);
+
+    internal static ExperienceBodyView RenderDialogueExperienceView(IReadOnlyList<MemoryTurn> turns,
+        IReadOnlyDictionary<string, string>? viaInput, string blockId, IEnumerable<string>? directEventIds = null, IEnumerable<string>? anchorEventIds = null, IEnumerable<string>? sparkEventIds = null, bool includeHeader = true, IEnumerable<string>? probeEventIds = null,
+        bool includeOpportunities = false, RecallPassage? passage = null)
     {
         if (turns.Count == 0) return new("", "", Array.Empty<RequestSourceBody>());
-        var units = turns is LogicalDialogueSelection selected ? selected.Units : LogicalDialogueCatalog.Build(turns).Units;
+        var units = passage?.Units(blockId) ?? RecallPassage.UnitsOf(turns);
         var revisions = turns.Where(t => t.NaturalMemoryReadContext.Length > 0).Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
         var sparkSet = (sparkEventIds ?? Array.Empty<string>()).ToHashSet(StringComparer.Ordinal);
         var probeSet = (probeEventIds ?? (turns as LogicalDialogueSelection)?.ProbeEventIds ?? Array.Empty<string>())
@@ -315,22 +460,27 @@ internal sealed partial class MemoryStore
             var notes = new List<string>();
             // Selection can skip whole turns even when each selected message
             // is intact. Do not imply a reply or describe any omitted content.
-            if (at > 0 && unit.SessionId.Length > 0 && units[at - 1].SessionId.Length > 0)
+            var previous = passage != null ? passage.Previous(unit) : at > 0 ? units[at - 1] : null;
+            if (previous != null && unit.SessionId.Length > 0 && previous.SessionId.Length > 0)
             {
-                var previous = units[at - 1];
                 if (previous.SessionId != unit.SessionId) notes.Add("另一次会话");
                 else if (previous.LastSequence > 0 && unit.FirstSequence > 0
                     && unit.FirstSequence - previous.LastSequence != 1) notes.Add("记录不连续");
             }
             if (!unit.HeadKnown || !unit.TailKnown || unit.HasGaps) notes.Add("片段可能不完整");
-            if (unit.Members.Any(m => revisions.Contains(m.EventId))) notes.Add("后有自然更正");
+            if (unit.Members.Any(m => revisions.Contains(m.EventId))) notes.Add("有关联更正");
+            if (unit.IsMessage && viaInput != null && viaInput.TryGetValue(unit.VersionFingerprint, out var terms))
+                notes.Add("用本轮的" + terms + "从当时的输入找到这句答话");
             var firstReport = unit.Members.Select(m => UtteranceAttribution.Reported(m.Role, m.Text)).FirstOrDefault(r => r != null);
             if (firstReport != null) notes.Add("含转述前缀“" + firstReport.source_label + "”未核实");
             if (includeOpportunities && UtteranceAttribution.ProgramOpportunity(unit) is {} opportunity)
                 notes.Add(opportunity);
             string noteSuffix = notes.Count > 0 ? "（" + string.Join("；", notes) + "）" : "";
             string unitText = unit.Text.Replace("\n[logical_source_gap: non-contiguous recorded fragments; no missing text supplied]\n", " …… ", StringComparison.Ordinal);
-            string label = blockId switch { "lexical" => "关联原话", "semantic" => "语义原话", _ => "" };
+            string label = blockId switch
+            {
+                "lexical" => "关联原话", "semantic" => "语义原话", "revision" => "修订引文", _ => ""
+            };
             if (label.Length > 0)
             {
                 label += (at + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -346,6 +496,7 @@ internal sealed partial class MemoryStore
                 else head = label + " | " + head;
             }
             string line = $"- {tag}[{head}]{noteSuffix} {attribution}{unitText}";
+            passage?.Record(unit, line);
             textBuilder.AppendLine(line);
             foreach (var span in unit.SourceSpans)
                 if (byId.TryGetValue(span.EventId, out var raw) && span.SourceOffset == 0 && span.Chars == raw.Text.Length
@@ -544,7 +695,14 @@ internal sealed partial class MemoryStore
     }
 
     private GeneratedReplySnapshot? MatchedDisplay(LogicalDialogueUnit unit, string query, BridgeConfig config)
-        => MatchReplyUnit(unit, GetQualifiedGeneratedReplies(query, config));
+    {
+        var candidates = GetQualifiedGeneratedReplies(query, config);
+        if (RecordedAppend(unit) is not { } append) return MatchReplyUnit(unit, candidates);
+        if (VerifiedMain(unit, append) is not { } main) return null;
+        var original = MatchReplyUnit(main, candidates);
+        return original?.AttemptId == append.Attempt
+            && original.ReadMetadata.ShownRanges.All(r => r.MappingState == "exact_display_plan") ? original : null;
+    }
 
     private static GeneratedReplySnapshot? MatchReplyUnit(LogicalDialogueUnit unit, IReadOnlyList<GeneratedReplySnapshot> candidates)
     {
@@ -628,9 +786,17 @@ internal sealed partial class MemoryStore
             if (packet.IncludeOpportunities && !config.InterventionInquiryEnabled
                 && packet.Pages.Any(p => p.BodyIncluded && UtteranceAttribution.ProgramOpportunity(p.Unit) != null))
                 return false;
-            if (packet.PreviousSession || packet.Window != null || packet.DraftRead != null)
+            if (packet.PendingRead is { } note)
             {
-                var fresh = packet.DraftRead is {} draft
+                var again = ReadPendingConversation(query, config, note);
+                if (again == null || !again.Units.Select(u => u.VersionFingerprint)
+                    .SequenceEqual(packet.Units.Select(u => u.VersionFingerprint))) return false;
+            }
+            if (packet.PreviousSession || packet.Window != null || packet.DraftRead != null || packet.EditionRead != null)
+            {
+                var fresh = packet.EditionRead is {} edition
+                    ? ReadEditionConversation(query, config, packet.ProgramRead, edition)
+                    : packet.DraftRead is {} draft
                     ? ReadDraftConversation(query, config, packet.ProgramRead, draft)
                     : ReadConversationPage(query, config, packet.ProgramRead, packet.Before, packet.Window, packet.WindowPhrase);
                 if (fresh == null || fresh.DraftMaterialOmitted != packet.DraftMaterialOmitted || fresh.Earlier != packet.Earlier || fresh.OlderInConversation != packet.OlderInConversation
@@ -638,11 +804,25 @@ internal sealed partial class MemoryStore
                     return false;
             }
             if (packet.ReplySettings is {} settings && (!config.InterventionInquiryEnabled
-                || !ExchangeReadAllowed(query, config, packet.ProgramRead) || settings.Count * 2 > config.ReviewMaxRecords
+                || !ExchangeReadAllowed(query, config, packet.ProgramRead) || packet.Pages.Count > config.ReviewMaxRecords
+                || !AnswerThoughtsCurrent(settings,packet.Pages.Count,query,config,packet.ProgramRead)
+                || !AnswerSourcesCurrent(settings,packet,query,config)
+                || settings.Any(s => s.Sequence != null)
+                    && !ReplySequenceCurrent(packet, settings, catalog ??= CurrentLogicalMessageCatalog())
+                || settings.Any(row => row.Before is {} line && (row.EarlierIndex is not int pos
+                    || pos < 0 || pos >= packet.Pages.Count || !OldWordsCurrent(line,packet.Pages[pos].Unit)))
                 || settings.Any(row => row.Key != null && GetExactGeneratedReply(row.Key,query,config)?.VersionFingerprint != row.Version)))
                 return false;
             if (packet.Then is {} scene && (!ExchangeReadAllowed(query, config, packet.ProgramRead)
+                || scene.Before is {} link && (!config.InterventionInquiryEnabled
+                    || (catalog ??= CurrentLogicalMessageCatalog()).FindByEvent(link.Event) is not {} original
+                    || !OldWordsCurrent(link,original))
                 || packet.ProgramRead && scene.Tried
+                || packet.Pages.Count > config.ReviewMaxRecords || scene.InputIndex >= packet.Pages.Count
+                || scene.Receipts.Any(t => !StillUnspoken(t))
+                || !scene.HasSpeech && (scene.Tried || scene.Handling == null || scene.SelfQuestion == null
+                    && !scene.Receipts.Any(t => t.Input == packet.Pages[scene.InputIndex].Unit.AnchorEventId))
+                || (scene.Handling != null || scene.Receipts.Length > 0) && !config.InterventionInquiryEnabled
                 || (scene.WithoutPersona || scene.TrialModel != null || scene.Model != null || scene.RequestedNow != null || scene.Conditions != null || scene.SelfQuestion != null)
                     && !config.InterventionInquiryEnabled
                 || scene.SelfQuestion is { } selfQuestion && (!ThreadsEnabled(config) || scene.QuestionPermitted?.Invoke(selfQuestion) != true)
@@ -671,6 +851,8 @@ internal sealed partial class MemoryStore
                     || !page.BodyIncluded && page.Text.Length != 0) return false;
                 if (page.BodyIncluded && !LogicalMessageProjection.PageViews(page.Unit, page.Offset, page.Text.Length).SequenceEqual(page.SourceViews)) return false;
             }
+            if (packet.EditionRead is {} read)
+                return new SealedEncounterWorkspace(_root).TryUseEdition(read, this, use);
             if (packet.Pointed is not {} pointed) return use();
             return config.SealedEncounterEnabled && LogicalMessageReadAllowed(query, config, true)
                 && packet.Pages.Count == 1 && packet.Pages[0] is { BodyIncluded: true, Offset: 0, Text.Length: > 0 } supplied

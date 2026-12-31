@@ -25,12 +25,12 @@ internal static partial class ConfigStore
         c.OpenAIAuthMode = ReadString(options, "auth_mode") == "chatgpt" ? "chatgpt" : "api_key";
         if (!options.TryGetProperty("chatgpt", out var plan) || plan.ValueKind != JsonValueKind.Object) return;
         c.ChatGPTModel = ReadString(plan, "model") ?? "";
-        c.ChatGPTEffort = OpenAIProtocol.NormalizeEffort(c.ChatGPTModel, ReadString(plan, "reasoning_effort"));
+        c.ChatGPTEffort = OpenAIProtocol.NormalizeEffort(c.ChatGPTModel, ReadString(plan, "reasoning_effort"), chatGPT: true);
         c.ChatGPTAllowBackground = ReadBoolean(plan, "background_enabled", true);
         if (plan.TryGetProperty("timeout_seconds", out var wait) && wait.TryGetInt32(out int seconds)) c.ChatGPTTimeoutSeconds = Math.Clamp(seconds,60,600);
         if (plan.TryGetProperty("background_timeout_seconds", out var backgroundWait) && backgroundWait.TryGetInt32(out int bgSeconds)) c.ChatGPTBackgroundTimeoutSeconds = Math.Clamp(bgSeconds,30,300);
         c.ChatGPTBackgroundModel = ReadString(plan, "background_model") ?? "";
-        c.ChatGPTBackgroundEffort = OpenAIProtocol.NormalizeEffort(c.ChatGPTBackgroundModel, ReadString(plan, "background_reasoning_effort"));
+        c.ChatGPTBackgroundEffort = OpenAIProtocol.NormalizeEffort(c.ChatGPTBackgroundModel, ReadString(plan, "background_reasoning_effort"), chatGPT: true);
     }
     private static void ApplyChatGPTSelection(BridgeConfig c)
     {
@@ -60,12 +60,12 @@ internal static partial class ConfigStore
             if (!OpenAIProtocol.ValidModel(value)) throw new ArgumentException("Invalid model");
             p[name] = value;
             string effort = name == "model" ? "reasoning_effort" : "background_reasoning_effort";
-            p[effort] = OpenAIProtocol.NormalizeEffort(value, p[effort]?.GetValue<string>());
+            p[effort] = OpenAIProtocol.NormalizeEffort(value, p[effort]?.GetValue<string>(), chatGPT: true);
         }
         else if (name is "reasoning_effort" or "background_reasoning_effort")
         {
             string model = p[name == "reasoning_effort" ? "model" : "background_model"]?.GetValue<string>() ?? "";
-            if (!OpenAIProtocol.Efforts(model).Contains(value)) throw new ArgumentException("Unsupported effort");
+            if (!OpenAIProtocol.Efforts(model, chatGPT: true).Contains(value)) throw new ArgumentException("Unsupported effort");
             p[name] = value;
         }
         else if (name == "background_enabled" && value is "true" or "false") p[name] = value == "true";

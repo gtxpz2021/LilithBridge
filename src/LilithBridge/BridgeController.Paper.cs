@@ -6,15 +6,17 @@ using UnityEngine;
 namespace LilithBridge;
 
 // These are the production paper methods, compiled by the offline harness with
-// only the native image-save boundary doubled. Pending papers remain in memory.
+// only the native image-save boundary doubled. Restore the queue before delivery.
 internal sealed partial class BridgeController
 {
     private sealed record PendingPaper(string Text, string IntentEventId, PaperSourceSnapshot? Sources,
         string PersistedId = "", string Origin = "reply", DateTimeOffset CreatedAt = default, string RevisesPaperId = "",
-        PaperRevisionTarget? RevisionTarget = null);
+        PaperRevisionTarget? RevisionTarget = null)
+    {
+        internal bool AwaitingReview { get; set; }
+    }
     private readonly List<PendingPaper> _pendingPaperTexts = new();
     private PaperTraceStore? _paperTraces;
-    private const int MaxPendingPaperCount = 5;
     private float _lastAiNoteAt = float.NegativeInfinity;
     private const float PaperSaveRetrySeconds = 10f;
     private float _nextPaperSaveRetryAt = float.NegativeInfinity;
@@ -31,38 +33,45 @@ internal sealed partial class BridgeController
             _paperTraces = new PaperTraceStore(DataPaths.Root());
             _sessionState.PaperTraces = _paperTraces;
             _paperTraces.SyncReadFromNativeTicks(NativeNoteSupplement.TryReadNativeLastReadTicks());
-            var restored = _paperTraces.GetPendingSnapshot();
-            int quarantined = 0;
-            foreach (PendingPaperRecord item in restored)
-            {
-                if (string.IsNullOrWhiteSpace(item.Text)) continue;
-                // Idempotent recovery: if already recorded as delivered, clean up pending entry without resending.
-                if (_paperTraces.IsDelivered(item.Id))
-                {
-                    _paperTraces.RemovePending(item.Id);
-                    continue;
-                }
-                PaperSourceSnapshot restoredSources = PaperSourceSnapshot.FromPersisted(item.SourceProof);
-                if (restoredSources.Unverifiable)
-                {
-                    _paperTraces.QuarantineUnverifiablePending(item.Id, "missing_source_proof_on_restart");
-                    quarantined++;
-                    continue;
-                }
-                if (_pendingPaperTexts.Count >= MaxPendingPaperCount) break;
-                _pendingPaperTexts.Add(new PendingPaper(
-                    item.Text, "", restoredSources, item.Id, item.Origin, item.CreatedAt, item.RevisesPaperId, item.RevisionTarget));
-            }
-            if (restored.Count > 0)
-            {
-                NativeEventLog.Trace("note.pending_restored", "mod", "system",
-                    "restored persisted pending AI papers",
-                    "count=" + _pendingPaperTexts.Count + ";quarantined=" + quarantined);
-            }
+            RestorePendingPapers();
         }
         catch (Exception error)
         {
             NativeEventLog.Trace("note.store_init_error", "mod", "system", error.Message);
+        }
+    }
+
+    private void RestorePendingPapers()
+    {
+        if (_paperTraces == null || _pendingPaperTexts.Count > 0) return;
+        var restored = _paperTraces.GetPendingSnapshot();
+        bool recoveryHold = _paperTraces.RecoveryHoldRequired;
+        int quarantined = 0;
+        foreach (PendingPaperRecord item in restored)
+        {
+            if (string.IsNullOrWhiteSpace(item.Text)) continue;
+            // Idempotent recovery: if already recorded as delivered, clean up pending entry without resending.
+            if (_paperTraces.IsDelivered(item.Id))
+            {
+                _paperTraces.RemovePending(item.Id);
+                continue;
+            }
+            PaperSourceSnapshot restoredSources = PaperSourceSnapshot.FromPersisted(item.SourceProof);
+            if (restoredSources.Unverifiable)
+            {
+                _paperTraces.QuarantineUnverifiablePending(item.Id, "missing_source_proof_on_restart");
+                quarantined++;
+                continue;
+            }
+            _pendingPaperTexts.Add(new PendingPaper(
+                item.Text, "", restoredSources, item.Id, item.Origin, item.CreatedAt, item.RevisesPaperId, item.RevisionTarget)
+                { AwaitingReview = item.AwaitingReview || recoveryHold });
+        }
+        if (restored.Count > 0)
+        {
+            NativeEventLog.Trace("note.pending_restored", "mod", "system",
+                "restored persisted pending AI papers",
+                "count=" + _pendingPaperTexts.Count + ";quarantined=" + quarantined);
         }
     }
 
@@ -85,12 +94,33 @@ internal sealed partial class BridgeController
         }
     }
 
+    private int ReadyPaperCount() => _pendingPaperTexts.Count(p => !p.AwaitingReview);
+
+    private bool HasPendingPaperCapacity() =>
+        PaperTraceStore.CanEnqueue(_pendingPaperTexts.Count, ReadyPaperCount());
+
     private bool UnreadPaperCapAllows(bool isRevisionOfUnread = false)
     {
         if (_config.NoteSupplementMaxUnread <= 0 || _paperTraces == null) return true;
-        int unread = _paperTraces.UnreadDeliveredCount + _pendingPaperTexts.Count;
+        int unread = _paperTraces.UnreadDeliveredCount + ReadyPaperCount();
         int effectiveCap = isRevisionOfUnread ? _config.NoteSupplementMaxUnread + 1 : _config.NoteSupplementMaxUnread;
         return unread < effectiveCap;
+    }
+
+    // At dispatch, only delivered notes occupy the inbox. Counting the queue
+    // again would block even its first item after several notes were resumed.
+    private int NextPendingPaperIndex()
+    {
+        int cap = _config.NoteSupplementMaxUnread;
+        if (cap > 0 && _paperTraces is { } store)
+        {
+            int unread = store.UnreadDeliveredCount;
+            if (unread > cap) return -1;
+            if (unread == cap)
+                return _pendingPaperTexts.FindIndex(p => !p.AwaitingReview && p.RevisionTarget is { } parent
+                    && p.RevisesPaperId == parent.Id && store.IsUnread(parent.Id));
+        }
+        return _pendingPaperTexts.FindIndex(p => !p.AwaitingReview);
     }
 
     // Compose and transport share one read-only snapshot. A background paper
@@ -122,7 +152,7 @@ internal sealed partial class BridgeController
         foreach (string text in result.NoteSupplement)
         {
             string value = MemoryStore.Clean(text);
-            if (value.Length == 0)
+            if (value.Length == 0 || !_memory.BackgroundPaperTextAllowed(value))
                 continue;
             if (!UnreadPaperCapAllows())
             {
@@ -130,7 +160,7 @@ internal sealed partial class BridgeController
                     TruncatePaper(value, 80), "max_unread=" + _config.NoteSupplementMaxUnread);
                 continue;
             }
-            if (!_config.NoteSupplementEnabled || saved || _pendingPaperTexts.Count > 0
+            if (!_config.NoteSupplementEnabled || _listening || _requestPending || saved || ReadyPaperCount() > 0
                 || PaperClock() - _lastAiNoteAt < _config.NoteSupplementCooldownSeconds
                 || PaperClock() < _nextPaperSaveRetryAt)
             {
@@ -184,8 +214,8 @@ internal sealed partial class BridgeController
             // the follow-up. Loss of its parent or permission does, even on reload.
             bool parentAllowed = paper.RevisionTarget is not { } target
                 || (target.Id == paper.RevisesPaperId && _paperTraces?.FindRevisionPaper(_memory, target, alreadyQueued: true) != null);
-            if (parentAllowed && _memory.PaperSourcesPermitted(paper.Sources) && _memory.IsMentionTextAllowed(paper.Text)
-                && (paper.Origin != "idle_reflection" || _memory.BackgroundPaperTextAllowed(paper.Text))) continue;
+            if (parentAllowed && _memory.PaperSourcesPermitted(paper.Sources)
+                && _memory.BackgroundPaperTextAllowed(paper.Text)) continue;
             _pendingPaperTexts.RemoveAt(i);
             if (paper.PersistedId.Length > 0) _paperTraces?.RemovePending(paper.PersistedId);
             RemovePaperIntent(paper.IntentEventId);
@@ -208,7 +238,7 @@ internal sealed partial class BridgeController
     private void OfferReflectionPaper(MemoryStore.B1ReconsiderationOwner owner)
     {
         if (!owner.ExperienceAnchored || !_config.NoteSupplementEnabled || _paperTraces == null
-            || _pendingPaperTexts.Count >= MaxPendingPaperCount || !UnreadPaperCapAllows(true)) return;
+            || !HasPendingPaperCapacity() || !UnreadPaperCapAllows(true)) return;
         if (_paperTraces.FindRevisionPaper(_memory) is { } paper)
             owner.OfferPaperForRevision(paper);
     }
@@ -232,9 +262,10 @@ internal sealed partial class BridgeController
         PaperRevisionTarget? revisionTarget = null)
     {
         string revisesPaperId = revisionTarget?.Id ?? "";
-        if (value.Length == 0 || !_memory.PaperSourcesPermitted(sources) || !_memory.IsMentionTextAllowed(value))
+        if (value.Length == 0 || !_memory.PaperSourcesPermitted(sources)
+            || !_memory.IsMentionTextAllowed(value) || !_memory.BackgroundPaperTextAllowed(value))
             return false;
-        if (_pendingPaperTexts.Count >= MaxPendingPaperCount)
+        if (!HasPendingPaperCapacity())
         {
             NativeEventLog.Trace("note.pending_overflow", "mod", "system",
                 value, "paper intent skipped; queue holds " + _pendingPaperTexts.Count);
@@ -248,6 +279,7 @@ internal sealed partial class BridgeController
         };
         PersistedPaperSourceProof proof = _memory.ToPersistedPaperSourceProof(sources);
         PendingPaperRecord? persisted = _paperTraces?.EnqueuePending(value, origin, revisesPaperId, revisionTarget, proof);
+        if (_paperTraces != null && persisted == null) return false;
         _pendingPaperTexts.Add(new PendingPaper(
             value, sceneEvent.EventId, sources,
             persisted?.Id ?? "", origin, persisted?.CreatedAt ?? DateTimeOffset.UtcNow, revisesPaperId, revisionTarget));
@@ -277,23 +309,27 @@ internal sealed partial class BridgeController
 
     private void TryDeliverPendingPaper()
     {
-        if (!_config.NoteSupplementEnabled || _pendingPaperTexts.Count == 0 || _paperDeliverInProgress)
+        if (!_config.NoteSupplementEnabled || _pendingPaperTexts.Count == 0 || _paperDeliverInProgress
+            || _listening || _requestPending || _storyRecallInProgress || _memoryRecallInProgress
+            || _queuedReply != null || _aiSpeechActive || NativeBubblePresenter.HasPendingReply || _endingSession)
             return;
+        if (!_pendingPaperTexts.Exists(p => !p.AwaitingReview)) return;
         float now = PaperClock();
         if (now - _lastAiNoteAt < _config.NoteSupplementCooldownSeconds
             || now < _nextPaperSaveRetryAt)
             return;
+        if (NextPendingPaperIndex() < 0) return;
 
         _paperDeliverInProgress = true;
         try
         {
             RemoveInvalidPendingPapers();
-            if (_pendingPaperTexts.Count == 0) return;
-
-            PendingPaper paper = _pendingPaperTexts[0];
+            int index = NextPendingPaperIndex();
+            if (index < 0) return;
+            PendingPaper paper = _pendingPaperTexts[index];
             if (paper.PersistedId.Length > 0 && _paperTraces?.IsDelivered(paper.PersistedId) == true)
             {
-                _pendingPaperTexts.RemoveAt(0);
+                _pendingPaperTexts.RemoveAt(index);
                 _paperTraces.RemovePending(paper.PersistedId);
                 RemovePaperIntent(paper.IntentEventId);
                 return;
@@ -324,7 +360,7 @@ internal sealed partial class BridgeController
                 NativeEventLog.Trace("note.pending_deliver_error", "mod", "system", error.Message);
                 return;
             }
-            _pendingPaperTexts.RemoveAt(0);
+            _pendingPaperTexts.RemoveAt(index);
             _lastAiNoteAt = PaperClock();
             _nextPaperSaveRetryAt = float.NegativeInfinity;
             PersistedPaperSourceProof proof = _memory.ToPersistedPaperSourceProof(paper.Sources);

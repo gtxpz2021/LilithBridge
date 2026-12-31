@@ -1,6 +1,6 @@
 # 本地构建说明（源码阅读与开发用）
 
-`v0.5.3-beta` 的发行目标是 **Mono net472 / BepInEx 5.4.23.6**，需要合法取得的游戏 `Lilith_Data\Managed` 程序集、BepInEx 5 core、Unity 2021.3.45 corlibs 覆盖层与公开化参考程序集；仓库不包含这些二进制引用，也不承诺脱离本体引用独立复现。公开化参考副本可由 `tools\Publicize-Refs.ps1` 从本机 Mono 游戏生成（只作编译输入，不提交、不随包分发）。
+`v0.5.4-beta` 的发行目标是 **Mono net472 / BepInEx 5.4.23.6**，需要合法取得的游戏 `Lilith_Data\Managed` 程序集、BepInEx 5 core、Unity 2021.3.45 corlibs 覆盖层与公开化参考程序集；仓库不包含这些二进制引用，也不承诺脱离本体引用独立复现。公开化参考副本可由 `tools\Publicize-Refs.ps1` 从本机 Mono 游戏生成（只作编译输入，不提交、不随包分发）。
 
 ## Mono 构建（发行目标）
 
@@ -37,3 +37,9 @@
 - 发行打包流程见 tools/installer-source/MAINTENANCE.zh-CN.md。构建输入与静态核验边界见 CANDIDATE-VALIDATION.md。
 - 安装器固定输入/来源、安装清单与更新说明随实际选入文件更新；`install-manifest.json` 的 `runtime: "mono"`、`mono` 段与 `loader-files-mono5.json` 需与 `release-profile.json`、产品 DLL 哈希和 `tools/setup/payload/mono/**` 保持一致。
 - 测试迁移注意：`Verify-All` 与旧 `daily_full` 连续性套件运行在同源 net6（IL2CPP）测试构建上；Mono 发行 DLL 为 net472，需通过 `tools\mono-audit`、批量读图回归与安装器升级夹具覆盖。旧 `daily_full` 套件本轮未作为发行门禁。
+
+## 本版源码与测试
+
+正式插件和舞台分别从 `src/LilithBridge` 与 `src/LilithStageHost` 构建。请保留嵌入的 `Interaction.js`、`JointSheet.js`、`SunProof.html` 和 `TwoBars.html`。发布源包的字节清单见 [SOURCE-FILES.json](SOURCE-FILES.json)。Git 检出时文本行尾可能变化。
+
+[技术附录](docs/TECHNICAL-NOTES.md#开发者怎样验证)列出隔离测试入口。可用 Node.js 18 或更高版本执行 `node tests/Test-Interaction.cjs` 检查交互时序。Windows PowerShell 下的 `Test-JointBook.ps1` 接收 `-HostExe` 和空的 `-ScratchParent`。涉及舞台和交接的测试需要匹配的宿主、WebView2 或安装器依赖。请勿指向玩家正在使用的资料目录。

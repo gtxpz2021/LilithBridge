@@ -299,7 +299,10 @@ internal sealed record ReviewLastContinuation(
     int BeforeRevision = 0,
     string SourceRef = "",
     string ArchiveId = "",
-    DateTimeOffset RecordedAt = default);
+    DateTimeOffset RecordedAt = default)
+{
+    internal bool ShownOnly { get; init; }
+}
 
 internal sealed partial class ReviewHandoff
 {
@@ -374,7 +377,7 @@ internal sealed partial class ReviewHandoff
                         BeforeRevision: nextBeforeRev,
                         SourceRef: sourceRef,
                         ArchiveId: args.Archive?.Id ?? "",
-                        RecordedAt: DateTimeOffset.UtcNow)
+                        RecordedAt: DateTimeOffset.UtcNow) { ShownOnly = args.Traversal?.ShownOnly == true }
                     : null;
         }
         catch
@@ -476,6 +479,28 @@ internal sealed partial class MemoryStore
                 &&IsMentionTextAllowed(text)&&!SuppressedTextMatches(text);
         }
         finally {_mentionReadPolicy.Value=previousMention;_nativeDialoguePolicy.Value=previousNative;}
+    }
+    // An ordinary read cannot borrow the ambient player's scope or a native
+    // linkage grant. Match the fresh autonomous view in ReviewOutboundPermitted.
+    // Its later recheck remains independent of this read, including withdrawal.
+    internal IDisposable BeginAutonomousReviewNativeScope(DialogueRequest request)
+    {
+        var previous = _nativeDialoguePolicy.Value;
+        _nativeDialoguePolicy.Value = null;
+        try
+        {
+            var scope = BeginNativeDialogueRequest(request.ReviewCurrentText, false, request.B1ReadConfig);
+            return new MentionScope(() =>
+            {
+                scope.Dispose();
+                _nativeDialoguePolicy.Value = previous;
+            });
+        }
+        catch
+        {
+            _nativeDialoguePolicy.Value = previous;
+            throw;
+        }
     }
     internal bool ReviewOutboundPermitted(DialogueRequest request)
     {

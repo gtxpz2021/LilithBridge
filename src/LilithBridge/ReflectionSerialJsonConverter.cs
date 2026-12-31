@@ -13,6 +13,8 @@ internal sealed class ReflectionSerialJsonConverter : JsonConverter<long>
     private static readonly System.Threading.AsyncLocal<bool> ExpressionReader = new();
     private static readonly System.Threading.AsyncLocal<bool> RevisitReader = new();
     private static readonly System.Threading.AsyncLocal<bool> MainRevisitReader = new();
+    private static readonly System.Threading.AsyncLocal<bool> HistoryReader = new();
+    private const string HistoryRequirement = "reflection-revisit-history-v1";
     internal static IDisposable ForSnapshot(ReflectionWindowSnapshot snapshot)
     {
         bool Uses(ReflectionWindowSnapshot s,int depth=0)=>depth>=16
@@ -25,12 +27,16 @@ internal sealed class ReflectionSerialJsonConverter : JsonConverter<long>
         bool previous=ExpressionReader.Value,previousRevisit=RevisitReader.Value,previousMain=MainRevisitReader.Value;
         ExpressionReader.Value=previous||Uses(snapshot);RevisitReader.Value=previousRevisit||UsesRevisit(snapshot);
         MainRevisitReader.Value=previousMain||UsesMainRevisit(snapshot);
-        return new ReaderScope(previous,previousRevisit,previousMain);
+        // Earlier readers do not know how to purge the older reason footprints.
+        bool history = HistoryReader.Value;
+        HistoryReader.Value = history || snapshot.EarlierRevisits != null || snapshot.Work?.Target.EarlierRevisits != null
+            || snapshot.ReferencedRevisits != null || snapshot.Work?.Target.ReferencedRevisits != null;
+        return new ReaderScope(previous,previousRevisit,previousMain,history);
     }
     private sealed class ReaderScope:IDisposable
-    {private readonly bool _previous,_previousRevisit,_previousMain;
-        internal ReaderScope(bool previous,bool revisit,bool main){_previous=previous;_previousRevisit=revisit;_previousMain=main;}
-        public void Dispose(){ExpressionReader.Value=_previous;RevisitReader.Value=_previousRevisit;MainRevisitReader.Value=_previousMain;}}
+    {private readonly bool _previous,_previousRevisit,_previousMain,_history;
+        internal ReaderScope(bool previous,bool revisit,bool main,bool history){_previous=previous;_previousRevisit=revisit;_previousMain=main;_history=history;}
+        public void Dispose(){ExpressionReader.Value=_previous;RevisitReader.Value=_previousRevisit;MainRevisitReader.Value=_previousMain;HistoryReader.Value=_history;}}
     public override long Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
     {
         if (reader.TokenType == JsonTokenType.Number)
@@ -42,7 +48,7 @@ internal sealed class ReflectionSerialJsonConverter : JsonConverter<long>
         using var document = JsonDocument.ParseValue(ref reader); var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 2
             || !root.TryGetProperty("reader", out var requirement) || requirement.ValueKind != JsonValueKind.String
-            || requirement.GetString() is not ("reflection-purpose-journal-v1" or "reflection-purpose-expression-journal-v1" or "reflection-explicit-revisit-journal-v1" or "reflection-main-revisit-origin-v1")
+            || requirement.GetString() is not ("reflection-purpose-journal-v1" or "reflection-purpose-expression-journal-v1" or "reflection-explicit-revisit-journal-v1" or "reflection-main-revisit-origin-v1" or HistoryRequirement)
             || !root.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Number
             || !value.TryGetInt64(out long serial) || serial < 0)
             throw new JsonException("Unsupported reflection journal reader requirement");
@@ -51,7 +57,7 @@ internal sealed class ReflectionSerialJsonConverter : JsonConverter<long>
     public override void Write(Utf8JsonWriter writer, long value, JsonSerializerOptions options)
     {
         if (value < 0) throw new JsonException("Invalid reflection serial");
-        writer.WriteStartObject(); writer.WriteString("reader", MainRevisitReader.Value?"reflection-main-revisit-origin-v1":RevisitReader.Value?"reflection-explicit-revisit-journal-v1":ExpressionReader.Value?"reflection-purpose-expression-journal-v1":"reflection-purpose-journal-v1");
+        writer.WriteStartObject(); writer.WriteString("reader", HistoryReader.Value?HistoryRequirement:MainRevisitReader.Value?"reflection-main-revisit-origin-v1":RevisitReader.Value?"reflection-explicit-revisit-journal-v1":ExpressionReader.Value?"reflection-purpose-expression-journal-v1":"reflection-purpose-journal-v1");
         writer.WriteNumber("value", value); writer.WriteEndObject();
     }
 }

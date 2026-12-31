@@ -10,8 +10,8 @@ internal sealed partial class DialogueRequest
 {
     internal bool QuietExpressionTime { get; init; }
     internal bool CanRespondWithExpression => RequestConfig.ActionCapabilityEnabled && !IsCancelled
-        && SharedTurn == null && StagedChoicePlan == null && ObservingReply == null
-        && StagedLine?.When != AfterReply && !DeliveryCompleted && !SettledWithoutReply
+        && SharedTurn == null && StagedChoicePlan == null
+        && !DeliveryCompleted && !SettledWithoutReply
         && (IsAutonomousImpulse ? PersonalTime && QuietExpressionTime : UserEventId.Length > 0);
 }
 
@@ -74,9 +74,22 @@ internal sealed partial class BridgeController
             || result.DialogueRequest is not { CanRespondWithExpression: true } owner || !IsCurrentDialogue(owner)
             || owner.Id != result.RequestId || owner.UserEventId != result.SourceUserEventId
             || owner.IsAutonomousImpulse != _proactiveRequest || !result.RequestSourcesPermitted()) return false;
-        bool sent = result.TryUseSelection(() => ExpressEmotionForTests?.Invoke(result.StandaloneEmotion)
-            ?? ActionExecutor.TryStandaloneEmotion(result.StandaloneEmotion));
-        if (!sent) return false;
+        bool attempted = false;
+        bool sent = result.TryUseSelection(() =>
+        {
+            attempted = true;
+            return ExpressEmotionForTests?.Invoke(result.StandaloneEmotion)
+                ?? ActionExecutor.TryStandaloneEmotion(result.StandaloneEmotion);
+        });
+        if (!sent)
+        {
+            if (attempted)
+            {
+                _memory.RememberUnspoken(result, _config, ObservationEnd.Unconfirmed);
+                _memory.FinishInterruptedObservation(result, _config);
+            }
+            return false;
+        }
         if (_proactiveRequest) return TrySettleProactiveSilence(result);
         result.DeliveryOutcome = "expression";
         owner.SettledWithoutReply = true;
@@ -84,7 +97,8 @@ internal sealed partial class BridgeController
         _currentUserText = "";
         _sessionState.PendingIntent = "";
         _sessionState.MarkOpeningHandled();
-        _memory.EndReflectionDelivery(result.SourceUserEventId, owner.Id, "not_shown", false);
+        _memory.EndReflectionDelivery(result.SourceUserEventId, owner.Id, "expression_submitted", false);
+        _memory.RememberUnspoken(result, _config, ObservationEnd.Submitted);
         SettlePrivateLine(result);
         CommitDeliveredRoomChanges(result);
         NativeEventLog.Trace("dialogue.expression", "mod", "system", "native expression dispatched without speech",

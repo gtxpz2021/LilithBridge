@@ -5,6 +5,9 @@ namespace LilithBridge;
 
 internal sealed partial class DeepSeekClient
 {
+    private const string ThoughtSourcesPrefix = "sources:";
+    private const string ThoughtMessagePrefix = "message:";
+
     private static bool ParseThoughtReadOptions(JsonElement root, string mode, string scope, string reference,
         ReviewCandidateHandle? resolvedRefHandle, out string version, out string domain, out string error)
     {
@@ -76,19 +79,44 @@ internal sealed partial class DeepSeekClient
 
     internal static string ThoughtReadJson(ThoughtReadPacket p, DialogueRequest request)
     {
+        bool slim = request.RequestConfig.ReviewContextSlimSchema;
+        bool canRead = request.CanStartReviewRead;
         string RegisterItem(ThoughtReadItem i) => request.RegisterReviewHandle("thought", i.Material.Ref.Key,
             i.Material.Ref.Kind == "day" ? i.Turn.EventId : "", i.Material.VersionFingerprint);
-        object? RecordLocator(ThoughtReadItem i, string alias) => i.Material.Ref.Kind is "note" or "lesson" or "reading"
-            ? new { mode = "thought", history_scope = "record", history_ref = alias } : null;
+        object? Locator(ThoughtReadItem i, string alias, bool sources)
+        {
+            if (i.Material.Ref.Kind is not ("note" or "lesson" or "reading")) return null;
+            if (!slim) return new { mode = "thought", history_scope = sources ? "sources" : "record", history_ref = alias };
+            // A located record can still have a one-time completion allowance.
+            // A source lookup is always a separate, budgeted read.
+            if (!canRead && (sources || p.Options.Scope != "focus" || request.IsAutonomousImpulse || !request.CanCompute))
+                return null;
+            return new { scope = "my_thoughts", @ref = sources ? ThoughtSourcesPrefix + alias : alias,
+                question = sources ? "这条记录的直接来源有哪些？" : "这条记录的原文是什么？" };
+        }
         string? sourceAlias = p.Options.Reference.Length > 0
             ? request.RegisterReviewHandle("thought", p.Options.Reference, versionFingerprint: p.RequestedVersion)
             : null;
+        // After she asks for the directory, make its scope explicit even on a
+        // full page. No lookup, ranking, existence claim or extra read grant.
+        bool other = p.Status == "ok" && p.Options.Scope == "focus" && slim && canRead
+            && request.IsAutonomousImpulse && request.PersonalTime && request.ScopedParticipationRead
+            && request.CanReadTrail && request.RequestConfig.ReviewMaxRecords > 0;
         return ReviewContext.Serialize(new {
             mode = "thought", status = p.Status, reason = p.Reason, history_scope = p.Options.Scope,
-            coverage = "仅本页当前合资格的思想、理解或声明来路，未列不等于不存在；生命周期不代表现在认同，目录摘句不等于全文已读。",
+            coverage = other ? "这里只查了反思目录。另存的想法（含重读后留下的想法）在另一处。摘句不代表全文或现在的看法。"
+                : "仅本页当前合资格的思想、理解或声明来路，未列不等于不存在；生命周期不代表现在认同，目录摘句不等于全文已读。",
+            other_directory = other ? new { scope = "my_thoughts", @ref = "b1", query = p.Query,
+                question = p.Query.Length == 0 ? "另存的想法有哪些？" : "另存的想法里也有这个说法吗？" } : null,
             order = p.Options.Scope == "focus" ? p.Query.Length == 0 ? "written_time_descending" : "query_lexical_order_then_written_time;not_importance;all_qualified_rows_pageable" : "declared_record_or_sources",
             query = p.Query, available_count_at_read = p.Status == "ok" ? (int?)p.AvailableCount : null,
-            next_action = p.Status == "ok" ? null : "可在权限与剩余阅读预算允许时重新定位；本次未供正文。",
+            next_action = p.Status != "ok" ? "可在权限与剩余阅读预算允许时重新定位；本次未供正文。"
+                : p.Options.Scope == "focus" && p.AvailableCount == 0 && request.RequestConfig.ReviewContextSlimSchema
+                    && !request.IsAutonomousImpulse && request.RequestConfig.ReviewMaxRecords > 0
+                    && request.CanStartReviewRead && request.CanReadTrail
+                    && request.RequestConfig.B1CapabilityOwner?.Permits(request.RequestConfig.B1CapabilityGeneration) == true
+                ? "这页只查了反思目录。另存的想法可用 my_thoughts，ref 填 b1。有旧话短号时，填到 my_trail 的 ref 可查引用过它的笔记。"
+                : null,
             source_anchor = p.Anchor == null ? null : new { history_ref = request.RegisterReviewHandle("thought",
                 p.Anchor.Ref.Key, versionFingerprint: p.Anchor.VersionFingerprint) },
             records = p.Items.Select(i =>
@@ -105,11 +133,15 @@ internal sealed partial class DeepSeekClient
                     text = i.Text, offset = i.Offset, total_chars = i.Turn.Text.Length,
                     record_complete = p.Options.Scope == "record" && i.Offset == 0 && i.Text.Length == i.Turn.Text.Length,
                     source_context = i.Material.Scope,
-                    read_record_with = RecordLocator(i, alias),
-                    read_sources_with = i.Material.Ref.Kind is "note" or "lesson" or "reading"
-                        ? new { mode = "thought", history_scope = "sources", history_ref = alias } : null,
-                    original_message = i.MessageRef.Length > 0 ? new { mode = "message", message_ref = i.MessageRef } : null,
-                    day_artifact = dayAlias != null ? new { mode = "artifact", root_version = dayAlias } : null,
+                    revisits = RevisitLocators(i.Revisits, request),
+                    read_record_with = Locator(i, alias, false),
+                    read_sources_with = Locator(i, alias, true),
+                    original_message = i.MessageRef.Length == 0 ? null : !slim
+                        ? (object)new { mode = "message", message_ref = i.MessageRef }
+                        : canRead ? new { scope = "my_thoughts", @ref = ThoughtMessagePrefix + alias, question = "这条引文的原话是什么？" } : null,
+                    day_artifact = dayAlias == null ? null : !slim
+                        ? (object)new { mode = "artifact", root_version = dayAlias }
+                        : canRead ? new { scope = "day_dreams", @ref = dayAlias, question = "这份原件写了什么？" } : null,
                     next_locator = p.Options.Scope == "record" && i.NextOffset.HasValue
                         ? new { mode = "thought", history_scope = "record", history_ref = alias,
                             offset = i.NextOffset, history_cursor = i.NextCursor } : null

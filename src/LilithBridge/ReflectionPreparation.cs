@@ -19,6 +19,7 @@ internal sealed class ReflectionPreparation : IDisposable
     internal string SemanticStatus { get; private set; } = "not_requested";
     internal string WorkerEpoch { get; private set; } = "";
     internal bool Staged { get; set; }
+    internal double LastUseLockWaitMs { get; set; }
     internal ReflectionResultSave ResultSave { get; } = new();
     internal bool RetryBudgetEnabled { get; set; }
     internal ReflectionRetryReturn? RetryReturn { get; set; }
@@ -72,8 +73,11 @@ internal sealed partial class MemoryStore
     internal bool TryUseReflectionRequest(ReflectionPreparation owner, ReflectionRequestSnapshot request, Func<bool> use,
         bool recovering = false)
     {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         lock (_experienceLock)
         {
+            owner.LastUseLockWaitMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started)
+                * 1000d / System.Diagnostics.Stopwatch.Frequency;
             if (!ReflectionPreparationCurrent(owner) || !ReflectionMaterialsCurrent(request, recovering)) return false;
             return TryUseB1SelectionGeneration(request.SelectionGeneration, use);
         }
@@ -81,14 +85,18 @@ internal sealed partial class MemoryStore
 
     private bool ReflectionMaterialsCurrent(ReflectionRequestSnapshot request, bool recovering = false)
     {
-        if (!ReflectionRevisitContextBound(request)) return false;
+        if (!ReflectionRevisitContextBound(request) || !ReflectionCompanionCurrent(request)) return false;
         if (!MainRevisitOriginPermitted(request.RevisitContext?.Main, request)) return false;
         if (request.SelectionGeneration != CurrentB1SelectionGeneration()) return false;
         if (!ReflectionRequestOriginCurrent(request) || !ReflectionPurposesCurrent(request)) return false;
         if (!ReflectionGeneratedPublicCurrent(request)) return false;
         if (!NoteHistoryStillReadable(request, out _) || !RelationshipHistoryStillReadable(request, out _)) return false;
-        var raw = GetExperienceValidationTurns().ToDictionary(t => t.EventId, StringComparer.Ordinal);
-        if (request.Evidence.Any(t => !raw.ContainsKey(t.EventId) || !IsMentionAllowed(raw[t.EventId]) || !IsNativeSupplyAllowed(raw[t.EventId]))) return false;
+        var archive = GetExperienceValidationView();
+        var suppressed = SuppressedExperienceIds();
+        if (archive.HasVisibleAmbiguity(suppressed)) throw new ArgumentException("Ambiguous experience event ids");
+        MemoryTurn? Raw(string id) => !suppressed.Contains(id) && archive.TryGetUnique(id, out var turn) ? turn : null;
+        if (request.Evidence.Any(t => Raw(t.EventId) is not { } actual
+            || !IsMentionAllowed(actual) || !IsNativeSupplyAllowed(actual))) return false;
         // A completed chain may itself have retired one of the versions it
         // read. Only that work's recorded targets may differ in lifecycle;
         // their body, basis, permissions and all other versions still match.
@@ -100,9 +108,16 @@ internal sealed partial class MemoryStore
         var restoredNotes = new Dictionary<string, MemoryTurn>(StringComparer.Ordinal);
         foreach (var prior in request.Dependencies)
         {
-            IEnumerable<MemoryTurn> pool = prior.Kind switch
-            { "note" => _reflectionNotes, "lesson" => _reflectionLessons, "reading" => _relationshipReadings, "day" => _dreams, _ => raw.Values };
-            var current = pool.FirstOrDefault(t => t.EventId == prior.EventId);
+            // The archive view rejects ambiguous raw identities. Keep the
+            // original first-match order for the other, versioned collections.
+            var current = prior.Kind switch
+            {
+                "note" => _reflectionNotes.FirstOrDefault(t => t.EventId == prior.EventId),
+                "lesson" => _reflectionLessons.FirstOrDefault(t => t.EventId == prior.EventId),
+                "reading" => _relationshipReadings.FirstOrDefault(t => t.EventId == prior.EventId),
+                "day" => _dreams.FirstOrDefault(t => t.EventId == prior.EventId),
+                _ => Raw(prior.EventId)
+            };
             if (current == null || !IsMentionAllowed(current) || !IsNativeSupplyAllowed(current)) return false;
             if (ownTargets.Contains(prior.EventId))
             {
@@ -121,21 +136,48 @@ internal sealed partial class MemoryStore
         // Recheck every day actually supplied, even if no proposal cites it.
         // The existing supplier distinguishes retired declared support from
         // ordinary revision of reading-only background; preserve that distinction.
+        // Restoration only changes the basis when a target actually changed.
+        // Scope all shared work to this one synchronous validation. The use
+        // callback, retry book-keeping and result each get a fresh check.
+        using var matching = BeginFreshExperienceMatchingPreparation();
+        if (CanUseRequestReadMemo)
+            SetRequestReadMemo("reflection_raw_day_hashes", new Dictionary<MemoryTurn, DaySourceDependency>(ReferenceEqualityComparer.Instance));
+        var restored = restoredNotes.Count == 0 ? null : restoredNotes;
         if (request.DayArtifacts.Count > 0)
         {
-            var days = AvailableDayArtifactIds(restoredNotes);
+            var days = AvailableDayArtifactIds(restored);
             if (request.DayArtifacts.Any(t => !days.Contains(t.EventId))) return false;
         }
-        var active = SelectAvailableReflectionNotes(int.MaxValue, null, restoredNotes).Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
-        var settled = SelectAvailableSettledNotes(int.MaxValue, restoredNotes).Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
-        var lessons = SelectAvailableReflectionLessons(int.MaxValue, restoredNotes).Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
-        var readings = SelectAvailableRelationshipReadings(int.MaxValue, restoredNotes).Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
-        if (request.Notes.Any(t => !(active.Contains(t.EventId) || ownTargets.Contains(t.EventId)) || !RecordPermitted(t) || !IsNativeSupplyAllowed(t))
-            || request.Settled.Any(t => !(settled.Contains(t.EventId) || ownTargets.Contains(t.EventId)) || !RecordPermitted(t) || !IsNativeSupplyAllowed(t))
-            || request.Lessons.Any(t => !(lessons.Contains(t.EventId) || ownTargets.Contains(t.EventId))
-                || !RecordPermitted(t) || !IsNativeSupplyAllowed(t))
-            || request.Readings.Any(t => !(readings.Contains(t.EventId) || ownTargets.Contains(t.EventId)) || !RecordPermitted(t))
-            || request.RevisionTargets.Any(t => !RecordPermitted(t) || !IsMentionAllowed(t) || !IsNativeSupplyAllowed(t))) return false;
+        // Selection is complete. Check only the supplied classes and ids,
+        // retaining the full recursive graph and existing ambiguous-id fallback.
+        Func<MemoryTurn, bool>? permitted = null;
+        bool Denied(MemoryTurn turn) => !(permitted ??= CreateRecordPermissionEvaluator())(turn);
+        HashSet<string> Ids(IEnumerable<MemoryTurn> list) => list.Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
+        if (request.Notes.Count > 0)
+        {
+            var active = Ids(SelectBoundReflectionNotes(int.MaxValue, null, restored, Ids(request.Notes)));
+            if (request.Notes.Any(t => !(active.Contains(t.EventId) || ownTargets.Contains(t.EventId))
+                || Denied(t) || !IsNativeSupplyAllowed(t))) return false;
+        }
+        if (request.Settled.Count > 0)
+        {
+            var settled = Ids(SelectBoundSettledNotes(int.MaxValue, restored, Ids(request.Settled)));
+            if (request.Settled.Any(t => !(settled.Contains(t.EventId) || ownTargets.Contains(t.EventId))
+                || Denied(t) || !IsNativeSupplyAllowed(t))) return false;
+        }
+        if (request.Lessons.Count > 0)
+        {
+            var lessons = Ids(SelectAvailableReflectionLessons(int.MaxValue, restored));
+            if (request.Lessons.Any(t => !(lessons.Contains(t.EventId) || ownTargets.Contains(t.EventId))
+                || Denied(t) || !IsNativeSupplyAllowed(t))) return false;
+        }
+        if (request.Readings.Count > 0)
+        {
+            var readings = Ids(SelectAvailableRelationshipReadings(int.MaxValue, restored));
+            if (request.Readings.Any(t => !(readings.Contains(t.EventId) || ownTargets.Contains(t.EventId))
+                || Denied(t))) return false;
+        }
+        if (request.RevisionTargets.Any(t => Denied(t) || !IsMentionAllowed(t) || !IsNativeSupplyAllowed(t))) return false;
         return true;
     }
 }

@@ -16,6 +16,9 @@ internal sealed class RoomManifestEntry
     public DateTimeOffset LastModifiedUtc { get; set; }
     public string LastAuthor { get; set; } = "lilith";
     public string ReportedSha256 { get; set; } = "";
+    // Optional, independent of file ownership, review and change delivery.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? TrialViewport { get; set; }
 }
 
 internal sealed class RoomManifest
@@ -1011,6 +1014,20 @@ internal sealed partial class LilithRoomSandbox
     internal RoomReadResult ReadProgramPage(string relativePath)
         => ReadRoomText(relativePath, false, "", true);
 
+    // A player is waiting while a live turn is open. The tail of a saved
+    // piece can start in 234k digits and omit the parser entirely. Quote
+    // only complete sections from this very edition, never a stock source.
+    private static string? JointExcerpt(string source)
+    {
+        if (!source.Contains("function jointSheet(o)")) return null;
+        int start = source.IndexOf("function parse(text){", StringComparison.Ordinal);
+        int finish = start < 0 ? -1 : source.IndexOf("function receive(text,", start, StringComparison.Ordinal);
+        int scene = source.LastIndexOf("refresh=jointSheet({", StringComparison.Ordinal);
+        int end = scene < 0 ? -1 : source.IndexOf("})();", scene, StringComparison.Ordinal);
+        if (finish <= start || scene < finish || end <= scene || finish-start+end-scene > 3500) return null;
+        return source.Substring(start, finish-start).TrimEnd()+"\n…\n"+source.Substring(scene,end-scene).TrimEnd();
+    }
+
     private RoomReadResult ReadRoomText(string relativePath, bool markDraftReviewed, string query, bool program)
     {
         if (!ResolveSafePath(relativePath, forWrite: false, out string fullPath, out string normRel, out string error))
@@ -1060,8 +1077,14 @@ internal sealed partial class LilithRoomSandbox
         bool callsPlay = page && OffersLivePlay(text);
         string range = "";
         int length = text.Length;
-        bool script = page && query.Trim() == "script";
-        if (script && text.IndexOf("<script", StringComparison.OrdinalIgnoreCase) is int start && start >= 0)
+        bool turn = page && query == "turn_script";
+        bool script = page && (turn || query.Trim() == "script");
+        if (turn && JointExcerpt(text) is {} excerpt)
+        {
+            range = "共玩中摘出本页的坐标读法和实际落笔处。其余省略，离桌可在 inspect 用 script 再翻。";
+            text = excerpt;
+        }
+        else if (script && text.IndexOf("<script", StringComparison.OrdinalIgnoreCase) is int start && start >= 0)
         {
             int at = Math.Max(start, length - MaxReadTextChars);
             range = $"作品脚本所在的末段，第 {at+1} 到 {length} 字。";
@@ -1481,6 +1504,8 @@ internal sealed partial class LilithRoomSandbox
                     if (!string.Equals(existing.ReportedSha256, commit.Sha256, StringComparison.OrdinalIgnoreCase)
                         || !string.Equals(existing.Sha256, commit.Sha256, StringComparison.OrdinalIgnoreCase))
                     {
+                        if (!string.Equals(existing.Sha256, commit.Sha256, StringComparison.OrdinalIgnoreCase))
+                            existing.TrialViewport = null;
                         existing.Sha256 = commit.Sha256;
                         existing.ReportedSha256 = commit.Sha256;
                         existing.LastModifiedUtc = commit.LastModifiedUtc;

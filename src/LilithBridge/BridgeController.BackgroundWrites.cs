@@ -183,6 +183,7 @@ internal sealed partial class BridgeController
         IReadOnlyList<MemoryTurn>? recallUsed = null;
         BridgeConfig requestConfig = _config;
         var request = BuildNoteSupplementRequest(requestConfig, list => recallUsed = list);
+        long generationAtStart = _conversationGeneration;
         Task.Run(async () =>
         {
             ApiResult result = await _client.SendAsync(
@@ -199,7 +200,17 @@ internal sealed partial class BridgeController
                 _memory.RecordRecall(recallQuery, recallUsed, "note_supplement");
             }
             result.PaperSources = request.Sources;
-            _mainThread.Enqueue(() => OnNoteSupplementResult(result));
+            _mainThread.Enqueue(() =>
+            {
+                // An uncommitted background draft must not bypass a newer conversation.
+                if (generationAtStart != _conversationGeneration)
+                {
+                    _noteSupplementInProgress = false;
+                    _nextNoteSupplementAt = Time.unscaledTime + _config.NoteSupplementCooldownSeconds;
+                    return;
+                }
+                OnNoteSupplementResult(result);
+            });
         });
     }
 

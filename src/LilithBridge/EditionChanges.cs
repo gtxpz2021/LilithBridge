@@ -42,6 +42,14 @@ internal static class EditionChanges
         static string[] Lines(string s) => s.Replace("\r\n","\n").Replace('\r','\n').Split('\n');
         string[] a=Lines(left), b=Lines(right);
         if (a.SequenceEqual(b)) return title+"，只有换行符不同。";
+        // A heading, attribution or opening line can move the entire
+        // original into the middle of a new passage without removing it.
+        if (left.Length > 0 && right.Length > left.Length)
+        {
+            int start = right.IndexOf(left, StringComparison.Ordinal);
+            if (start > 0 && start + left.Length < right.Length)
+                return title + $"，原文完整保留，前面多了「{Quote(right[..start])}」，后面多了「{Quote(right[(start+left.Length)..])}」。";
+        }
         int m=a.Length, n=b.Length;
         if ((long)(m+1)*(n+1)>100000)
             return title+"，这是首尾相同部分之间的差异节选。"+Span(left,right);
@@ -94,7 +102,7 @@ internal static class EditionChanges
         if (a==p && b==p) return "有空行变动。";
         if (a==p) return $"多了「{after}」。";
         if (b==p) return $"少了「{before}」。";
-        return $"删去「{before}」，换上「{after}」。";
+        return $"这处原为「{before}」，现为「{after}」。";
     }
 
     private static string Quote(string s)

@@ -22,6 +22,13 @@ internal sealed partial class MemoryStore
     {
         var previous = _experienceMatchingPreparation.Value;
         if (previous?.IsCurrent == true) return new MentionScope(() => { });
+        return BeginFreshExperienceMatchingPreparation();
+    }
+    // An independent dispatch or result gate cannot inherit the material
+    // decisions made during an outer, possibly reentrant preparation.
+    private IDisposable BeginFreshExperienceMatchingPreparation()
+    {
+        var previous = _experienceMatchingPreparation.Value;
         var current = new ExperienceMatchingPreparation();
         _experienceMatchingPreparation.Value = current;
         return new MentionScope(() =>

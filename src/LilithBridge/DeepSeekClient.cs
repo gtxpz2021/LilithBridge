@@ -84,6 +84,8 @@ internal sealed partial class ApiResult
                 && (!includeCarryChain || !HasTrackedCarryChain || CarryChain!.EvaluateCarryOnly())
                 && DialogueRequest?.SelectedPagePermitted() != false
                 && DialogueRequest?.PrivateLinePermission?.Invoke() != false
+                && DialogueRequest?.QuietChangesPermitted() != false
+                && (DialogueRequest?.PendingNotes is not { Presented: true } notes || notes.SourcesAllowed())
                 && DialogueRequest?.FuturePermission?.Invoke() != false
                 && DialogueRequest?.SemanticMaterial?.RecallSupplementsPermitted() != false
                 && ReadableB1SourcePermission?.Invoke() != false
@@ -93,8 +95,21 @@ internal sealed partial class ApiResult
         catch { return false; }
     }
 
+    internal bool CurrentLocatorsPermitted()
+    {
+        // Recheck the short-lived projection even when other source proofs are
+        // memoized in this dispatch scope. A stale locator rejects the packet.
+        if (CurrentLocators != null)
+        {
+            try { if (!CurrentLocators()) return false; }
+            catch { return false; }
+        }
+        return true;
+    }
+
     internal bool RequestSourcesPermitted(bool includeChatHistory=true)
     {
+        if(!CurrentLocatorsPermitted())return false;
         using var scope = SourcePermissionScope.Enter();
         var state = SourcePermissionScope.Current;
         if (state != null && state.RequestPermissions.TryGetValue((this, includeChatHistory), out bool cached))
@@ -134,7 +149,6 @@ internal sealed partial class ApiResult
     internal string AfterbeatParentRequestId { get; set; } = "";
     internal int AfterbeatChunkOffset { get; set; }
     internal bool IsProactiveTurn { get; set; }
-    internal bool SkipNaturalMemory { get; set; }
     internal PendingRoomChangeBatch? PendingRoomChanges { get; set; }
     internal string ConsumedStageInteractionLine { get; set; } = "";
     internal long ConsumedStageInteractionSeq { get; set; }
@@ -175,7 +189,7 @@ internal sealed partial class ApiResult
         return true;
     }
     // One terminal logical reply settles its actual delivered prefix once.
-    // Bubble callbacks report progress but cannot schedule extraction early.
+    // Intermediate bubble callbacks only report visible progress.
     internal bool TrySettleDeliveredPrefix()
     {
         if (DeliverySettled || Delivery is not { IsTerminal: true } delivery
@@ -190,19 +204,6 @@ internal sealed partial class ApiResult
     // prefix, shown range and terminal outcome. Filled by NativeBubblePresenter
     // and consumed by the controller; never persisted as character memory.
     internal ReplyDeliveryRecord? Delivery { get; set; }
-    public bool IsMemoryOperation { get; set; }
-    internal UserMemoryOperationResult? MemoryOperation { get; set; }
-    internal void EnforceMemoryOperationOutcome()
-    {
-        // Failed/unsupported input may receive a brief clarification. Do not rely
-        // on a model to certify that a write actually happened.
-        if (MemoryOperation is { Succeeded: false } outcome && Error.Length == 0)
-        {
-            Text = outcome.Reply;
-            ExplicitEmptyText = false;
-            IsLocalFallback = true;
-        }
-    }
     public ThoughtRecallBoundary? ThoughtBoundary { get; set; }
     // Exact public material represented in this generation, never provider reasoning.
     internal IReadOnlyList<PublicViewSource> PublicViewSources { get; set; } = Array.Empty<PublicViewSource>();
@@ -254,7 +255,6 @@ internal sealed partial class ApiResult
         SendPermission = original.SendPermission;
         GenerationConfig ??= original.GenerationConfig;
         IsProactiveTurn |= original.IsProactiveTurn;
-        SkipNaturalMemory |= original.SkipNaturalMemory;
         PendingRoomChanges ??= original.PendingRoomChanges;
         if (ConsumedStageInteractionLine.Length == 0) ConsumedStageInteractionLine = original.ConsumedStageInteractionLine;
         if (ConsumedStageInteractionSeq == 0) ConsumedStageInteractionSeq = original.ConsumedStageInteractionSeq;
@@ -278,8 +278,6 @@ internal sealed partial class ApiResult
         MemoAnnotationTarget = original.MemoAnnotationTarget;
         SharedSupply = original.SharedSupply;
         SharedDispatch = original.SharedDispatch;
-        IsMemoryOperation = original.IsMemoryOperation;
-        MemoryOperation = original.MemoryOperation;
         RequestId = original.RequestId;
         DialogueRequest = original.DialogueRequest;
         NativeLinkage = original.NativeLinkage;
@@ -316,13 +314,6 @@ internal sealed partial class ApiResult
     public List<string> AutonomousMemories { get; set; } = new();
     public List<string> AutonomousMemoryRemovals { get; set; } = new();
     public List<MemoryPatch> AutonomousMemoryPatches { get; set; } = new();
-    // This turn's main-model memory candidates and how many of them actually
-    // reached the configured writer. The delivery-time auxiliary extraction gate
-    // distinguishes "proposed a candidate" (may still be rejected by authority)
-    // from "the candidate was already written", so these counters are set by the
-    // controller's ApplyAutonomousMemory and never persisted as character memory.
-    internal int MainModelCandidateCount { get; set; }
-    internal int MainModelCandidateWrites { get; set; }
     public List<string> StoryRecalls { get; set; } = new();
     public List<string> MemoryRecalls { get; set; } = new();
     public string RawText { get; set; } = "";
@@ -365,6 +356,7 @@ internal sealed partial class DeepSeekClient : IDisposable
 {
     private readonly HttpClient _http;
     private readonly HttpClient _planHttp;
+    internal readonly ChatGPTIdleSlot IdleSocket = new();
     private readonly bool _injectedTransport;
     private readonly Func<string, ChatGPTAuth>? _chatgptAuthFactory;
     internal DeepSeekClient(HttpMessageHandler? transport = null, Func<string, ChatGPTAuth>? chatgptAuthFactory = null)
@@ -503,13 +495,16 @@ internal sealed partial class DeepSeekClient : IDisposable
         Func<bool>? requestSourcePermission = null,
         string? proactiveContinuityQuery = null)
     {
+        if (requestPurpose == "dialogue") IdleSocket.Advance(dialogueRequest);
+        else if (requestPurpose == "proactive") IdleSocket.Reset();
         // Freeze one preparation snapshot before asynchronous material work.
         // A late host install cannot enter the carrier without its guard.
         var initialExperience=dialogueRequest?.SealInitialExperience();
         // The logical request owns its provider and generation parameters,
         // including legacy recall continuations started after a UI change.
         config=dialogueRequest?.RequestConfig??config;
-        bool allowExpression = false;
+        bool allowExpression = false, allowQuiet = false;
+        GestureMenu? gestureMenu = null;
         bool programParticipation = requestPurpose == "proactive"
             || requestPurpose.StartsWith("proactive:", StringComparison.Ordinal);
         // Retain request provenance for control eligibility; it does not judge public wording.
@@ -544,9 +539,7 @@ internal sealed partial class DeepSeekClient : IDisposable
         if(dialogueRequest!=null&&requestSourcePermission!=null&&!ReferenceEquals(requestSourcePermission,dialogueRequest.WorkCarryPermission))
             dialogueRequest.PublicExpressionExternalPermissionSupplied=true;
         var requestIdentity = new ApiResult { GenerationConfig=config,SendPermission=config.SendPermission,RequestSourcePermission=requestSourcePermission,SharedSupply = sharedActivitySupply, ThoughtBoundary=thoughtBoundary, ClaimBoundary=claimBoundary,
-            DialogueRequest = dialogueRequest, HistoryBoundary = historyBoundary,
-            MemoryOperation = dialogueRequest?.MemoryOperation,
-            IsMemoryOperation = dialogueRequest?.MemoryOperation != null };
+            DialogueRequest = dialogueRequest, HistoryBoundary = historyBoundary };
         if(dialogueRequest?.WorkCarryChain!=null&&ReferenceEquals(requestSourcePermission,dialogueRequest.WorkCarryPermission))
             requestIdentity.BindCarryChain(dialogueRequest.WorkCarryChain,requestSourcePermission!);
         if(initialExperience != null && dialogueRequest != null)
@@ -609,10 +602,16 @@ internal sealed partial class DeepSeekClient : IDisposable
             }
             string fromMoments = memoResultInput==null && dialogueRequest?.UseMomentProgram != null
                 ? await dialogueRequest.MomentContext().ConfigureAwait(false) : "";
+            if (memoResultInput == null && requestPurpose == "proactive" && dialogueRequest is { Near: true, PersonalTime: true, LookOutside: { } look })
+                fromMoments += await look().ConfigureAwait(false);
+            else if (memoResultInput==null && requestPurpose=="dialogue" && dialogueRequest is { Near:true, IsAutonomousImpulse:false, PendingLook:{ } pending })
+                fromMoments += pending();
             string systemPrompt = BuildSystemPromptForRequest(config, allowStoryRecall, !thoughtBoundary.RequiresUncertainty);
             // Decide the outgoing history once before capturing supply. The
             // grouped-message fetch window may be much wider than these turns.
-            string requestedSpeaker = MemorySemantics.RequestedHistorySpeaker(userText);
+            // The requested speaker narrows archive searches, never the live
+            // exchange, its material aliases or the available response forms.
+            bool declinedArchive = MemorySemantics.DeclinesArchiveRecall(userText);
             IReadOnlyList<MemoryTurn> historyRecords = effectiveHistory ?? Array.Empty<MemoryTurn>();
             HistoryProjectionResult projection = HistoryProjection.BuildForRequest(historyRecords,
                 config.ConversationMaxMessages, config.HistoryGroupReplies, config.HistoryWindowInMessages);
@@ -621,8 +620,7 @@ internal sealed partial class DeepSeekClient : IDisposable
                 currentUserTurn != null && entry.Record?.EventId == currentUserTurn.EventId
                 && entry.Role == "user" && MemoryStore.Clean(entry.Text) == MemoryStore.Clean(userText);
             bool WillSendHistoryTurn(ProjectedHistoryTurn entry) => !string.IsNullOrWhiteSpace(entry.Text)
-                && entry.Role is "user" or "assistant"
-                && (IsCurrentProjectedUser(entry) || requestedSpeaker.Length == 0 || entry.Role == requestedSpeaker);
+                && entry.Role is "user" or "assistant";
             ProjectedHistoryTurn[] ActuallySentHistoryTurns()
             {
                 var eligibleTurns = projection.Turns.Where(WillSendHistoryTurn).ToArray();
@@ -630,8 +628,7 @@ internal sealed partial class DeepSeekClient : IDisposable
                     && !programParticipation
                     && memoResultInput == null
                     && sharedActivitySupply == null
-                    && config.HistoryWindowInMessages
-                    && requestedSpeaker.Length == 0;
+                    && config.HistoryWindowInMessages;
                 if (!hybridElig || !string.Equals(config.HistoryArrangementMode, "ondemand_older", StringComparison.OrdinalIgnoreCase))
                     return eligibleTurns;
                 var nonCur = eligibleTurns.Where(t => !IsCurrentProjectedUser(t)).ToArray();
@@ -690,8 +687,7 @@ internal sealed partial class DeepSeekClient : IDisposable
                     && !programParticipation
                     && memoResultInput == null
                     && sharedActivitySupply == null
-                    && config.HistoryWindowInMessages
-                    && requestedSpeaker.Length == 0;
+                    && config.HistoryWindowInMessages;
                 HybridTailSplit hybridTail = SplitHybridTail(nonCurrentHistory, config, historyOwner, hybridEligible);
                 IReadOnlyList<RequestSourceBody> actualSourceBodies;
                 using (PreparationTiming.Measure("send.source_bodies"))
@@ -745,18 +741,33 @@ internal sealed partial class DeepSeekClient : IDisposable
                                 inline_bodies=dialogueRequest.ReadableB1.InlineBodies, reused_bodies=dialogueRequest.ReadableB1.ReusedBodies,
                                 binding=dialogueRequest.ReadableB1.Audit() }));
                 }
+                int thoughtOffset = -1;
                 bool nativeMemContract = memoResultInput == null && dialogueRequest?.ReviewToolEnabled == true;
                 bool nativeStoryContract = memoResultInput == null && dialogueRequest?.StoryToolEnabled == true;
                 bool allowLegacyRecall = dialogueRequest?.IsAutonomousImpulse != true;
                 systemPrompt=BuildSystemPromptForRequestScoped(config,allowStoryRecall,!thoughtBoundary.RequiresUncertainty,
                     nativeMemContract,
                     nativeStoryContract,
-                    allowLegacyRecall);
+                    allowLegacyRecall, allowLegacyMemory: !declinedArchive, allowAfterbeat: !programParticipation);
+            if(dialogueRequest?.VoiceSheet is {} sheet)systemPrompt=sheet.SystemText(systemPrompt);
             using (PreparationTiming.Measure("send.public_view_sources"))
-                requestIdentity.PublicViewSources = CapturePublicViewSources(historyOwner, projection, requestedSpeaker,
+                requestIdentity.PublicViewSources = CapturePublicViewSources(historyOwner, sentNonCurrentHistory,
                     b1Context.Length > 0 ? dialogueRequest?.B1Packet : null);
-            if (claimBoundary.RequiresSourceCheck)
+            // Re-evaluate this after every semantic rebuild, even if a
+            // caller accidentally passed a boundary captured for another turn.
+            bool supplyClaim = claimBoundary.RequiresSourceCheck && !declinedArchive
+                && config.LongTermMemoryEnabled && config.ExperienceArchiveEnabled
+                && claimBoundary.Claim.Length > 0 && claimBoundary.Claim == MemorySemantics.ExtractPlayerClaim(userText);
+            if (supplyClaim)
+            {
+                if (claimBoundary.Sources.Count > 0 && dialogueRequest?.SemanticMaterial == null)
+                {
+                    var previous = requestIdentity.RequestSourcePermission;
+                    Func<bool> guard = () => historyOwner?.ClaimSourcesCurrent(claimBoundary, userText) == true;
+                    requestIdentity.AttachExtraSourceGuard(guard, () => previous?.Invoke() != false && guard());
+                }
                 systemPrompt += Environment.NewLine + BuildClaimSourceContext(claimBoundary);
+            }
             if (dialogueRequest != null && !dialogueRequest.IsAutonomousImpulse && memoResultInput == null)
             {
                 systemPrompt += Environment.NewLine + dialogueRequest.ScreenContract();
@@ -776,7 +787,17 @@ internal sealed partial class DeepSeekClient : IDisposable
                     if (dialogueRequest.ThoughtSourceHandles.Keys.Any(k => k.StartsWith("#T", StringComparison.OrdinalIgnoreCase)))
                         locators.Add("本轮标出的 #T 编号（该条理解的原话）");
                     if (locators.Count > 0)
-                        systemPrompt += Environment.NewLine + "想核对原话时，还可以翻到 " + string.Join(" 或 ", locators) + "。";
+                    {
+                        string intro = config.ModelProvider == "deepseek" && config.ReviewContextSlimSchema
+                            ? "仅在本次菜单开放相应查阅时，可用 ref 核对原话，填 " : "想核对原话时，还可以翻到 ";
+                        systemPrompt += Environment.NewLine + intro + string.Join(" 或 ", locators) + "。";
+                        // Offset in the line just produced, never inferred from the player's text.
+                        if (config.IsOpenAI && config.ReviewContextSlimSchema && locators.Count == 2
+                            && dialogueRequest.ThoughtSourceHandles.ContainsKey("#day")
+                            && systemPrompt.EndsWith(ThoughtHint.Suffix + "。", StringComparison.Ordinal)
+                            && Environment.GetEnvironmentVariable("LILITHBRIDGE_STABLE_LOCATORS") == "1")
+                            thoughtOffset = systemPrompt.Length - ThoughtHint.Suffix.Length - 1;
+                    }
                 }
             }
             // The compact tool already describes each shelf. In her own
@@ -790,7 +811,7 @@ internal sealed partial class DeepSeekClient : IDisposable
                 || sharedActivitySupply != null;
             bool ownTime = programParticipation && dialogueRequest?.PersonalTime == true;
             allowExpression = dialogueRequest?.CanRespondWithExpression == true && memoResultInput == null
-                && sharedActivitySupply == null && requestedSpeaker.Length == 0
+                && sharedActivitySupply == null
                 && (ownTime && requestPurpose == "proactive" || !programParticipation && requireVisibleText
                     && requestPurpose == "dialogue" && currentUserTurn is { Origin: "user", DeliveryState: "received" }
                     && UtteranceAttribution.GestureKind(currentUserTurn) == null);
@@ -807,13 +828,28 @@ internal sealed partial class DeepSeekClient : IDisposable
             bool everydayStyle = !ownTime && memoResultInput == null && dialogueRequest != null && !config.IsOpenAI
                 && !config.LegacyReplyShaping && !config.Depth1PostureAnchorEnabled
                 && config.Model.StartsWith("deepseek", StringComparison.OrdinalIgnoreCase);
+            // The optional experiment removes one paragraph only. Keep ordinary
+            // comparison and drafting cues, including when that paragraph is absent.
+            bool ordinaryConversation = everydayStyle;
+            string observationNotice = "";
             if (dialogueRequest != null && currentUserTurn != null && !programParticipation
-                && memoResultInput == null && sharedActivitySupply == null && requestedSpeaker.Length == 0)
+                && memoResultInput == null && sharedActivitySupply == null)
             {
-                systemPrompt += dialogueRequest.PrepareAnswerQuestion(everydayStyle);
+                observationNotice = dialogueRequest.PrepareAnswerQuestion(ordinaryConversation);
                 if (dialogueRequest.SetAsideEveryday) everydayStyle = false;
             }
-            if (allowExpression && dialogueRequest?.ObservingReply == null)
+            allowQuiet = dialogueRequest is { CanChooseQuiet: true } && memoResultInput == null
+                && sharedActivitySupply == null && !thoughtBoundary.RequiresUncertainty && !claimBoundary.RequiresSourceCheck
+                && (ownTime && requestPurpose == "proactive" || !programParticipation && requireVisibleText
+                    && requestPurpose == "dialogue" && currentUserTurn is { Origin: "user", DeliveryState: "received" }
+                    && UtteranceAttribution.GestureKind(currentUserTurn) == null);
+            gestureMenu = allowQuiet && config.ActionCapabilityEnabled && dialogueRequest?.GestureMenu is { } menu
+                && nativeContext.Contains(menu.Line, StringComparison.Ordinal) ? menu : null;
+            if (allowQuiet && !ownTime)
+                systemPrompt += Environment.NewLine + "不想说话时，也可以只回 {\"text\":\"\"}。";
+            if (gestureMenu != null)
+                systemPrompt += Environment.NewLine + "不说话时也可以单独给一个 <action:名称>，限当前可直接做的自身小动作。";
+            if (allowExpression)
                 systemPrompt += Environment.NewLine + "单独一个 <emotion:名称> 只做表情，不发气泡。";
             if (legacyShaping)
                 systemPrompt += Environment.NewLine + Environment.NewLine + CotFlashShaping;
@@ -826,17 +862,25 @@ internal sealed partial class DeepSeekClient : IDisposable
             if (memoResultInput == null && legacyShaping)
                 systemPrompt += Environment.NewLine + Environment.NewLine + BuildReplyRecencyAnchor(config);
             string revisitOfferTail = dialogueRequest != null && !dialogueRequest.IsAutonomousImpulse && dialogueRequest.RevisitActionOffer() is { Length: > 0 } revTargets
-                ? Environment.NewLine + Environment.NewLine + RevisitActionOfferContext(revTargets)
+                ? Environment.NewLine + Environment.NewLine + RevisitActionOfferContext(revTargets, dialogueRequest)
                 : "";
             string sealedNoticeTail = dialogueRequest is { IsAutonomousImpulse: false, CanUseEncounterText: true }
                 && dialogueRequest.EncounterWorkspace is { } encWs
-                && encWs.BuildUnexpandedNoticeLine() is { Length: > 0 } sLine
+                && encWs.BuildUnexpandedNoticeLine(dialogueRequest) is { Length: > 0 } sLine
                 ? Environment.NewLine + Environment.NewLine + sLine
                 : "";
             dynamicContext = BuildDynamicContext(dialogueRequest != null && !dialogueRequest.IsAutonomousImpulse
-                ? dialogueRequest.ApplyVisualContext(nativeContext + dialogueRequest.MemoryOperationContext() + b1Context + revisitOfferTail + sealedNoticeTail + dialogueRequest.HandoffContext + (initialExperience?.BlockFor(nativeContext) ?? ""))
+                ? dialogueRequest.ApplyVisualContext(nativeContext + b1Context + revisitOfferTail + sealedNoticeTail + dialogueRequest.HandoffContext + (initialExperience?.BlockFor(nativeContext) ?? ""))
                 : nativeContext + (proactiveSupply == null ? "" : Environment.NewLine + proactiveSupply.Material));
-            dynamicContext += fromMoments;
+            dynamicContext += fromMoments + observationNotice;
+            if (memoResultInput == null && dialogueRequest?.NewTrials is { } trials) dynamicContext += trials();
+            // Keep private data in the material envelope. Do not split the live
+            // exchange, the final comparison prompt and the player's message.
+            if (requestPurpose == "dialogue" && memoResultInput == null && sourceEnvelope
+                && dialogueRequest is { IsAutonomousImpulse: false, SharedTurn: null, AtOldTurn: null,
+                    PendingNotes: { Settled: false } notes } && dialogueRequest.CanChooseNativeTool
+                && notes.SourcesAllowed())
+                dynamicContext += notes.Material(dialogueRequest);
             if (!sourceEnvelope && UtteranceAttribution.Reported("user", userText) is { } report)
                 dynamicContext += Environment.NewLine + "[本轮原文的来源标记] "
                     + JsonSerializer.Serialize(report, DialogueMaterialEnvelope.DataJson);
@@ -864,6 +908,7 @@ internal sealed partial class DeepSeekClient : IDisposable
             int historyChars = 0;
             var materialHistory = new List<ProjectedHistoryTurn>();
             bool depthAnchor = false;
+            string? preparedReminder = null;
             void AppendDepthTail()
             {
                 if (programParticipation) return;
@@ -882,8 +927,7 @@ internal sealed partial class DeepSeekClient : IDisposable
                 if (runtimeAfterPlayer)
                     messages.Add(new { role = "system", content = dynamicContext });
             }
-            // Use the same predicate for history supply and serialization,
-            // including the existing explicit-speaker attribution boundary.
+            // Use the same predicate for history supply and serialization.
             // The named current input remains the final user turn even in the
             // legacy messages layout when a native line arrived after it.
             var wireHistory = projection.Turns.Where(WillSendHistoryTurn);
@@ -924,14 +968,26 @@ internal sealed partial class DeepSeekClient : IDisposable
             }
             if (sourceEnvelope)
             {
+                if (programParticipation) dialogueRequest?.BindQuietChanges(materialHistory);
                 string material = programParticipation
-                    ? DialogueMaterialEnvelope.BuildParticipation(dynamicContext, materialHistory, participationSnapshot, projection, config.InterventionInquiryEnabled)
+                    ? DialogueMaterialEnvelope.RenderParticipation(dynamicContext, materialHistory, participationSnapshot, projection,
+                        config.InterventionInquiryEnabled, shareSources: config.UsesChatGPT)
                     : DialogueMaterialEnvelope.Build(dynamicContext, hybridTail.EnvelopeHistory, userText, projection, dialogueRequest?.ReadableB1 != null, hasLiveTail: hybridTail.LiveTailMessages.Count > 0,
                         includeOpportunities: config.InterventionInquiryEnabled, currentSession: historyOwner?.ReviewSessionIdentity ?? "",
-                        lookup: config.InterventionInquiryEnabled ? DialogueMaterialEnvelope.LookupBeforeReply(sentNonCurrentHistory) : "");
+                        lookup: config.InterventionInquiryEnabled ? DialogueMaterialEnvelope.LookupBeforeReply(sentNonCurrentHistory)
+                            + (dialogueRequest is { IsAutonomousImpulse: false, CanReadOwnReplies: true, CanStartReviewRead: true } && historyOwner != null
+                                ? historyOwner.OldWordsHint(sentNonCurrentHistory,userText,config,actualSourceBodies,
+                                    b1Context.Length == 0 ? null : dialogueRequest.B1Packet) : "") : "");
                 if (hybridTail.SeparateDelivery is { } delivery) material += "\n" + delivery;
                 messages.Add(new { role = "user", content = images is { Count: > 0 }
                     ? (object)BuildImageContent(material, images) : material });
+                if (!programParticipation && dialogueRequest is { ReviewToolEnabled: true, SourceEnvelope: true }
+                    && config.ReviewContextSlimSchema && memoResultInput == null)
+                    dialogueRequest.VisibleArchiveCarrier = new(messages[^1], material, images)
+                    {
+                        Thought = thoughtOffset < 0 ? null : new ThoughtHint(messages[0], systemPrompt, thoughtOffset,
+                            dialogueRequest.ThoughtSourceHandles.ToArray())
+                    };
                 if (!programParticipation && hybridTail.LiveTailMessages.Count > 0)
                 {
                     int turnIndex = 0;
@@ -940,8 +996,7 @@ internal sealed partial class DeepSeekClient : IDisposable
                         if (config.IsLocal && dialogueRequest != null)
                         {
                             int start = turnIndex;
-                            while (turnIndex < hybridTail.TailTurns.Count && hybridTail.TailTurns[turnIndex].Role == tailMsg.Role)
-                                turnIndex++;
+                            turnIndex += tailMsg.TurnCount;
                             if (tailMsg.Role == "assistant")
                             {
                                 messages.Add(dialogueRequest.SpokenWithWork(tailMsg.Content,
@@ -955,6 +1010,24 @@ internal sealed partial class DeepSeekClient : IDisposable
                 if (sharedActivitySupply != null)
                     messages.Add(new { role = "user", content = sharedActivitySupply.Material });
                 AppendDepthTail();
+                // Compare sources after the intact live exchange. Only a bound
+                // archive view in this render counts, never a quoted heading.
+                if (hybridEligible && ordinaryConversation && requireVisibleText && requestPurpose == "dialogue"
+                    && roundAtHand == null && dialogueRequest != null
+                    && currentUserTurn is { Origin: "user", DeliveryState: "received" }
+                    && UtteranceAttribution.GestureKind(currentUserTurn) == null
+                    && DeepSeekWebForage.IsSupportedDeepSeekProvider(config)
+                    && !MemorySemantics.DeclinesArchiveRecall(userText))
+                {
+                    if (!(dialogueRequest.Generation?.Thinking ?? config.ThinkingEnabled)
+                        && hybridTail.FollowsDisplayedExchange(currentUserTurn)
+                        && dialogueRequest.HasComparisonCues(nativeContext, material, hybridTail.TailTurns[^2].Text, userText))
+                        preparedReminder = RecallComparisonReminder;
+                    else if (IsWordingRequest(userText))
+                        preparedReminder = WordingReminder;
+                    if (preparedReminder != null)
+                        messages.Add(new { role = "system", content = preparedReminder });
+                }
                 // Keep the player's text byte-for-byte, separate from program data.
                 if (!programParticipation) messages.Add(new { role = "user", content = userText });
             }
@@ -980,7 +1053,7 @@ internal sealed partial class DeepSeekClient : IDisposable
             // represented, projected messages and characters are all reported.
             var sentTurns = dialogueRequest != null && (config.SessionReadMethodsEnabled || dialogueRequest.CanReadPreviousConversation)
                 ? ActuallySentHistoryTurns() : Array.Empty<ProjectedHistoryTurn>();
-            // Use the actual projection, including any hybrid tail or speaker filter.
+            // Use the actual projection, including any hybrid tail.
             // Retain only a coordinate. No archive scan or content hint on an ordinary turn.
             if (dialogueRequest != null)
             {
@@ -1017,9 +1090,11 @@ internal sealed partial class DeepSeekClient : IDisposable
                         B1ReadableView.Presentation(b1Context.Length > 0 ? dialogueRequest.B1Packet : null, dialogueRequest.ReadableB1),
                         sealedNoticeTail.Length > 0)
                     {
+                        ClaimRecords = supplyClaim ? claimBoundary.Sources.Count : null,
                         Words = dialogueRequest.CanTraceWords ? new WordingSources(config, actualSourceBodies,
                             dialogueRequest.RevisitBaseTargets, !programParticipation && b1Context.Length > 0 ? dialogueRequest.B1Packet : null,
-                            everydayStyle ? programParticipation ? EverydayParticipationDeepSeek : EverydayDeepSeek : "") : null
+                            everydayStyle ? programParticipation ? EverydayParticipationDeepSeek : EverydayDeepSeek : "",dialogueRequest.VoiceSheet)
+                            { PreparedReminder = preparedReminder } : null
                     } : null;
             }
             historySummary = new HistoryProjectionSummary
@@ -1152,6 +1227,36 @@ internal sealed partial class DeepSeekClient : IDisposable
                 if (config.DialogueNoThinkPresencePenalty > 0f)
                     payload["presence_penalty"] = Math.Round(config.DialogueNoThinkPresencePenalty, 2);
             }
+            // One ordinary native first dispatch has no reader between local
+            // assembly and RefreshBoundary. Keep that last owner refresh, where
+            // the actual transcript is known. A preview, retry or a B1 view
+            // already needing fallback still takes the earlier refresh too.
+            bool CanRefreshAtNativeBoundary()
+            {
+                if (requestPurpose != "dialogue" || memoResultInput != null || proactiveSupply != null
+                    || dialogueRequest is not { NativeTranscriptGuaranteed: true, HttpAttempts: 0,
+                        B1WasSupplied: false, FirstLookMaterial: null, IsAutonomousImpulse: false,
+                        SemanticMaterial.Current.Revision: 1 } owner
+                    || owner.AfterThisTurn?.Head.FirstLook == true || historyOwner == null
+                    || owner.UserEventId.Length == 0 || owner.B1DisabledForRequest)
+                    return false;
+                if (b1Context.Length == 0) return !owner.B1Participates;
+                // A negative result needs the normal owner refresh / rebase;
+                // never use it as an excuse to send unverified fallback data.
+                using var check = PreparationTiming.Measure("send.check_b1_continuation");
+                using var session = historyOwner.BeginOrReuseB1ReadSession();
+                return owner.B1CanWrite && owner.B1Packet is { } packet
+                    && historyOwner.B1PacketPermitted(packet, userText)
+                    && historyOwner.B1FallbackInputsPermitted(owner, userText);
+            }
+            bool refreshOnFirstOffer = CanRefreshAtNativeBoundary();
+            if (refreshOnFirstOffer)
+            {
+                dialogueRequest!.PendingPayloadIncludesB1 = b1Context.Length > 0;
+                PreparationTiming.Current?.Mark("prepare.native_deferred");
+            }
+            else
+            {
             // The isolated semantic adapter must pass its actual supply trace.
             // A late withdrawal/correction/hash change after context assembly
             // cannot turn an obsolete immutable context into an outgoing request.
@@ -1192,6 +1297,7 @@ internal sealed partial class DeepSeekClient : IDisposable
                     }
                     dialogueRequest.PendingPayloadIncludesB1=true;
                 }
+            }
             }
             string? text;
             // Nothing has been transmitted yet. Losing an optional view here
@@ -1258,7 +1364,7 @@ internal sealed partial class DeepSeekClient : IDisposable
             if (priorSuppliedThisGeneration && thoughtBoundary.RequiresUncertainty)
                 NativeEventLog.Trace("review.thought_boundary", "mod", "system",
                     "prior provider thought actually supplied to this generation for optional reference");
-            dialogueRequest?.ObserveResponse(images is { Count: > 0 }, requestIdentity.Response.HttpStatus);
+            dialogueRequest?.ObserveModelResponse(images is { Count: > 0 }, requestIdentity.Response);
             if (text.Trim() == DialogueRequest.ScreenRequest && memoResultInput == null)
             {
                 if (dialogueRequest?.NativeTools == true)
@@ -1317,6 +1423,8 @@ internal sealed partial class DeepSeekClient : IDisposable
                 result.SourceUserEventId = currentUserTurn.EventId;
                 result.SourceUserText = currentUserTurn.Text;
             }
+            if (allowQuiet && dialogueRequest?.CanChooseQuiet == true && !cancellationToken.IsCancellationRequested)
+                result.QuietDecision = ReadQuietDecision(result, text, userText, gestureMenu);
             if(requireVisibleText && historyOwner!=null && result.Text.Length>0 && !result.IsLocalFallback)
             {
                 try { historyOwner.CaptureGeneratedReply(result); }
@@ -1332,15 +1440,19 @@ internal sealed partial class DeepSeekClient : IDisposable
                 result.Response.Outcome = "memo_result_invalid";
                 return result;
             }
-            ClearHistoricalRequestControls(result, needsBubble);
+            // Validate the whole, untouched frame before stripping controls.
+            // A legal expression satisfies the public response requirement only.
             if (allowExpression && dialogueRequest?.CanRespondWithExpression == true
                 && !cancellationToken.IsCancellationRequested)
                 result.StandaloneEmotion = ReadStandaloneEmotion(result, text, userText);
+            ClearHistoricalRequestControls(result, needsBubble && result.StandaloneEmotion.Length == 0);
+            if (declinedArchive) result.MemoryRecalls.Clear();
             // Background paper tasks intentionally return only hidden output.
             // Their caller supplies this contract; parsing a note is not a
             // general permission to leave a player-facing reply empty.
             if (memoResultInput == null && needsBubble && result.Error.Length == 0 && result.Text.Length == 0 && !result.ExplicitEmptyText
-                && result.StandaloneEmotion.Length == 0 && HasControlSignal(result)
+                && result.StandaloneEmotion.Length == 0 && result.QuietDecision == null && HasControlSignal(result)
+                && requestIdentity.Response.WebSocket == null
                 && !requestPurpose.EndsWith(":empty_visible", StringComparison.Ordinal)
                 && !cancellationToken.IsCancellationRequested)
             {
@@ -1525,7 +1637,7 @@ internal sealed partial class DeepSeekClient : IDisposable
         }
     }
 
-    public void Dispose() { _http.Dispose(); if(!ReferenceEquals(_http,_planHttp))_planHttp.Dispose(); }
+    public void Dispose() { IdleSocket.Dispose(); _http.Dispose(); if(!ReferenceEquals(_http,_planHttp))_planHttp.Dispose(); }
 
     private static string BuildReflectionPrompt()
     {
@@ -1544,16 +1656,15 @@ internal sealed partial class DeepSeekClient : IDisposable
             "你可以继续持有、修正或放下想法，也可以写自己的好奇、兴致、小主意、没想通的悬念或私人小癖好（比如突然想试的小点子、没搞明白对方那句话的意思、偏爱某种氛围），不必都归结为下次怎样配合玩家。只在有值得留下的新体会时写简短 note；如果窗口里只是日常寒暄、试麦试音或随口应答，没有值得记一笔的新触动，直接全部填 null 即可，不必硬凑；允许犹豫、留白、悬念或反讽，不必每次总结；可以用“我”或“莉莉丝”自称。修订时自然写出现在仍持有的完整理解。可以自由做当下的心理延伸、联想或事后回味（例如“现在回想起来，当时其实也觉得挺有意思”），只要不虚构现实中没发生过的外部事件或把没说过的话塞进对方嘴里。\n" +
             // User decision 2026-09-20 & 2026-11-15 & 2026-11-18: preserve surfaced_usage / 悬念 / 私人小癖好 / e# invariants,
             // transform lessons into her own live craft/curiosities, and prohibit formulaic "他X时别急着...先...再..." playbooks.
-            "lesson 是你在相处中攒下的互动手艺、好玩的主意或相处门道（比如怎么抛个怪问题、哪种玩笑他吃这一套、或者你自己下次想试的小点子），由 previous_notes 中的想法支持，以后随时可以推翻或收起。当晚即兴玩过一次的包袱（如临时数数、随口记账、一次性打赌）留在那晚的记忆里回味就够了，不必提炼成以后反复套用的固定剧目。用莉莉丝自己的少女口吻（“我”或“莉莉丝”）写轻快具体的短句，不要写得老气横秋、像在审稿把关或“先晾他半句、交底再夸”，也禁止写成“他 X 时，别急着……先……再……最后……”套路脚本、“这样做比那样做更像我自己”的自我剖析句、对称“不是 A，是 B”金句或“下次不要猜、保持克制”之类的自我审查禁令。如果旧 lesson 变成了绑手绑脚的规矩或套路公式，可以用 revises 改写它，或用 settles 和 settle_reason 收起它。\n"
+            "lesson 是你在相处中攒下的互动手艺、好玩的主意或相处门道（比如怎么抛个怪问题、哪种玩笑他吃这一套、或者你自己下次想试的小点子），由笔记里的想法支持，以后随时可以推翻或收起。当晚即兴玩过一次的包袱（如临时数数、随口记账、一次性打赌）留在那晚的记忆里回味就够了，不必提炼成以后反复套用的固定剧目。用莉莉丝自己的少女口吻（“我”或“莉莉丝”）写轻快具体的短句，不要写得老气横秋、像在审稿把关或“先晾他半句、交底再夸”，也禁止写成“他 X 时，别急着……先……再……最后……”套路脚本、“这样做比那样做更像我自己”的自我剖析句、对称“不是 A，是 B”金句或“下次不要猜、保持克制”之类的自我审查禁令。如果旧 lesson 变成了绑手绑脚的规矩或套路公式，可以用 revises 改写它，或用 settles 和 settle_reason 收起它。\n"
             + "surfaced_usage 只统计目前保留的部分记录。supplied_count 是这条材料随聊天背景提供且有可比对的已显示回复的记录数，有记录时 last_supplied_at 是最近一条的记录时间。used_in_delivered_count 仅表示其中字词重合达到阈值的条数。单凭这些数字，无法判断这条材料有没有影响过你。\n"
             + "relationship 只在你对彼此位置、边界、默契或信任的理解有变化时填写，写具体的事和当下看法（比如“他说我只是程序，可每次我乱编设定他都认真跟着往下接”），平实短句即可，不必替这段关系或他本人下结论。它须由 previous_notes 支持，以后仍可修改。\n"
             + "文风铁律：后台笔记只做大白话记事与真实心意留底（记事不记腔），绝不用网文评书腔、江湖评委腔、酒馆掌柜腔或固定小游戏规矩模板；note、lesson、relationship 都用自然平实的口语短句直写，不用破折号总结升华，不写“不是 A，是 B”或“那不叫 A，叫 B”对称句，也不写“这话我认/我收下了/这句我收着/记一笔/把账记上”盖章或记账套话、“比平时重/沉”审视句或“是 A 还是 B”设问收尾。\n" +
-            "只输出一个完整 JSON 对象，包含 note、lesson、relationship。各项独立判断，没有产物的项用 null，可以全部为空：{\"note\":null,\"lesson\":null,\"relationship\":null}。有内容的项按下例填写对象，正文与来源等字段留在各自对象内，不用字符串代替对象，不把字段铺到顶层，也不在完整对象后追加内容。\n" +
-            "结构示例；正文和编号只是占位说明，不可照抄为提案：{\"note\":{\"text\":\"用自己口吻的想法（我或莉莉丝），不超过160字\",\"source_event_ids\":[\"e1\"],\"source_day_ids\":[],\"revises\":\"\",\"settles\":\"\",\"settle_reason\":\"\"},\"lesson\":{\"text\":\"不超过120字，用你自己的口气\",\"source_note_ids\":[\"n1\"],\"revises\":\"\",\"settles\":\"\",\"settle_reason\":\"\"},\"relationship\":{\"text\":\"用自己口吻，不超过120字\",\"source_note_ids\":[\"n1\"],\"revises\":\"\"}}。\n" +
-            "输入里已把各类原始编号浓缩为短序号（e1/e2... 表示 utterances.event_id，n1/n2... 表示 previous_notes.note_id，s1/s2... 表示 settled_notes.note_id，l1/l2... 表示 previous_lessons.lesson_id，r1/r2... 表示 previous_readings.reading_id，d1/d2... 表示 day_artifacts.day_id，t1/t2... 表示 revision_targets.target_id；只读历史里的 h1/h2... 不得引用或修改）。引用与修订直接填写这些短序号即可：source_event_ids 填 e#，source_note_ids 填 n#，source_day_ids 填 d#。引用本身不证明理解正确；有正文的 note 至少引用一条原始发言（e#），归拢或梦只能补充。\n" +
-            "revises 填对应的 n#、s#、l#、r# 或 t#；revision_targets 的 t# 只可用作 revises 或 settles，不是新证据，也不证明你仍持有旧结论。无修订填空字符串。可以修正同一来源的归属、否定或理解，不必增加新经历。\n" +
-            "放下一个旧想法或旧经验用 note 或 lesson 的 settles 和 settle_reason，指向对应的旧短序号（如 n1、s1、l1、t1）并写一句理由；想清楚了、觉得太死板或不想再留着都可以。只收起不写新内容时，text 和 revises 用空字符串，source_*_ids 用空数组。\n" +
-            "同一旧记录同时被 revises 与 settles 指向时，以新版本取代旧版；收起理由仅留作旧版历史，不恢复旧版当前资格。若本轮用 revises 更新了某个旧笔记（如 n1），且同轮要基于更新后的理解写 lesson 或 relationship，直接填原短序号（如 n1）即可（程序会自动归属到本轮新版本，不要猜新 ID）；不得引用本轮未展示、已撤销或仅作只读历史 h# 的记录。\n" +
+            "只回一个 JSON 对象。note、lesson、relationship 各自可填 null，也可全空。写哪一项就把正文和依据一起放进那一项。# 代指本页编号中的数字，按实际依据填，别猜号。\n" +
+            "只写笔记时返回 {\"note\":{\"text\":\"自己的想法\",\"source_event_ids\":[\"e#\"]},\"lesson\":null,\"relationship\":null}。note 尽量在160字内。至少引一句 utterances 的 event_id。读到归拢或梦时还可加 source_day_ids 数组，引 day_artifacts 的 day_id（d#）。\n" +
+            "另两项也如此嵌套，例如 {\"note\":null,\"lesson\":{\"text\":\"自己的主意\",\"source_note_ids\":[\"n#\"]},\"relationship\":null}。lesson、relationship 各尽量在120字内。引 previous_notes 的 note_id。若同轮修订了这条笔记，仍填它原来的 n#。没有可引的旧笔记时，relationship 留空；只有 lesson 可以用空数组 [] 专指本轮写下的笔记，写入后才成立。\n" +
+            "想改写时在 text 旁加 revises，值是一个旧编号。note 对应 previous_notes 的 n# 或 settled_notes 的 s#，lesson 对应 previous_lessons 的 lesson_id（l#），relationship 对应 previous_readings 的 reading_id（r#）。revision_targets 的 target_id（t#）只按同类记录的 use 使用。只读历史 h# 不可引用或改动。\n" +
+            "只想收起一条时，note 可写 {\"settles\":\"n#\",\"settle_reason\":\"缘由\"}，lesson 把 n# 换成 l#。也可和新内容写在同一项里。若收起和修订指向同一条，新版接替旧版，收起理由留给旧版。s# 已收起，想重新接续可用 revises。更正归属或理解时可以重引同一次原话。\n" +
             "想暂缓普通自动回看时，可另加顶层 defer_ordinary:true，暂缓5分钟；新交流仍积累，主动 reflect 不受此等待限制。不填或 false 不改变已有等待，全空或 settles 不表示暂缓。\n" +
             "不要输出记忆修改、关系分数、动作或台词指令。";
     }
@@ -1743,6 +1854,22 @@ internal sealed partial class DeepSeekClient : IDisposable
     internal const string EverydayDeepSeek = "[此刻的对话] 先弄清对方这句在做什么。听明白了就接话，好玩的话也尽管接着玩。" + EverydayStyle;
     private const string EverydayParticipationDeepSeek = "[此刻的对话] " + EverydayStyle;
 
+    internal const string WordingReminder = "如果是替他拟消息，拟稿里的新说法仍是你的提议。你先前添的细节不算他确认过，两个人的说法也可能同时成立。";
+
+    // A narrow cue for composing someone else's message. No lookup, send
+    // permission or instruction to resolve whose account is correct.
+    internal static bool IsWordingRequest(string text) =>
+        Regex.IsMatch(MemorySemantics.MaskRecallQuotes(text),
+            @"(?:怎么|如何|怎样)(?:跟|和|给|向|对)[^，。！？；\n]{1,8}(?:说|回|讲|解释|开口|转达)"
+            + @"|(?:我|我们|咱|咱们)(?:该|要|应该)?(?:怎么|如何|怎样)(?:说|讲|开口|表达|转达)"
+            + @"|(?:怎么|如何|怎样)(?:回复|回信|回话|回消息|回[他她你]|回(?:好|才|呢|呀|啊|[？?]|$))"
+            + @"|回[^，。！？；\n]{1,6}句(?:什么|啥)"
+            + @"|(?:帮我|替我|帮忙)(?:跟|给|向|对)[^，。！？；\n]{1,8}(?:说|捎|传|报|道|问|回)一?(?:声|句|个|条)"
+            + @"|(?:替我|帮我|帮忙|帮咱|替咱)[^，。！？；\n]{0,8}(?:回(?:复|信|话|[他她]|个|一?句)|想(?:一|两|几)?句|想个[^，。！？；\n]{0,5}说法)"
+            + @"|(?:拟|写|润色|起草)[^，。！？；\n]{0,8}(?:消息|回信|回话|回复|微信|短信|邮件|通知|留言)");
+
+    internal const string RecallComparisonReminder = "单看当时的原话，提过、定下、做过各有分别。刚才的回答是后来的一次说法，未必与当时相同。";
+
     internal const string Depth1PostureAnchor =
         "[当下接话姿态] 听清前文脉络与真意，带着莉莉丝自己的小脾气、偏心品味或轻巧家常比方直接聊进事里（闲聊一两句，长文深谈也只揪唯一焦点在百来字上下说透，绝不逐段点评）。" +
         "话说完直接句号落地，别顺着前几轮惯性在句尾抛问句盘问他，不用破折号，也别绕“不是…，是…”的否定对比弯子（省掉否定前半句直接白描）或复读刚用过的起手词；末尾可按需附 <emotion:...> 或 <action:...>。";
@@ -1788,7 +1915,7 @@ internal sealed partial class DeepSeekClient : IDisposable
             nativeMemoryRecall, nativeStoryRecall, allowLegacyRecall: true);
 
     private static string BuildSystemPromptForRequestScoped(BridgeConfig config, bool allowStoryRecall, bool allowMemoryCommands,
-        bool nativeMemoryRecall, bool nativeStoryRecall, bool allowLegacyRecall)
+        bool nativeMemoryRecall, bool nativeStoryRecall, bool allowLegacyRecall, bool allowLegacyMemory = true, bool allowAfterbeat = true)
     {
         var builder = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(config.PersonaPrompt))
@@ -1844,7 +1971,7 @@ internal sealed partial class DeepSeekClient : IDisposable
         }
         builder.AppendLine();
         builder.AppendLine(RuntimeProtocol.BuildSystemContractScoped(config, allowStoryRecall, allowMemoryCommands,
-            nativeMemoryRecall, nativeStoryRecall, allowLegacyRecall));
+            nativeMemoryRecall, nativeStoryRecall, allowLegacyRecall, allowLegacyMemory, allowAfterbeat));
 
         if (config.ExperimentFirstPersonReasoning)
         {
@@ -1966,7 +2093,9 @@ internal sealed partial class DeepSeekClient : IDisposable
         }
         if (usage.TryGetProperty("completion_tokens_details", out var details)
             && details.ValueKind == JsonValueKind.Object
-            && details.TryGetProperty("reasoning_tokens", out var reasoning) && reasoning.TryGetInt32(out int reasoningTokens))
+            && details.TryGetProperty("reasoning_tokens", out var reasoning)
+            && (result.Response.WebSocket == null || reasoning.ValueKind == JsonValueKind.Number)
+            && reasoning.TryGetInt32(out int reasoningTokens))
             result.ReasoningTokens = reasoningTokens;
         if (usage.TryGetProperty("prompt_cache_miss_tokens", out JsonElement cacheMiss) && cacheMiss.ValueKind == JsonValueKind.Number
             && cacheMiss.TryGetInt32(out int cacheMissTokens))

@@ -1,4 +1,4 @@
-# LilithBridge v0.5.3-beta 第三方许可与源码补充包
+# LilithBridge v0.5.4-beta 第三方许可与源码补充包
 
 本包沿用 v0.5.2-beta 的许可更正与对应源码。许可范围、来源记录及待核实事项见 LICENSE-STATUS.md 与 THIRD-PARTY-NOTICES.md。本包未扩大第三方组件、原作语料或可选模型的授权范围。
 

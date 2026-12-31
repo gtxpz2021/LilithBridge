@@ -21,6 +21,20 @@ internal sealed partial class MemoryStore
         internal IReadOnlyList<MemoryTurn> Turns { get; }
         internal IReadOnlyList<MemoryTurn> NativeHistoryTurns { get; }
         internal bool HasAmbiguousEventIds { get; private set; }
+        // Invalidated with this exact archive view. No live overlay, query,
+        // mention/native policy, resolution or permission state is retained.
+        private Dictionary<string, MemoryTurn>? _detachedB1;
+        internal Dictionary<string, MemoryTurn> DetachedB1Archive
+        {
+            get
+            {
+                if (_detachedB1 != null) return _detachedB1;
+                var map = new Dictionary<string, MemoryTurn>(Turns.Count, StringComparer.Ordinal);
+                foreach (var t in Turns)
+                    if (t.EventId.Length > 0) map[B1Kind(t) + ":" + t.EventId] = t.Copy();
+                return _detachedB1 = map;
+            }
+        }
         private readonly Dictionary<string, MemoryTurn?> _byId = new(StringComparer.Ordinal);
         private readonly Dictionary<MemoryTurn, string> _rawFingerprints;
         private readonly Dictionary<string, List<CachedLogicalUnit>> _retainedUnits;
@@ -225,7 +239,7 @@ internal sealed partial class MemoryStore
         {
             var archive = GetExperienceValidationView();
             var denied = SuppressedExperienceIds();
-            return archive.LogicalCatalog(t => !denied.Contains(t.EventId)
+            return archive.LogicalCatalog(t => !denied.Contains(t.EventId) && !IsLocalManagementInput(t)
                 && (!dialogueOnly || t.Role is "user" or "assistant" && t.DeliveryState is "received" or "delivered")
                 && (!scoped || IsMentionAllowed(t) && IsNativeSupplyAllowed(t)), scoped, dialogueOnly);
         }
@@ -241,7 +255,7 @@ internal sealed partial class MemoryStore
             // without imposing the message reader's delivery-state filter.
             // Re-evaluate all live visibility on every read, including a session
             // change; only detached structure and pure text tokens are reused.
-            return archive.ReviewCatalog(t => !denied.Contains(t.EventId)
+            return archive.ReviewCatalog(t => !denied.Contains(t.EventId) && !IsLocalManagementInput(t)
                 && t.SessionId == _sessionId && t.Role is "user" or "assistant"
                 && t.EventId.Length > 0 && IsMentionAllowed(t) && IsNativeSupplyAllowed(t));
         }

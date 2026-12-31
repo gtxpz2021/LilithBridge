@@ -10,7 +10,7 @@ LilithBridge作者有权许可的自有源码、工具与文档采用根目录MI
 
 Mono.Cecil 0.11.4保留MIT全文。普通单EXE另内嵌Python、固定BepInEx、25个小wheel与10个小模型文件；thin更新ZIP内嵌Python与Mono加载链。第三方均保留各自许可，不归项目MIT。游戏本体和旧版生成interop不分发。
 
-## v0.5.3-beta Mono 加载链的许可状态
+## v0.5.4-beta Mono 加载链的许可状态
 
 **已补齐（2026-12-16）**，逐文件映射见 `THIRD-PARTY-SOURCES/MonoLoader/README.md`：
 
@@ -28,4 +28,4 @@ Mono.Cecil 0.11.4保留MIT全文。普通单EXE另内嵌Python、固定BepInEx�
 - **可选语音包与模型权重**：SenseVoice、Qwen3-TTS、FlashSR、audiocpp_server、BGE 与各 wheel 有自己的许可/模型条款；本仓库 MIT 不覆盖，本轮未逐项完成法务核对。
 - 安装器与发行包未签名；以上未决事项不因"已验证可用"而视为许可已清。
 
-> 更正：此前 `v0.5.2-beta` 文档曾把 BepInEx 5.4.23.6 写成 “LGPL2.1-or-later”，并把 BepInEx 5 与旧 BepInEx 6 混在一起。现更正为：**BepInEx 5.4.23.6 = MIT；Doorstop 4.6.0 = LGPL-2.1；旧 BepInEx 6 = LGPL-2.1**。v0.5.2-beta 已发布的 Setup/thin/source 资产未重打包（内嵌文档是构建时快照）；Release 另附 [许可与源码补充包 `LilithBridge-Licenses-0.5.2-beta.zip`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.2-beta/LilithBridge-Licenses-0.5.2-beta.zip)，本版随附更新后的许可与源码补充包 LilithBridge-Licenses-0.5.3-beta.zip。
+> 更正：此前 `v0.5.2-beta` 文档曾把 BepInEx 5.4.23.6 写成 “LGPL2.1-or-later”，并把 BepInEx 5 与旧 BepInEx 6 混在一起。现更正为：**BepInEx 5.4.23.6 = MIT；Doorstop 4.6.0 = LGPL-2.1；旧 BepInEx 6 = LGPL-2.1**。v0.5.2-beta 已发布的 Setup/thin/source 资产未重打包（内嵌文档是构建时快照）；Release 另附 [许可与源码补充包 `LilithBridge-Licenses-0.5.2-beta.zip`](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.2-beta/LilithBridge-Licenses-0.5.2-beta.zip)，本版随附更新后的许可与源码补充包 LilithBridge-Licenses-0.5.4-beta.zip。

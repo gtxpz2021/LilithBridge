@@ -14,10 +14,11 @@ internal static class DialogueProviderOptions
         : c.IsOpenAI ? c.OpenAIReasoningEffort
         : c.DialogueAutoThinkingEnabled ? "auto" : DialogueGeneration.Normalize(c.DialogueThinkingMode);
     internal static string[] Efforts(BridgeConfig c) => c.IsLocal ? new[] { "off", "low" }
-        : c.IsOpenAI ? OpenAIProtocol.Efforts(c.OpenAIModel)
+        : c.IsOpenAI ? OpenAIProtocol.Efforts(c.OpenAIModel, c.UsesChatGPT)
         : new[] { "off", "low", "high", "auto" };
     internal static string EffortLabel(BridgeConfig c, string value) => c.IsLocal
-        ? (value == "low" ? "开启" : "关闭") : Label(value);
+        ? (value == "low" ? "开启" : "关闭")
+        : c.UsesChatGPT && value == "api_default" ? "默认" : Label(value);
     internal static string Label(string value) => value switch
     {
         "off" or "none" => "关闭", "low" => "低", "medium" => "中", "high" => "高",

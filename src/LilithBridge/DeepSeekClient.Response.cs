@@ -15,6 +15,7 @@ namespace LilithBridge;
 // Request-scoped transport evidence, owned by DeepSeekClient; never stored as memory.
 internal sealed class ApiResponseDiagnostic
 {
+    internal DeliveryTailTiming? Tail;
     public string Provider { get; set; } = "deepseek";
     public string AuthenticationMode { get; set; } = "";
     public string RequestedModel { get; set; } = "";
@@ -62,6 +63,10 @@ internal sealed class ApiResponseDiagnostic
     public bool HeadersReceived { get; set; }
     public bool BodyComplete { get; set; }
     public bool UsageReceived { get; set; }
+    internal object? OpenAICache { get; set; }
+    internal ChatGPTPreparation? Preparation { get; set; }
+    internal string? TurnRoute;
+    internal SocketPacket? WebSocket;
     // Per-attempt observations: false also covers absent/null/non-integer fields.
     // Legacy integer counters remain unchanged for existing aggregate consumers.
     public bool CacheHitTokensReported { get; set; }
@@ -90,18 +95,28 @@ internal sealed partial class DeepSeekClient
         CancellationToken budgetToken, string requestUrl, string apiKey, int timeoutSeconds,
         IReadOnlyList<string>? runtimeBlocks = null, IReadOnlyList<MemoryTurn>? history = null,
         HistoryProjectionSummary? historyProjection = null,ReviewSourceSnapshot? reviewSources = null,
-        FinalOutboundTicket? outboundObservation = null)
+        FinalOutboundTicket? outboundObservation = null, long? synchronousPreflight = null)
     {
         ApiResponseDiagnostic diagnostic = envelope.Response;
+        var frame = diagnostic.WebSocket;
+        ChatGPTTurnSocket? socket = null;
+        Task? frameSend = null;
         diagnostic.RequestedModel = model;
         diagnostic.AttemptStartedUtc = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
+        var timing = diagnostic.Preparation = config.UsesChatGPT && config.TraceEnabled
+            ? new ChatGPTPreparation(stopwatch) : null;
         if (config.ResponseObservationEnabled && kind == "main" && envelope.DialogueRequest != null)
             diagnostic.ObservationOutcome = "no_complete_response";
         try
         {
             if (!envelope.SelectionCurrent()) return RejectCompletion(envelope, "selection_changed", "Creator selection snapshot changed; response or request is stale");
-            if(!envelope.RequestSourcesPermitted())return RejectCompletion(envelope,"recall_source_changed","补充资料已撤回或变更，本轮未继续发送");
+            // No await, account lookup, upload or provider call since the
+            // wire preflight. Locators still expire independently. DispatchCore
+            // always runs a fresh full source check after the last boundary.
+            bool preflightCurrent = synchronousPreflight == SourcePermissionScope.MutationGeneration;
+            if (!(preflightCurrent ? envelope.CurrentLocatorsPermitted() : envelope.RequestSourcesPermitted()))
+                return RejectCompletion(envelope,"recall_source_changed","补充资料已撤回或变更，本轮未继续发送");
             if(config.SendPermission is {Allowed:false} permission)
                 return RejectCompletion(envelope,"authorization_revoked",RequestSendPermissions.Notice(permission.Reason));
             LocalInference.Engine? local=null;
@@ -124,15 +139,53 @@ internal sealed partial class DeepSeekClient
             else if(config.UsesChatGPT)
             {
                 if(requestUrl != OpenAISettings.ResponsesUrl) throw new InvalidOperationException("Unexpected OAuth resource");
+                timing?.Next(ChatGPTPreparation.Part.Account);
                 using var auth = _chatgptAuthFactory?.Invoke(config.DataDirectory) ?? new ChatGPTAuth(config.DataDirectory);
-                apiKey = await auth.TokenForModelAsync(config.ChatGPTBinding, model, budgetToken).ConfigureAwait(false);
+                apiKey = await auth.TokenForModelAsync(config.ChatGPTBinding, model, budgetToken, timing).ConfigureAwait(false);
+                timing?.Next(ChatGPTPreparation.Part.Request);
                 if(config.SendPermission is {Allowed:false} changed)
                     return RejectCompletion(envelope,"authorization_revoked",RequestSendPermissions.Notice(changed.Reason));
             }
-            using var request = new HttpRequestMessage(HttpMethod.Post, requestUrl);
-            if(local==null)request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
             diagnostic.TimeoutSeconds=timeoutSeconds;
+            if (frame != null)
+            {
+                if (kind != "main" || !config.UsesChatGPT || envelope.PlanTurn is not { } turn)
+                    return RejectCompletion(envelope, "ws_owner_missing", "本轮连接归属不明确，未发送。");
+                turn.Check(envelope);
+                budgetToken.ThrowIfCancellationRequested();
+                socket = turn.Socket(apiKey, frame);
+                // Auth and upgrade happen before ANY source/selection lock.
+                // A later packet only revalidates the already-open connection.
+                long before = stopwatch.ElapsedMilliseconds;
+                if (frame.Physical == 1)
+                {
+                    envelope.DialogueRequest!.WaitStatus.ReportStream("connecting", 0);
+                    timing?.Next(ChatGPTPreparation.Part.Handshake, before);
+                }
+                try
+                {
+                    await socket.ConnectAsync(apiKey, config.ChatGPTBinding, budgetToken).ConfigureAwait(false);
+                    frame.Ready = true;
+                }
+                finally
+                {
+                    if (frame.Physical == 1)
+                    {
+                        long after = stopwatch.ElapsedMilliseconds;
+                        frame.HandshakeMs = after - before;
+                        timing?.Next(ChatGPTPreparation.Part.Request, after);
+                    }
+                }
+                turn.Check(envelope);
+                if (!envelope.SelectionCurrent() || !envelope.RequestSourcesPermitted())
+                    return RejectCompletion(envelope, "recall_source_changed", "资料来源已变更，本轮未继续发送。");
+            }
+            using var request = frame == null ? new HttpRequestMessage(HttpMethod.Post, requestUrl) : null;
+            if (request != null)
+            {
+                if(local==null)request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+                request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+            }
             budgetToken.ThrowIfCancellationRequested();
             if (kind == "main" && envelope.MemoResultInput?.Permitted(envelope.MemoResultSources) == false)
                 return RejectCompletion(envelope, "source_permission_changed", "Undelivered memo draft source permission changed before send");
@@ -147,40 +200,92 @@ internal sealed partial class DeepSeekClient
             using(PreparationTiming.Measure("diagnostic.prompt_dump"))
                 if(!config.IsOpenAI && !config.SessionReadMethodsEnabled) PromptDumpSink.Write(config, kind, json, runtimeBlocks, purpose, envelope.RequestId,
                     diagnostic.AttemptId, historyProjection, envelope.HistoryBoundary);
-            Task<HttpResponseMessage> DispatchCore()
+            Task<HttpResponseMessage>? DispatchCore()
             {
                 if(!envelope.RequestSourcesPermitted(includeChatHistory:false))throw new SemanticMaterialException("recall_source_changed");
                 if(config.SendPermission is {Allowed:false})throw new OperationCanceledException(budgetToken);
                 if (kind == "main" && envelope.MemoResultInput?.Permitted(envelope.MemoResultSources) == false)
                     throw new SemanticMaterialException("source_permission_changed");
+                void MarkSent(long marker)
+                {
+                    if (frame == null) diagnostic.HttpSendStartedMs = marker;
+                    else
+                    {
+                        frame.SendStartedMs = marker;
+                        diagnostic.Outcome = "started";
+                        diagnostic.Phase = "ws_sending";
+                        FinalOutboundObservation.DispatchStarted(outboundObservation, json);
+                    }
+                    if (kind == "main") envelope.DialogueRequest?.ObserveFirstSend(envelope, purpose, marker);
+                    timing?.Next(ChatGPTPreparation.Part.Sent, marker);
+                    envelope.ReflectionSend?.Entered();
+                    if(kind=="main"&&envelope.DialogueRequest is { } materialOwner)
+                    {
+                        diagnostic.Conditions = materialOwner.AtAnswerDispatch(envelope, purpose, json);
+                        materialOwner.CommitReflectionPurposeInput();
+                        BindDispatchedReflectionExpressionBasis(materialOwner,envelope);
+                        if(materialOwner.PendingPayloadIncludesB1)materialOwner.MarkB1Supplied();
+                        materialOwner.SemanticMaterial?.ObserveHttp(diagnostic.AttemptId,"started");
+                    }
+                    PreparationTiming.Current?.Mark(frame == null ? "http.dispatch" : "ws.dispatch");
+                    if(kind=="main")envelope.DialogueRequest?.WaitStatus.WaitingForReply();
+                    if(config.IsOpenAI&&kind=="main")envelope.DialogueRequest?.WaitStatus.ReportStream(frame == null ? "connecting" : "waiting",0);
+                    if(local!=null && kind=="main" && envelope.DialogueRequest is { } active)
+                        active.WaitStatus.ReportStream(active.HttpAttempts>1 ? "local_continue" : "local_reply",0);
+                    if (frame == null) FinalOutboundObservation.DispatchStarted(outboundObservation,json);
+                    if(kind=="main")envelope.DialogueRequest?.ObserveB1ReadIndexDispatch(json,diagnostic.AttemptId);
+                    if(kind=="main")envelope.DialogueRequest?.ObserveWorkReferencePositionDispatch(json);
+                    VisitDiagnostics.Attempt("dispatch",envelope,diagnostic,kind,stopwatch.ElapsedMilliseconds);
+                }
+                if (socket != null)
+                {
+                    // All the existing dispatch owners are held here. Start
+                    // the actual send synchronously; never await under them.
+                    envelope.PlanTurn!.Check(envelope);
+                    budgetToken.ThrowIfCancellationRequested();
+                    int prior = socket.Attempts;
+                    if (prior != frame!.Physical - 1)
+                        throw new OpenAIProtocolException("ws_packet_order", "ChatGPT 连接的请求顺序不符，本包未发送。");
+                    long marker = stopwatch.ElapsedMilliseconds;
+                    try { frameSend = socket.SendAsync(json, budgetToken); }
+                    finally
+                    {
+                        // SendAsync executes its idle guard synchronously, before initiating the write.
+                        frame.IdleAtWriteMs = socket.LastIdleCheckMs;
+                        frame.AgeAtWriteMs = socket.LastAgeCheckMs;
+                        if (frame.IdleAtWriteMs != null && frame.AgeAtWriteMs >= socket.BorrowBeforeMs)
+                            frame.IdleReason = frame.AgeAtWriteMs >= ChatGPTIdleSlot.LifetimeMs ? "expired" : "budget";
+                        if (socket.Attempts > prior) MarkSent(marker);
+                    }
+                    if (frame.SendStartedMs == null)
+                    {
+                        // A synchronous failure before the first write is recorded on
+                        // the returned task. Never wait on a socket under this lock.
+                        budgetToken.ThrowIfCancellationRequested();
+                        if (frameSend?.Exception?.InnerException is OpenAIProtocolException failure) throw failure;
+                        throw new OpenAIProtocolException("ws_not_started", "ChatGPT 连接未能开始写入，本包未发送。");
+                    }
+                    return null; // No HTTP request, response or synthetic status.
+                }
+                budgetToken.ThrowIfCancellationRequested();
                 diagnostic.Outcome = "started";
                 diagnostic.Phase = "sending_headers";
                 if(kind!="review" && !(kind=="reflection" && envelope.ReflectionDispatch!=null)
-                    &&envelope.DialogueRequest?.HasChatHistorySupply!=true)TraceCompletion("model.request", model, kind, purpose, envelope);
-                diagnostic.HttpSendStartedMs = stopwatch.ElapsedMilliseconds;
-                envelope.ReflectionSend?.Entered();
-                if(kind=="main"&&envelope.DialogueRequest is { } materialOwner)
+                    &&envelope.DialogueRequest?.HasChatHistorySupply!=true)
                 {
-                    diagnostic.Conditions = materialOwner.AtAnswerDispatch(envelope, purpose, json);
-                    materialOwner.CommitReflectionPurposeInput();
-                    BindDispatchedReflectionExpressionBasis(materialOwner,envelope);
-                    if(materialOwner.PendingPayloadIncludesB1)materialOwner.MarkB1Supplied();
-                    materialOwner.SemanticMaterial?.ObserveHttp(diagnostic.AttemptId,"started");
+                    timing?.Next(ChatGPTPreparation.Part.RequestLog);
+                    TraceCompletion("model.request", model, kind, purpose, envelope);
                 }
-                PreparationTiming.Current?.Mark("http.dispatch");
-                if(kind=="main")envelope.DialogueRequest?.WaitStatus.WaitingForReply();
-                if(config.IsOpenAI&&kind=="main")envelope.DialogueRequest?.WaitStatus.ReportStream("connecting",0);
-                if(local!=null && kind=="main" && envelope.DialogueRequest is { } active)
-                    active.WaitStatus.ReportStream(active.HttpAttempts>1 ? "local_continue" : "local_reply",0);
-                FinalOutboundObservation.DispatchStarted(outboundObservation,json);
-                if(kind=="main")envelope.DialogueRequest?.ObserveB1ReadIndexDispatch(json,diagnostic.AttemptId);
-                if(kind=="main")envelope.DialogueRequest?.ObserveWorkReferencePositionDispatch(json);
-                if(local!=null)return local.SendAsync(request,budgetToken);
-                return (config.UsesChatGPT?_planHttp:_http).SendAsync(request,HttpCompletionOption.ResponseHeadersRead,budgetToken);
+                MarkSent(stopwatch.ElapsedMilliseconds);
+                if(local!=null)return local.SendAsync(request!,budgetToken);
+                return (config.UsesChatGPT?_planHttp:_http).SendAsync(request!,HttpCompletionOption.ResponseHeadersRead,budgetToken);
             }
-            Task<HttpResponseMessage> Dispatch()
+            Task<HttpResponseMessage>? Dispatch()
             {
+                timing?.Next(ChatGPTPreparation.Part.Dispatch);
                 SelectionBoundaryForTests?.Invoke("before_dispatch");
+                // The owner can cancel during preparation. Stop before recording supply.
+                budgetToken.ThrowIfCancellationRequested();
                 Task<HttpResponseMessage>? started = null;
                 if (!envelope.TryUseSelection(() =>
                 {
@@ -199,7 +304,7 @@ internal sealed partial class DeepSeekClient
                         diagnostic.AttemptId, "started")) throw new SemanticMaterialException("selection_evidence_failed");
                     return true;
                 })) throw new SemanticMaterialException("selection_changed");
-                return started!;
+                return started;
             }
             Task<HttpResponseMessage>? dispatched=null;
             if(kind=="review")
@@ -219,7 +324,8 @@ internal sealed partial class DeepSeekClient
                 if (envelope.SharedSupply != null || envelope.SharedDispatch != null || envelope.DialogueRequest?.HasChatHistorySupply==true)
                     return RejectCompletion(envelope, "reflection_source_changed", "Mismatched reflection and shared-activity owners");
                 envelope.ReflectionSend?.HandedOff();
-                dispatched = await envelope.ReflectionDispatch(Dispatch, budgetToken).ConfigureAwait(false);
+                Task<HttpResponseMessage> ReflectionHttp() => Dispatch() ?? throw new InvalidOperationException();
+                dispatched = await envelope.ReflectionDispatch(timing?.Queue(ReflectionHttp) ?? ReflectionHttp, budgetToken).ConfigureAwait(false);
                 if (dispatched == null)
                 {
                     envelope.ReflectionSend?.ReturnedWithoutSend();
@@ -245,55 +351,84 @@ internal sealed partial class DeepSeekClient
             }
             // Logging loads configuration. Keep it outside the review source /
             // capability locks (configuration publication takes the reverse lock).
-            if(kind=="review" || kind=="reflection" && envelope.ReflectionDispatch!=null
+            if(frame != null || kind=="review" || kind=="reflection" && envelope.ReflectionDispatch!=null
                 || envelope.DialogueRequest?.HasChatHistorySupply==true)TraceCompletion("model.request", model, kind, purpose, envelope);
-            using HttpResponseMessage response = await dispatched!.ConfigureAwait(false);
-            diagnostic.HeadersReceived = true;
-            diagnostic.HeadersReceivedMs = stopwatch.ElapsedMilliseconds;
-            diagnostic.Phase = "headers_received";
-            diagnostic.HttpStatus = (int)response.StatusCode;
-            if (response.Headers.TryGetValues("x-request-id", out var ids))
-                diagnostic.HeaderRequestId = DiagnosticToken(ids.FirstOrDefault());
-            if (!response.IsSuccessStatusCode)
+            string raw;
+            if (socket != null)
             {
-                if(config.IsLocal)
-                    return RejectCompletion(envelope,"local_http_error",diagnostic.HttpStatus==400
-                        ? "本机模型没接住这次请求。材料过长或格式不适合时，可以换段短些的对话。"
-                        : "本机模型这次没有回应，状态 "+diagnostic.HttpStatus+"。");
-                if(diagnostic.HttpStatus==401)config.SendPermission?.Revoke("credentials_invalid");
-                if(config.IsOpenAI) await OpenAIProtocol.ReadHttpErrorAsync(response,envelope,budgetToken).ConfigureAwait(false);
-                if(config.UsesChatGPT && diagnostic.ApiErrorCode is "subscription_sharing_usage_limit_exceeded" or "subscription_sharing_usage_unavailable")
-                    return RejectCompletion(envelope,"chatgpt_usage_limit","ChatGPT 计划用量不可用或达到限制；请打开认证账户页的 Manage usage。没有改用付费 API。");
-                if(config.UsesChatGPT)return RejectCompletion(envelope,"http_error",ChatGPTProtocol.HttpError(diagnostic.HttpStatus));
-                if(!config.IsOpenAI && diagnostic.HttpStatus==402 && DeepSeekWebForage.IsSupportedDeepSeekProvider(config))
-                    return RejectCompletion(envelope,"http_error","DeepSeek 余额不足（402）。可以在设置里选择其他模型。");
-                return RejectCompletion(envelope, "http_error", config.IsOpenAI
-                    ? OpenAISettings.HttpError(diagnostic.HttpStatus) : "HTTP " + diagnostic.HttpStatus);
+                await frameSend!.ConfigureAwait(false);
+                frameSend = null;
+                frame!.SendCompletedMs = stopwatch.ElapsedMilliseconds;
+                budgetToken.ThrowIfCancellationRequested();
+                envelope.PlanTurn!.Check(envelope);
+                diagnostic.Phase = "reading_body";
+                raw = await socket.ReadAsync(envelope, envelope.DialogueRequest!.WaitStatus,
+                    () => stopwatch.ElapsedMilliseconds, BeginPublicItemStream(config, kind, envelope), budgetToken).ConfigureAwait(false);
+                budgetToken.ThrowIfCancellationRequested();
+                envelope.PlanTurn.Check(envelope);
             }
-            if(config.IsOpenAI && kind=="main")envelope.DialogueRequest?.WaitStatus.ReportStream("headers",0);
-            diagnostic.Phase = "reading_body";
-            string raw = config.IsOpenAI
-                ? await OpenAIProtocol.ReadResponseAsync(response, budgetToken, envelope,
-                    kind=="main" ? envelope.DialogueRequest?.WaitStatus : null, () => stopwatch.ElapsedMilliseconds,
-                    requireStreamCompletion:config.UsesChatGPT,publicStream:BeginPublicItemStream(config,kind,envelope)).ConfigureAwait(false)
-                : await response.Content.ReadAsStringAsync(budgetToken).ConfigureAwait(false);
+            else
+            {
+                using HttpResponseMessage response = await dispatched!.ConfigureAwait(false);
+                diagnostic.HeadersReceived = true;
+                diagnostic.HeadersReceivedMs = stopwatch.ElapsedMilliseconds;
+                diagnostic.Phase = "headers_received";
+                diagnostic.HttpStatus = (int)response.StatusCode;
+                VisitDiagnostics.Attempt("headers",envelope,diagnostic,kind,stopwatch.ElapsedMilliseconds);
+                if (response.Headers.TryGetValues("x-request-id", out var ids))
+                    diagnostic.HeaderRequestId = DiagnosticToken(ids.FirstOrDefault());
+                if (!response.IsSuccessStatusCode)
+                {
+                    if(config.IsLocal)
+                        return RejectCompletion(envelope,"local_http_error",diagnostic.HttpStatus==400
+                            ? "本机模型没接住这次请求。材料过长或格式不适合时，可以换段短些的对话。"
+                            : "本机模型这次没有回应，状态 "+diagnostic.HttpStatus+"。");
+                    if(diagnostic.HttpStatus==401)config.SendPermission?.Revoke("credentials_invalid");
+                    if(config.IsOpenAI) await OpenAIProtocol.ReadHttpErrorAsync(response,envelope,budgetToken).ConfigureAwait(false);
+                    if(config.UsesChatGPT && diagnostic.ApiErrorCode is "subscription_sharing_usage_limit_exceeded" or "subscription_sharing_usage_unavailable")
+                        return RejectCompletion(envelope,"chatgpt_usage_limit","ChatGPT 计划用量不可用或达到限制；请打开认证账户页的 Manage usage。没有改用付费 API。");
+                    if(config.UsesChatGPT)return RejectCompletion(envelope,"http_error",ChatGPTProtocol.HttpError(diagnostic.HttpStatus));
+                    if(!config.IsOpenAI && diagnostic.HttpStatus==402 && DeepSeekWebForage.IsSupportedDeepSeekProvider(config))
+                        return RejectCompletion(envelope,"http_error","DeepSeek 余额不足（402）。可以在设置里选择其他模型。");
+                    return RejectCompletion(envelope, "http_error", config.IsOpenAI
+                        ? OpenAISettings.HttpError(diagnostic.HttpStatus) : "HTTP " + diagnostic.HttpStatus);
+                }
+                if(config.IsOpenAI && kind=="main")envelope.DialogueRequest?.WaitStatus.ReportStream("headers",0);
+                diagnostic.Phase = "reading_body";
+                raw = config.IsOpenAI
+                    ? await OpenAIProtocol.ReadResponseAsync(response, budgetToken, envelope,
+                        kind=="main" ? envelope.DialogueRequest?.WaitStatus : null, () => stopwatch.ElapsedMilliseconds,
+                        requireStreamCompletion:config.UsesChatGPT,publicStream:BeginPublicItemStream(config,kind,envelope)).ConfigureAwait(false)
+                    : await response.Content.ReadAsStringAsync(budgetToken).ConfigureAwait(false);
+            }
             diagnostic.BodyComplete = true;
+            VisitDiagnostics.Attempt("body",envelope,diagnostic,kind,stopwatch.ElapsedMilliseconds);
             SelectionBoundaryForTests?.Invoke("response_received");
             if (envelope.SelectionSnapshot is { } receivedSnapshot
                 && !receivedSnapshot.Store.ObserveB1SelectionRequest(receivedSnapshot, diagnostic.AttemptId, "response_received"))
                 return RejectCompletion(envelope, "selection_evidence_failed", "Response arrived but selection evidence could not be recorded");
             if(config.UsesChatGPT) ChatGPTProtocol.ValidateCompletion(raw);
-            diagnostic.BodyCompleteMs = stopwatch.ElapsedMilliseconds;
+            if (frame == null || diagnostic.BodyCompleteMs == null) diagnostic.BodyCompleteMs = stopwatch.ElapsedMilliseconds;
+            if (kind == "main" && frame == null && config.TraceEnabled) DeliveryTailTiming.Begin(envelope);
             if(!config.IsOpenAI)diagnostic.BodyUtf8Bytes = Encoding.UTF8.GetByteCount(raw);
             diagnostic.Phase = "validating_body";
             if (!envelope.SelectionCurrent()) return RejectCompletion(envelope, "selection_changed", "Creator selection snapshot changed; response or request is stale");
             if(!envelope.RequestSourcesPermitted())return RejectCompletion(envelope,"recall_source_changed","补充资料已撤回或变更，回复未交付");
+            diagnostic.Tail?.Mark(envelope, "sources_ok");
             if(config.IsOpenAI && kind=="main")envelope.DialogueRequest?.WaitStatus.ReportStream("validating",diagnostic.TextDeltaChars);
             cancellationToken.ThrowIfCancellationRequested();
             if(config.SendPermission is {Allowed:false} revoked)
                 return RejectCompletion(envelope,"authorization_revoked",RequestSendPermissions.Notice(revoked.Reason));
             try
             {
+                if (frame != null)
+                {
+                    budgetToken.ThrowIfCancellationRequested();
+                    envelope.PlanTurn!.Check(envelope);
+                }
+                if (frame != null && envelope.DialogueRequest?.ReviewSupplyPermitted() != true)
+                    return RejectCompletion(envelope, "source_permission_changed", "资料来源已变更，本轮未继续交付。");
+                if (frame != null) diagnostic.Tail?.Mark(envelope, "ws_review_ok");
                 if(kind=="main" && envelope.DialogueRequest is { } methodOwner && !MethodProtocolPermitted(methodOwner))
                     return RejectCompletion(envelope,"method_source_changed","Method source changed during response");
                 if(!TrySharedDispatch(envelope, () => true))
@@ -367,6 +502,14 @@ internal sealed partial class DeepSeekClient
         }
         finally
         {
+            if (frame != null)
+            {
+                // Even if a source/evidence callback failed immediately after
+                // SendAsync, disposal ends that attempt. Observe late faults only.
+                if (frameSend != null) ObserveAbandonedFrame(frameSend);
+                diagnostic.ResponseId = diagnostic.HeaderRequestId = diagnostic.ModelFingerprint = "";
+                if (diagnostic.ResponseModel != model) diagnostic.ResponseModel = "";
+            }
             try{envelope.FinalPublicDraft?.End();}catch{try{NativeEventLog.Trace("work.final_progress.end_failed","mod","system","Final public progress checkpoint was not confirmed","");}catch{}}
             FinishPublicItemStream(envelope);
             if (envelope.SelectionSnapshot is { } finalSnapshot
@@ -379,9 +522,16 @@ internal sealed partial class DeepSeekClient
             envelope.LatencyMs = stopwatch.ElapsedMilliseconds;
             if (diagnostic.BodyCompleteMs is { } bodyEnd)
                 diagnostic.ValidationAndObservationMs = Math.Max(0, envelope.LatencyMs - bodyEnd);
+            VisitDiagnostics.Attempt("end",envelope,diagnostic,kind,stopwatch.ElapsedMilliseconds);
             TraceCompletion("model.response", model, kind, purpose, envelope);
             FinalOutboundObservation.Terminal(outboundObservation,diagnostic);
         }
+    }
+
+    private static void ObserveAbandonedFrame(Task send)
+    {
+        _ = send.ContinueWith(t => { _ = t.Exception; }, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     private static string? ReadCompletion(string raw, ApiResult envelope, IReadOnlyList<MemoryTurn>? history)
@@ -434,7 +584,12 @@ internal sealed partial class DeepSeekClient
             && fn.TryGetProperty("name", out var tool) && tool.ValueKind == JsonValueKind.String && tool.GetString() == LilithCode.Name)
             diagnostic.TruncatedProgram = true;
         if (reason == "tool_calls" && envelope.NativeToolsSent)
-            return ReadNativeToolCall(choice, envelope);
+        {
+            var result = ReadNativeToolCall(choice, envelope);
+            if (result != null && envelope.PendingNativeCall is { } pending)
+                envelope.PlanTurn?.RetainHttp(root, pending);
+            return result;
+        }
         if (envelope.NativeToolsSent && string.IsNullOrEmpty(reason))
             return RejectCompletion(envelope, "invalid_response", "Native tool protocol requires a finish reason");
         if (!string.IsNullOrEmpty(reason) && reason != "stop")
@@ -487,7 +642,7 @@ internal sealed partial class DeepSeekClient
         {
             ApiResponseDiagnostic d = result.Response;
             // Deliberately exclude prompts, content, reasoning, credentials and HTTP error bodies.
-            NativeEventLog.Trace(eventKind, "api", "system", "model transport", JsonSerializer.Serialize(new
+            string details = JsonSerializer.Serialize(new
             {
                 schema_version = 1, request_id = result.RequestId, attempt_id = d.AttemptId,
                 provider=d.Provider,authentication_mode=d.AuthenticationMode,requested_reasoning_effort=d.ReasoningEffort,max_output_tokens=d.MaxOutputTokens,
@@ -544,7 +699,41 @@ internal sealed partial class DeepSeekClient
                 model_fingerprint = result.Response.ModelFingerprint, cache_hit = result.PromptCacheHitTokens,
                 cache_miss = result.PromptCacheMissTokens,
                 cache_hit_reported = d.CacheHitTokensReported, cache_miss_reported = d.CacheMissTokensReported
-            }));
+            });
+            if (d.TurnRoute != null || d.AuthenticationMode == "chatgpt" && kind == "main")
+            {
+                try { details = details.Insert(details.Length - 1, ",\"turn_transport\":" +
+                    JsonSerializer.Serialize(new { route = d.TurnRoute ?? "https_sse",
+                        protocol = d.WebSocket == null ? "https_sse" : "wss", websocket = d.WebSocket?.Evidence() })); }
+                catch { /* Leave the original record intact. */ }
+            }
+            if (eventKind == "model.response" && d.Provider == "openai" && d.OpenAICache is { } cache)
+            {
+                // Append only serialized values. Leave other event shapes byte-for-byte intact.
+                try { details = details.Insert(details.Length - 1, ",\"openai_cache\":" + JsonSerializer.Serialize(cache)); }
+                catch { /* Keep the original record if optional metering fails. */ }
+            }
+            if (eventKind == "model.response" && d.Preparation is { } timing)
+            {
+                try { details = details.Insert(details.Length - 1, ",\"chatgpt_preparation\":" + JsonSerializer.Serialize(timing.Snapshot())); }
+                catch { /* Preserve the base event. */ }
+            }
+            // This is one input's background recovery, not another cost on
+            // tool continuations or transport retries. Missing means unmeasured.
+            if (eventKind == "model.response" && kind == "main" && result.DialogueRequest is { HttpAttempts: 1 } owner
+                && System.Threading.Interlocked.Exchange(ref owner.ArchiveRecovery, null) is { LockWaitMs: not null } recovery)
+            {
+                try
+                {
+                    details = details.Insert(details.Length - 1, ",\"background_archive_recovery\":" +
+                        JsonSerializer.Serialize(new { lock_wait_ms = recovery.LockWaitMs, version_map_builds = recovery.VersionMapBuilds }));
+                }
+                catch { /* Keep the original record if optional metering fails. */ }
+            }
+            if (kind == "main" && result.DialogueRequest is { } request)
+                details = request.WithTraversalTiming(details);
+            if (eventKind == "model.response") d.Tail?.Mark(result, "response");
+            NativeEventLog.Trace(eventKind, "api", "system", "model transport", details);
         }
         catch { /* Telemetry must not decide whether a response is delivered. */ }
     }

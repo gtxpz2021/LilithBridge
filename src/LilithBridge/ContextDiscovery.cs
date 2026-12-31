@@ -6,8 +6,13 @@ using System.Text.Json;
 
 namespace LilithBridge;
 
+internal sealed record ArchiveClue(string Reference, string Version, string[] Ancestors);
+
 internal sealed record ContextDiscoveryOptions(string Cursor = "", int PageBytes = 24576, ContextDiscoveryScope? Scope = null)
 {
+    internal ArchiveClue? Clue { get; init; }
+    // Assigned by the owner of an ordinary archive search, never by tool arguments.
+    internal string CurrentInputId { get; init; } = "";
     internal bool Reading { get; init; }
     internal string? ExchangeRef { get; init; }
     internal bool WithoutPersona { get; init; }

@@ -14,7 +14,7 @@ internal sealed partial class MemoryStore
     {
         if(reference.Kind=="recent_slot")
         {
-            var matches=_events.Where(IsMethodRecentSlot).Where(t=>MethodRecentSlotId(t)==reference.Version).ToArray();
+            var matches=SceneRows(_events).Where(IsMethodRecentSlot).Where(t=>MethodRecentSlotId(t)==reference.Version).ToArray();
             if(matches.Length!=1)return null;
             var turn=matches[0];
             if(!IsDerivedMemoryVisible(turn)||!IsMentionAllowed(turn)||!IsNativeSupplyAllowed(turn)
@@ -62,7 +62,7 @@ internal sealed partial class MemoryStore
         {
             var mention=_mentionReadPolicy.Value;var native=_nativeDialoguePolicy.Value;
             var turns=_b1ReadTurns;var borrowed=_b1BorrowedArchive;var permission=_b1Permission;
-            var corrections=_readSourceCorrections;var possibleCorrections=_readPossibleSourceCorrections;var correctionSignature=_rawCorrectionReadSignature;
+            var corrections=_readSourceCorrections;
             bool session=_b1ReadSession,built=_b1ReadSessionBuilt;
             var document=_b1MemoDocument;var resolved=_b1ResolutionMemo.ToArray();
             var entries=_b1IndexedEntries;var index=_b1Index;var search=_b1SearchIndex;var meaning=_b1MeaningSearchIndex;
@@ -71,13 +71,16 @@ internal sealed partial class MemoryStore
             // The lifetime probe has its own resolver view even if called in
             // an existing B1 read session. Never reuse or publish its memo.
             _b1ReadSession=false;
+            // A boolean hit under one read policy cannot authorize the other.
+            _b1FoundMemo.Clear();
             try{return inspect();}
             finally
             {
                 _mentionReadPolicy.Value=mention;_nativeDialoguePolicy.Value=native;
                 _b1ReadTurns=turns;_b1BorrowedArchive=borrowed;_b1Permission=permission;
-                _readSourceCorrections=corrections;_readPossibleSourceCorrections=possibleCorrections;_rawCorrectionReadSignature=correctionSignature;
+                _readSourceCorrections=corrections;
                 _b1ReadSession=session;_b1ReadSessionBuilt=built;_b1MemoDocument=document;
+                _b1FoundMemo.Clear();
                 _b1ResolutionMemo.Clear();foreach(var item in resolved)_b1ResolutionMemo.Add(item.Key,item.Value);
                 _b1IndexedEntries=entries;_b1Index=index;_b1SearchIndex=search;_b1MeaningSearchIndex=meaning;
                 _b1SourceSearchIndex=sourceSearch;_b1DiscoveryIndex=discovery;
@@ -87,9 +90,17 @@ internal sealed partial class MemoryStore
     // Failure of exact resolution is not proof that a retained result died.
     // Only explicit tombstones or a unique object's actual version can prove it.
     internal SourceContinuity CheckMethodSourceContinuity(IEnumerable<MethodSource> sources)
+        => InspectMethodSourceContinuity(sources, null);
+
+    // A reflection needs both the aggregate and the leaves that actually
+    // resolved. Record both in one neutral pass. Never reuse this resolver
+    // for the second pass under the request's live mention/native policy.
+    private SourceContinuity InspectMethodSourceContinuity(IEnumerable<MethodSource> sources, List<MethodSource>? same)
         => WithNeutralMethodSourceView(()=>
         {
             var result=SourceContinuity.Same;
+            bool ready=false;
+            B1Document? batchDocument=null;
             foreach(var source in sources.Distinct())
             {
                 SourceContinuity next;
@@ -98,14 +109,19 @@ internal sealed partial class MemoryStore
                     if(SuppressedExperienceIds().Contains(source.Id))next=SourceContinuity.KnownInvalid;
                     else
                     {
-                        BeginB1Read();
-                        var doc=source.Kind=="b1"?LoadB1():null;
+                        if (!ready || same == null)
+                        {
+                            BeginB1Read();
+                            ready=true;
+                        }
+                        var doc=source.Kind=="b1" ? (same == null ? LoadB1() : batchDocument ??= LoadB1()) : null;
                         var now=source.Kind=="b1"&&doc==null?null
                             :ResolveMethodSource(new(source.Kind,source.Id,source.Hash,source.Purpose),doc);
                         next=now==source?SourceContinuity.Same:MethodSourceInvalidationFacts(source,doc);
                     }
                 }
-                catch { next=SourceContinuity.Unknown; }
+                catch { ready=false; batchDocument=null; next=SourceContinuity.Unknown; }
+                if (next == SourceContinuity.Same) same?.Add(source);
                 result=MergeContinuity(result,next);
             }
             return result;
@@ -134,10 +150,10 @@ internal sealed partial class MemoryStore
         var candidates=source.Kind switch
         {
             "profile_slot"=>_profile.Where(t=>t.Role==source.Id),
-            "recent_slot"=>_events.Where(IsMethodRecentSlot).Where(t=>MethodRecentSlotId(t)==source.Id),
+            "recent_slot"=>SceneRows(_events).Where(IsMethodRecentSlot).Where(t=>MethodRecentSlotId(t)==source.Id),
             _=>ReadExperiences(true,false).Concat(_reflectionNotes).Concat(_reflectionLessons)
                 .Concat(_relationshipReadings).Concat(_dreams).Concat(_autonomous).Concat(_profile).Concat(_summaries)
-                .Concat(_native).Concat(_events).Where(t=>t.EventId==source.Id&&B1Kind(t)==source.Kind)
+                .Concat(SceneRows(_native)).Concat(SceneRows(_events)).Where(t=>t.EventId==source.Id&&B1Kind(t)==source.Kind)
         };
         var matches=candidates.ToArray();
         if(matches.Length!=1||matches[0].SchemaVersion!=1)return SourceContinuity.Unknown;
@@ -160,13 +176,18 @@ internal sealed partial class MemoryStore
             // policy. Reuse exact leaves within that synchronous operation;
             // an interactive query can have time-relative native recall rules.
             bool reuse=validation!=null&&query.Length==0&&_nativeDialoguePolicy.Value?.Authorization==null;
-            var mentionPolicy=_mentionReadPolicy.Value;var nativePolicy=_nativeDialoguePolicy.Value;
-            MethodPermissionKey Key(MethodSource source)=>new(source,query,config,mentionPolicy,nativePolicy);
+            MethodReadBatch? batch=null;
             if(reuse)
             {
+                // Hoist the policy/config comparison out of the leaf loop.
+                var key=new MethodReadKey(config,config?.ConversationMaxMessages??0,
+                    config?.HistoryGroupReplies??false,config?.HistoryWindowInMessages??false,
+                    _mentionReadPolicy.Value,_nativeDialoguePolicy.Value,ContextMutationStamp);
+                if (!validation!.MethodReads.TryGetValue(key,out batch))
+                    validation.MethodReads.Add(key,batch=new());
                 List<MethodSource>? remaining = null;
                 foreach (var source in dependencies)
-                    if (!validation!.Methods.TryGetValue(Key(source),out bool allowed))
+                    if (!batch.Leaves.TryGetValue(source,out bool allowed))
                         (remaining ??= new()).Add(source);
                     else if (!allowed) return false;
                 if (remaining == null) return true;
@@ -174,8 +195,14 @@ internal sealed partial class MemoryStore
             }
             else if (ReferenceEquals(dependencies, sources)) dependencies = dependencies.Distinct().ToArray();
             long revision=validation?.Revision??0;
+            // The outer lock fixes history and the current native block for
+            // this synchronous validation. Empty searches never use timed recall.
+            // Never replace an existing enclosing policy or let this escape.
+            bool shareNative=batch!=null && _mentionReadPolicy.Value!=null && _nativeDialoguePolicy.Value==null;
             using var mention=BeginMentionRequest(query,true);
-            using var native=BeginNativeDialogueRequest(query,true,config);
+            using var native=shareNative && batch!.EmptyNative is {} prior
+                ? RestoreEmptyNative(prior) : BeginNativeDialogueRequest(query,true,config);
+            if (shareNative) batch!.EmptyNative=_nativeDialoguePolicy.Value;
             // Adjacent checkpoints often have the very same large source list.
             // One withdrawn leaf near its end should not force all earlier leaves
             // through the resolver again for every revision. A missing database
@@ -183,10 +210,16 @@ internal sealed partial class MemoryStore
             // (which can depend on the recursion path) are memoized here.
             void Observe(MethodSource source, bool allowed)
             {
-                if(validation!.Revision==revision) validation.Methods[Key(source)]=allowed;
+                if(validation!.Revision==revision) batch!.Leaves[source]=allowed;
             }
-            return MethodSourceVersionsMatch(dependencies,reuse ? Observe : null);
+            return MethodSourceVersionsMatch(dependencies,reuse ? Observe : null,batch);
         }
+    }
+    private IDisposable RestoreEmptyNative(NativeDialoguePolicy policy)
+    {
+        var previous=_nativeDialoguePolicy.Value;
+        _nativeDialoguePolicy.Value=policy;
+        return new MentionScope(()=>_nativeDialoguePolicy.Value=previous);
     }
     // Shared material gate. Consumers keep their own owner/operation lifecycle.
     // use starts/accepts synchronously; no network task is awaited under this lock.
@@ -209,16 +242,42 @@ internal sealed partial class MemoryStore
         }
     }
     // Caller holds _experienceLock and selects the appropriate policy scope.
-    private bool MethodSourceVersionsMatch(IEnumerable<MethodSource> dependencies, Action<MethodSource,bool>? observe = null)
+    private bool MethodSourceVersionsMatch(IEnumerable<MethodSource> dependencies, Action<MethodSource,bool>? observe = null,
+        MethodReadBatch? batch = null)
     {
+        using var validation=BeginSourceValidation();
         using var borrowed=BeginBorrowedB1BooleanRead();
-        BeginB1Read(borrowArchive:true);B1Document? doc=null;
+        // Consecutive drafts add few new leaves. Build their in-memory
+        // indexes once per locked, policy-matched synchronous batch. Each
+        // call still starts with empty resolver memos and checks storage
+        // only when a B1 entry is actually needed.
+        if (batch?.Basis is {} basis && basis.MutationStamp == ContextMutationStamp)
+            RestoreB1Basis(basis);
+        else
+        {
+            BeginB1Read(borrowArchive:true);
+            if (batch != null) batch.Basis = CaptureB1Basis(null);
+        }
+        B1Document? doc=null;
+        B1Document? placeholder=null;
         foreach(var s in dependencies)
         {
             if(s.Kind=="b1" && (doc??=LoadB1())==null)return false;
-            var now=ResolveMethodSource(new(s.Kind,s.Id,s.Hash,s.Purpose),doc);
-            observe?.Invoke(s,now==s);
-            if(now!=s)return false;
+            var reference=new B1Ref(s.Kind,s.Id,s.Hash,s.Purpose);
+            bool same;
+            if(observe!=null && s.Kind=="utterance" && s.Purpose is "permission" or "history")
+            {
+                // A version check consumes no formatted prose, display labels
+                // or natural-memory context. Keep the complete permission walk,
+                // exact digest, provenance, and current-vs-historical distinction.
+                same=ResolveB1(reference,doc??(placeholder??=new()),new(StringComparer.Ordinal),needMaterial:false).Found
+                    && B1Turn(s.Kind,s.Id) is {} turn && B1SourceTextHash(turn.Text)==s.Hash
+                    && (B1TurnIsCurrent(turn)?"current":"historical")==s.State
+                    && B1SourceFingerprint(s.Kind,turn)==s.Fingerprint;
+            }
+            else same=ResolveMethodSource(reference,doc)==s;
+            observe?.Invoke(s,same);
+            if(!same)return false;
         }
         return true;
     }
@@ -227,22 +286,40 @@ internal sealed partial class MemoryStore
     {
         error="source_tracking_unavailable";
         if(!(expressionBase == null ? request.MethodBaseTrackingAvailable : expressionTracked) || request.Frame is {DataUrl.Length:>0}
-            ||request.ReviewPriorThoughtSupplied || request.ReviewDerivationUntracked&&!(expressionBase!=null&&allowGeneratedDerivation) || request.MethodProtocolUntracked
-            ||request.MemoryOperation!=null)return null;
+            ||request.ReviewPriorThoughtSupplied || request.ReviewDerivationUntracked&&!(expressionBase!=null&&allowGeneratedDerivation) || request.MethodProtocolUntracked)return null;
         error="source_identity_unresolvable";
         lock(_experienceLock)
         {
             using var mention=BeginMentionRequest(request.ReviewCurrentText,true);
             using var native=BeginNativeDialogueRequest(request.ReviewCurrentText,true,request.B1ReadConfig);
-            BeginB1Read();B1Document? doc=null;var sources=new List<MethodSource>();
+            // Only detached identities leave this synchronous capture. Reuse the
+            // archive rows' pure digests, never their read permissions. The old
+            // detached view excludes empty ids. Keep it for legacy archives and
+            // for callers already inside a read session.
+            bool borrow=!_b1ReadSession && !GetExperienceValidationView().ContainsId("");
+            using var validation=borrow?BeginSourceValidation():null;
+            using var borrowed=borrow?BeginBorrowedB1BooleanRead():null;
+            BeginB1Read(borrowArchive:borrow);B1Document? doc=null;var sources=new List<MethodSource>();
             var seen=new HashSet<MethodSource>();
             var input=B1Turn("utterance",request.UserEventId);
             if(input==null||input.Role!="user"||input.Origin!="user"||input.DeliveryState!="received"
                 ||input.Text!=request.ReviewCurrentText){error="current_user_source_unavailable";return null;}
+            // Capture only the identity here. As in reflection capture,
+            // ordinary permission leaves need no display labels or prose.
+            var beforeB1 = new B1Document();
+            MethodSource? ReadSource(B1Ref r)
+            {
+                if (r.Kind!="utterance" || r.Purpose!="permission" || _nativeDialoguePolicy.Value?.Authorization!=null)
+                    return ResolveMethodSource(r,doc);
+                if (!ResolveB1(r,doc??beforeB1,new(),needMaterial:false).Found
+                    || B1Turn(r.Kind,r.Version) is not {} t) return null;
+                return new(r.Kind,r.Version,B1SourceTextHash(t.Text),B1SourceFingerprint(r.Kind,t),
+                    r.Purpose,B1TurnIsCurrent(t)?"current":"historical");
+            }
             bool Add(B1Ref reference,string fingerprint="",string state="")
             {
                 if(reference.Kind=="b1" && (doc??=LoadB1())==null)return false;
-                var s=ResolveMethodSource(reference,doc);
+                var s=ReadSource(reference);
                 if(s==null || fingerprint.Length>0 && s.Fingerprint!=fingerprint || state.Length>0 && s?.State!=state)return false;
                 if(!seen.Add(s))return true;
                 sources.Add(s);

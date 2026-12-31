@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 
 namespace LilithBridge;
 
@@ -105,6 +106,57 @@ internal sealed partial class DialogueRequest
         var recent = RecentWorks().Where(MayRead).ToArray();
         var permitted = ReviewStore!.RevalidateRequestHistory(recent.Select(p => p.Reply).ToArray());
         return recent.Where(p => permitted.Contains(p.Reply) && ReviewStore.IsMentionTextAllowed(p.File.Name))
-            .Select(p => new { id=p.Id, at=p.Reply.Timestamp, delivered=p.File.Name }).ToArray();
+            .Select(p => DeliveredWithReply(p) is {} link
+                ? (object)new { id=p.Id, at=p.Reply.Timestamp, delivered=p.File.Name, delivered_with_reply=link }
+                : new { id=p.Id, at=p.Reply.Timestamp, delivered=p.File.Name }).ToArray();
+    }
+
+    // List only. Point into a receipt already offered as a workbench input.
+    // Several files can accompany one reply. No sentence-to-file attribution.
+    private object? DeliveredWithReply(Given item)
+    {
+        if (!_rereadDeliveries.TryGetValue(item.Id, out var opened)
+            || opened.Reading is not { SourceSnapshot: {} source } read
+            || !ChatHistorySnapshots.Contains(source) || !ReviewSuppliedText.Contains(read.Json)
+            || (item.Reading == null && !MayRead(opened)) // recent history can win the id
+            || MemoryStore.SemanticTextHash(read.Json) != read.ReadDataVersion) return null;
+
+        var full = read.ExperienceTraversal?.Returned
+            .Where(r => r.Start == 0 && r.End == r.Node.Body.Length && r.Node.Unit != null)
+            .Select(r => r.Node.Unit!)
+            ?? read.LogicalMessage?.Pages
+                .Where(p => p.BodyIncluded && p.Offset == 0 && p.NextOffset == null && p.Text == p.Unit.Text)
+                .Select(p => p.Unit);
+        var matches = full?.Where(u => u.IsMessage && u.SessionId == item.Reply.SessionId
+            && u.SourceSpans.Any(s => s.EventId == item.Reply.EventId && s.Chars > 0)
+            && CanLocateVisibleArchiveUnit(u) && u.Members.Any(t => t.EventId == item.Reply.EventId
+                && t.DeliveredWorks?.Contains(item.File) == true
+                && LogicalDialogueCatalog.RawFingerprint(t) == LogicalDialogueCatalog.RawFingerprint(item.Reply)))
+            .Take(2).ToArray();
+        if (matches is not { Length: 1 }) return null;
+        var unit = matches[0];
+        var keys = _readings.Where(pair => ReferenceEquals(pair.Value.Proof, read));
+        if (read.LogicalMessage?.ExchangeReply?.Unit == unit)
+            return keys.FirstOrDefault(pair => pair.Value.Answer == unit.Text).Key is {} answer
+                ? new { reading = answer } : null;
+
+        // The receipt can include links, omitted bodies or a private page.
+        // Locate the actual complete row, never an ordinal in the catalog.
+        string field = read.ExperienceTraversal == null ? "messages" : "entries";
+        string id = read.ExperienceTraversal == null ? "message_ref" : "reference";
+        string? key = keys.FirstOrDefault(pair => pair.Value.Answer == null).Key;
+        if (key == null) return null;
+        using var doc = JsonDocument.Parse(read.Json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty(field, out var rows)
+            || rows.ValueKind != JsonValueKind.Array) return null;
+        for (int i = 0; i < rows.GetArrayLength(); i++)
+        {
+            var row = rows[i];
+            if (row.ValueKind == JsonValueKind.Object
+                && row.TryGetProperty(id, out var name) && name.ValueKind == JsonValueKind.String && name.ValueEquals(unit.Key)
+                && row.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String && text.ValueEquals(unit.Text))
+                return new { reading = key, row = $"{field}[{i}]" };
+        }
+        return null;
     }
 }

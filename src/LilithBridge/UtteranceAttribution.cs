@@ -96,6 +96,7 @@ internal static class UtteranceAttribution
     {
         "proactive:own_draft" => "空闲时有你之前留下的草稿，此处未记录草稿内容",
         "proactive:reflection_idea" => "空闲时有先前回看留下的设想，此处未记录具体内容",
+        "proactive:open_time" => "有一段空闲，程序没有指定话题",
         "proactive:quiet_presence" => "长时间安静共处，程序没有指定话题",
         "proactive:mid_session_linger" => "交谈中有一段空闲",
         "proactive:unfinished_topic" => "程序选中了它判为未完的话题，此处未记录具体话题",

@@ -154,6 +154,11 @@ internal sealed partial class BridgeController
     }
     private void TickNativeLinkage()
     {
+        // Source ids survive cancellation and settlement so that the current
+        // scene and later recall can still refer to them. There is nothing to
+        // revoke until End opens an opportunity or a live attempt owns it.
+        if (!_nativeLinkage.HasPendingOpportunity && _nativeLinkage.ActiveAttempt is not { Closed: false })
+            return;
         if (!_config.ReactToNativeDialogue || !_config.ProactiveEnabled)
             CancelNativeLinkage("switch_off");
         else if (_nativeLinkage.Expired(Time.unscaledTime))
@@ -176,6 +181,7 @@ internal sealed partial class BridgeController
 
     internal bool NativeLinkageAllows(ApiResult result)
     {
+        using var gate = result.Response.Tail?.MeasureGate(result);
         if (!MatchesConversationGeneration(result)) return false;
         // A single synchronous gate may enter native matching through several
         // review snapshots. Share pure body tokens until this gate returns;

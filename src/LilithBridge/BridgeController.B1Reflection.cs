@@ -99,6 +99,7 @@ internal sealed partial class BridgeController
             var registration = token.Register(() => completion.TrySetCanceled(token));
             _mainThread.Enqueue(() => HoldReflectionStep(owner, memory, ReflectionMayPrepare, () =>
             {
+                ChatGPTPreparation.Ready(send, ChatGPTPreparation.Lane.B1);
                 try
                 {
                     if (!CurrentReflectionPreparation(owner, memory) || token.IsCancellationRequested
@@ -124,7 +125,7 @@ internal sealed partial class BridgeController
         {
             B1ReflectionAccepted? accepted = null;
             try { accepted = await _client.RunB1ReflectionAsync(config,
-                MemoryStore.B1ReflectionMaterial(b1), owner.Token, dispatch, memory).ConfigureAwait(false); }
+                MemoryStore.B1ReflectionMaterial(b1), owner.Token, dispatch, memory, b1.OpportunityId).ConfigureAwait(false); }
             catch (OperationCanceledException) { }
             catch (Exception error) { NativeEventLog.Trace("memory.b1_reflection.error", "mod", "system", error.GetType().Name); }
             _mainThread.Enqueue(() => HoldReflectionStep(owner, memory, B1ReflectionMayApply, () =>
@@ -159,6 +160,12 @@ internal sealed partial class BridgeController
         MemoryStore memory, B1ReflectionWork work)
     {
         if (!CurrentReflectionPreparation(owner, memory)) { CancelReflectionPreparation("owner_changed_before_b1_commit"); return; }
+        if (b1.PaperOffer is {} offer && !PaperStillAvailable(offer.Target))
+        {
+            memory.InvalidateB1Reflection(work.OperationId, "paper_changed", work.DataRoot);
+            FinishB1Reflection(owner, b1);
+            return;
+        }
         var committed = memory.ApplyB1ReflectionAccepted(b1, work, owner);
         ReflectionIntentTrace.Emit(() => ReflectionIntentTrace.B1Outcome(work, committed));
         if (committed.Saved) B1ReflectionCheckpointForTests?.Invoke("after_b1_commit");
@@ -166,8 +173,10 @@ internal sealed partial class BridgeController
         // a fresh short-lived owner. Other failures are not converted into null.
         if (committed.Saved)
         {
-            memory.EndB1ReflectionWork(work.OperationId, committed.Outcome);
-            if (!string.IsNullOrWhiteSpace(work.Accepted?.OptionalPaper))
+            // Do not enqueue a paper twice if writing the terminal journal
+            // marker failed. The saved receipt makes the next pass idempotent.
+            bool closed = memory.EndB1ReflectionWork(work.OperationId, committed.Outcome);
+            if (closed && !string.IsNullOrWhiteSpace(work.Accepted?.OptionalPaper))
             {
                 try
                 {

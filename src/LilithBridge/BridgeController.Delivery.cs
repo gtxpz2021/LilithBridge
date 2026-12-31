@@ -312,6 +312,7 @@ internal sealed partial class BridgeController
     internal bool CancelDeliveryForSleep(bool receivingResult = false)
     {
         if (!NativeStateInspector.IsSleeping) return false;
+        _client?.IdleSocket.Reset();
         if (receivingResult || _requestPending || _storyRecallInProgress || _memoryRecallInProgress
             || _queuedReply != null || NativeBubblePresenter.HasPendingReply || TemporaryOutputBlocksFinal
             || _choiceDirector.IsAiChoiceActive)
@@ -365,7 +366,6 @@ internal sealed partial class BridgeController
     internal void QueueGeneratedReply(ApiResult result)
     {
         if (!NativeLinkageAllows(result)) return;
-        result.EnforceMemoryOperationOutcome();
         if (_queuedReply != null && !ReferenceEquals(_queuedReply, result))
             CancelQueuedReply("superseded_by_newer_reply");
         if (!result.IsAfterbeat)
@@ -484,6 +484,11 @@ internal sealed partial class BridgeController
         if (!reply.TryMarkDeliveryEnded())
             return;
         RecordGeneratedPublicEnd(reply, outcome);
+        if (outcome != "completed")
+        {
+            _memory.RememberUnspoken(reply, _config, ObservationEnd.NoDisplay);
+            _memory.FinishInterruptedObservation(reply, _config);
+        }
         // The presenter releases its own slot before notifying. A rejected stale
         // reply may settle itself, but must not release another active delivery.
         if (outcome != "completed" && !NativeBubblePresenter.HasPendingReply)
@@ -495,6 +500,7 @@ internal sealed partial class BridgeController
         if (outcome == "completed" && reply.DialogueRequest != null)
         {
             reply.DialogueRequest.DeliveryCompleted = true;
+            BubbleTrial.Complete(reply);
             SettlePrivateLine(reply);
             ObserveSemanticTelemetry(reply);
         }
@@ -537,12 +543,15 @@ internal sealed partial class BridgeController
         if (!reply.IsAfterbeat)
         {
             _memory.RecordB1Delivery(reply, outcome: outcome);
+            if (outcome == "completed" && reply.IsProactiveTurn) _memory.RememberDisplayedRead(reply);
             if (delivery?.IsTerminal == true)
                 _memory.EndReflectionDelivery(reply.SourceUserEventId, reply.DialogueRequest?.Id ?? reply.RequestId,
                     delivery.Outcome, delivery.IsFullyDelivered,
                     delivery.ShownChunks.Count == 0 ? "" : reply.RequestId + ":" + delivery.ShownChunks[^1].Index,
                     delivery.ShownChunks.Count, delivery.CompletedAtUtc);
         }
+        else if (outcome == "completed")
+            _memory.FinishDisplayedAfterbeat(reply);
         NativeEventLog.Trace("ai.delivery_end", "mod", "lilith", "AI reply delivery ended",
             "request_id=" + reply.RequestId + ";attempt_id=" + reply.Response.AttemptId
             + ";outcome=" + outcome + ";delivered_chars=" + reply.DeliveredText.Length
@@ -552,6 +561,8 @@ internal sealed partial class BridgeController
             + ";abandoned_chunks=" + (delivery?.AbandonedChunks ?? 0)
             + ";abandoned_chars=" + (delivery?.AbandonedChars ?? 0)
             + ";reason=" + (delivery?.Reason ?? outcome));
+        if (!_endingSession && !reply.IsAfterbeat && IsCurrentDialogue(reply.DialogueRequest))
+            _client?.IdleSocket.Delivered(reply, outcome);
     }
 
     [HideFromIl2Cpp]
@@ -561,10 +572,7 @@ internal sealed partial class BridgeController
             return;
         if (reply.IsAfterbeat)
             return;
-        if (reply.IsMemoryOperation && reply.MemoryOperation == null)
-            return;
-        // The delivered prefix is the only text allowed to reach extraction and
-        // the emotional signal; the unseen tail is never supplied as spoken.
+        // Only the displayed prefix may contribute a signal.
         ReplyDeliveryRecord? delivery = reply.Delivery;
         NativeEventLog.Trace("ai.delivery_settled", "mod", "system",
             "controller settled the displayed delivery prefix",
@@ -575,9 +583,7 @@ internal sealed partial class BridgeController
             + ";delivered_chars=" + reply.DeliveredText.Length
             + ";shown_chunks=" + (delivery?.ShownChunks.Count ?? 0)
             + ";abandoned_chunks=" + (delivery?.AbandonedChunks ?? 0));
-        if (!_endingSession && !reply.IsMemoryOperation && !reply.SkipNaturalMemory && !reply.IsLocalFallback)
-            TryScheduleAutonomousMemoryExtraction(reply);
-        if (!reply.IsMemoryOperation && !reply.IsLocalFallback && reply.Error.Length == 0
+        if (!reply.IsLocalFallback && reply.Error.Length == 0
             && reply.DialogueRequest is { } deliveredRequest)
         {
             var suppliedReflections = deliveredRequest.SnapshotSuppliedReflections();

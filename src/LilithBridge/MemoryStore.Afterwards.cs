@@ -7,9 +7,26 @@ namespace LilithBridge;
 
 internal sealed partial class DialogueRequest
 {
-    // Never an automatic prompt attachment. She may ask to unfold it herself
-    // after reading the new words. Only a completed exchange leaves a pointer.
+    // A match alone supplies no private text. The sender or her own lookup
+    // must still open the specific page and check its live source.
     internal FutureThread? AfterThisTurn { get; set; }
+    internal bool SupportsFirstLook => !RequestConfig.IsLocal && !RequestConfig.IsOpenAI;
+    internal bool OpeningFirstLook { get; private set; }
+    // This one synchronous lookup precedes all ordinary model/tool activity.
+    // A skipped preview leaves no permission for a later my_pages call.
+    internal FutureView? OpenFirstLook()
+    {
+        if (!SupportsFirstLook || !CanSeekFuture || IsAutonomousImpulse || OpeningFirstLook
+            || AfterThisTurn is not { Head.FirstLook: true } waiting) return null;
+        OpeningFirstLook = true;
+        try
+        {
+            var view = SeekFuture?.Invoke("", "");
+            return view is { Via: "unfold_now", IncludePrevious: false, Witness: not null }
+                && ReferenceEquals(view.Thread, waiting) && ViewPermitted?.Invoke(view) == true ? view : null;
+        }
+        finally { OpeningFirstLook = false; }
+    }
 }
 
 internal sealed partial class MemoryStore
@@ -18,7 +35,9 @@ internal sealed partial class MemoryStore
     {
         if (ReferenceEquals(owner.Future?.Thread, owner.AfterThisTurn)) return;
         if (owner.IsAutonomousImpulse || !owner.CanReadPreviousConversation || owner.IsCancelled
-            || owner.AfterThisTurn is not { } t || t.Head.After != "talk"
+            // A first look is spent by RecordFuture only after the page was
+            // actually taken. A skipped opportunity must remain available.
+            || owner.AfterThisTurn is not { } t || t.Head.After != "talk" || t.Head.FirstLook
             || request.Length == 0 || owner.UserEventId is not { Length: > 0 } id
             || !ThreadsEnabled(cfg) || !cfg.PreviousSessionOnDemandEnabled
             || OpenFutureBook() is not { } book || !book.Threads.Any(p => ReferenceEquals(p, t))
@@ -41,7 +60,8 @@ internal sealed partial class MemoryStore
 
     private static bool AfterReady(FutureThread t, DialogueRequest owner) => t.Head.After switch
     {
-        "talk" => ReferenceEquals(owner.AfterThisTurn, t) || t.Meetings.Any(m => m.Witness != null && m.AtEntry == t.Head.Key),
+        "talk" => !t.Head.FirstLook && ReferenceEquals(owner.AfterThisTurn, t)
+            || t.Meetings.Any(m => m.Witness != null && m.AtEntry == t.Head.Key),
         "card" => owner.DeliberateCards.Count > 0,
         _ => false
     };
@@ -113,7 +133,7 @@ internal sealed partial class MemoryStore
             return new FutureView(t, WithSource(live), "unfold_now", pending, prev)
             {
                 Witness = live,
-                Later = new { 对方的话 = "就在眼前这轮。是同一件事吗，你看呢？" }
+                Later = new { 对方的输入 = "就在眼前这轮。是同一件事吗，你看呢？" }
             };
 
         var met = t.Meetings.FirstOrDefault(m => m.AtEntry == t.Head.Key && m.Witness != null);
@@ -139,7 +159,8 @@ internal sealed partial class MemoryStore
             return new FutureView(t, dated, "after_talk", met, prev)
             {
                 Witness = source,
-                Later = new { 收到时间 = unit.Timestamp.ToLocalTime(), 对方的话 = words.Substring(0, end), 后面还有 = end < words.Length }
+                Later = new { 收到时间 = unit.Timestamp.ToLocalTime(), 来源 = UtteranceAttribution.ArchiveSpeaker(unit),
+                    内容 = words.Substring(0, end), 后面还有 = end < words.Length }
             };
         }
     }

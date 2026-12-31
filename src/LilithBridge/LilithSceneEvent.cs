@@ -39,6 +39,9 @@ internal sealed class LilithSceneEvent
     public string Actor { get; init; } = "player";
     public string Area { get; init; } = "";
     public string Details { get; init; } = "";
+    // Keep the event a UserInput for conversation tracking. A choice click
+    // has different provenance even when its text matches a typed message.
+    internal bool FromChoiceClick { get; init; }
     public Vector2 Position { get; init; }
     public float Duration { get; init; }
     public long Sequence { get; init; }

@@ -671,7 +671,7 @@ namespace LilithSetup
             if (code.Contains("MANIFEST_MISSING")) return "安装清单缺失或过大。请重新取得完整候选目录，不要单独移动 EXE。";
             if (code.Contains("PAYLOAD_HASH_MISMATCH")) return "插件文件缺失或校验失败。请重新取得经核对的完整插件包；当前原型未附带插件载荷。";
             if (code.Contains("FILE_OPERATION_FAILED_OR_LOCKED")) return "文件操作失败或文件被占用。请关闭占用程序并检查目录写入权限；若有中断事务，先恢复。";
-            if (code.Contains("IL2CPP_GAME_REQUIRES_V051") || code.Contains("Il2CppRequiresLegacyInstaller")) return "当前游戏仍是 IL2CPP 版本。v0.5.3-beta 只支持更新后的 Mono 版本；请继续使用 v0.5.1 安装器（或等待 Steam 把游戏更新为 Mono 后再运行本安装器）。本安装器不会把 Mono 插件/加载器装到 IL2CPP 游戏。";
+            if (code.Contains("IL2CPP_GAME_REQUIRES_V051") || code.Contains("Il2CppRequiresLegacyInstaller")) return "当前游戏仍是 IL2CPP 版本。v0.5.4-beta 只支持更新后的 Mono 版本；请继续使用 v0.5.1 安装器（或等待 Steam 把游戏更新为 Mono 后再运行本安装器）。本安装器不会把 Mono 插件/加载器装到 IL2CPP 游戏。";
             if (code.Contains("LOADER_CONFLICT")) return "加载器目录中存在未知或冲突文件，本次未写入、未删除任何文件。请先备份并人工移开冲突文件（未知 core/root 文件不会自动处理），再重新检查。";
             if (code.Contains("LOADER_MIGRATION_FAILED_ROLLED_BACK")) return "加载器迁移失败，已自动回滚到迁移前状态（旧加载器/旧插件/旧配置已逐文件校验恢复）；插件未替换。请保留日志后重试或反馈。";
             if (code.Contains("LOADER_RECOVERY_BLOCKED")) return "加载器迁移失败且自动回滚未完成（RecoveryBlocked）。请保留现场，使用“恢复中断安装/回退上次安装”或联系反馈；不要手动删改备份文件。";

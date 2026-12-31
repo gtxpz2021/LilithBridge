@@ -27,11 +27,11 @@ internal static class RuntimeProtocol
     }
 
     internal static string BuildSystemContractScoped(BridgeConfig config, bool allowStoryRecall, bool allowMemoryCommands,
-        bool nativeMemoryRecall, bool nativeStoryRecall, bool allowLegacyRecall) =>
-        BuildContract(config, null, allowStoryRecall, allowMemoryCommands, nativeMemoryRecall, nativeStoryRecall, allowLegacyRecall);
+        bool nativeMemoryRecall, bool nativeStoryRecall, bool allowLegacyRecall, bool allowLegacyMemory = true, bool allowAfterbeat = true) =>
+        BuildContract(config, null, allowStoryRecall, allowMemoryCommands, nativeMemoryRecall, nativeStoryRecall, allowLegacyRecall, allowLegacyMemory, allowAfterbeat);
 
     private static string BuildContract(BridgeConfig config, SessionState? state, bool allowStoryRecall, bool allowMemoryCommands,
-        bool nativeMemoryRecall = false, bool nativeStoryRecall = false, bool allowLegacyRecall = true)
+        bool nativeMemoryRecall = false, bool nativeStoryRecall = false, bool allowLegacyRecall = true, bool allowLegacyMemory = true, bool allowAfterbeat = true)
     {
         var builder = new StringBuilder();
         builder.AppendLine("[想动手时]");
@@ -59,7 +59,7 @@ internal static class RuntimeProtocol
 
         if (nativeMemoryRecall)
             builder.AppendLine("想查聊天经历只用 review_context，手头的线索够了就直接聊。");
-        else if (allowMemoryCommands && allowLegacyRecall && config.MemoryHonestRecallEnabled)
+        else if (allowMemoryCommands && allowLegacyRecall && allowLegacyMemory && config.MemoryHonestRecallEnabled)
         {
             builder.AppendLine("对方问起过去，现有记录不足时可用 <memory_recall>关键词</memory_recall> 请求查找；记录足够时直接回答。");
         }
@@ -94,7 +94,7 @@ internal static class RuntimeProtocol
             builder.AppendLine("想安静回看时，可用 <reflect>简短原因</reflect>；若针对特定原话可用 {\"reason\":\"原因\",\"target_event_ids\":[...]}，不显示给玩家，也不必每轮使用。");
         }
 
-        if (allowMemoryCommands && config.AfterbeatEnabled)
+        if (allowAfterbeat && allowMemoryCommands && config.AfterbeatEnabled)
         {
             builder.AppendLine("过几秒又想补一句，可以留 <afterbeat delay=\"3\">简短后话</afterbeat>，他先开口就会收起。");
         }

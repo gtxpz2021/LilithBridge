@@ -144,6 +144,7 @@ pen.putImageData(out,0,0);return paper;";
             CellOrigin.Digest(bytes,""),"png",DateTimeOffset.UtcNow,_owner.IsAutonomousImpulse);
         var run=new Run(id,origin,picture with {Body="",Preview=""},bytes,image,null);
         _runs.Add(id,run);
+        if(!paper.Fixed)_exposures.Add(id,new SunTrial.Sample(paper,ms));
         _owner.CodeResults.Add(id);
         _owner.HasObjectInHand=true;
         string? kept=null;
@@ -177,6 +178,7 @@ pen.putImageData(out,0,0);return paper;";
             result_ref=id, file_ref=kept, vision_attached=see, delivered=false,
             meaning=(paper.Fixed ? (kept==null?"已定影。":"已定影，照片已留在底稿里。")+"下一次放影子会换成新纸。"
                 : "只在游戏开着时晒，换影子会留下旧蓝，develop 可以定影。")
+                +(!paper.Fixed ? $"用 proof 加 command={id} 可从拍照时刻分出副本试晒，args.seconds 选时长。":"")
                 +"想留一张此刻的照片，用 keep + result_ref 交 png。#sun 可当输入。"
                 +(_owner.CanShowSill?"想和对方一起看纸，用 lilith_room 的 sill 打开窗台。":"")
         }),see?image:null);

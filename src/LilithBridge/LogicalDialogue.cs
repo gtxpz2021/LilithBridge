@@ -54,6 +54,9 @@ internal sealed class LogicalDialogueUnit
         _members = ownedSnapshots ? members.ToArray() : members.Select(t => t.Copy()).ToArray();
         if (_members.Length == 0) throw new ArgumentException("A logical unit requires source records");
         IsMessage = isMessage;
+        // Same immutable attribution as the detached Members view, without
+        // cloning each turn and its dependencies for every pair comparison.
+        SingleInputEvidence = UtteranceAttribution.SingleInputEvidence(_members);
         var first = _members[0]; var last = _members[^1];
         AnchorEventId = first.EventId; Role = first.Role; Origin = first.Origin;
         SessionId = first.SessionId; SourceEventId = first.SourceEventId; Timestamp = first.Timestamp;
@@ -121,6 +124,7 @@ internal sealed class LogicalDialogueUnit
     public string RequestId { get; }
     public string SourceEventId { get; }
     public bool IsMessage { get; }
+    internal string? SingleInputEvidence { get; }
     public bool HasGaps { get; }
     public bool HeadKnown { get; }
     public bool TailKnown { get; }
@@ -130,6 +134,11 @@ internal sealed class LogicalDialogueUnit
     public long FirstSequence { get; }
     public long LastSequence { get; }
     public string AnchorEventId { get; }
+    // Immutable values only. Do not copy a complete MemoryTurn and all
+    // dependency arrays merely to build one semantic index row.
+    internal string AnchorDeliveryState => _members[0].DeliveryState;
+    internal string AnchorSemanticVersion => MemoryStore.SemanticSourceVersion(_members[0]);
+    internal ManuscriptReference? PageReference => _members.Length == 1 ? _members[0].PageReference : null;
     public DateTimeOffset Timestamp { get; }
     public IReadOnlyList<MemoryTurn> Members => _members.Select(t => t.Copy()).ToArray();
     public IReadOnlyList<LogicalDialogueRun> Runs { get; }
@@ -341,8 +350,15 @@ internal sealed class LogicalDialogueCatalog
         for (int i = 0; i < accepted.Count; i++)
         {
             var row = accepted[i];
-            if (ambiguousSequence[i] || !HistoryBoundary.TryReplyBubble(row, out string request, out int chunk))
+            if (!HistoryBoundary.TryReplyBubble(row, out string request, out int chunk))
             {
+                // Keep the original evidence in the archive. A recognisable
+                // display fragment with no usable owner is not an utterance.
+                if (row.Role == "assistant" && HistoryBoundary.TryReplyId(row.EventId, out _, out _))
+                {
+                    omissions.Add("unresolved_reply_owner:" + row.EventId);
+                    continue;
+                }
                 units[i] = BuildUnit(new[] { row }, false,
                     ambiguousSequence[i] ? "ambiguous_sequence;independent_record_only" : null);
                 continue;
@@ -354,14 +370,14 @@ internal sealed class LogicalDialogueCatalog
         foreach (var group in groups.Values)
         {
             int slot = group[0].Slot;
-            // Equal session sequences have already been removed above.
+            // Quarantine the whole owner if its order is indeterminate.
+            // Its presentation records must never vote independently.
             group.Sort((a,b) => a.Turn.Sequence.CompareTo(b.Turn.Sequence));
-            bool ambiguous = false;
+            bool ambiguous = group.Any(entry => ambiguousSequence[entry.Slot]);
             for (int i = 1; i < group.Count; i++)
                 if (group[i].Chunk <= group[i-1].Chunk) { ambiguous = true; break; }
             if (ambiguous)
-                foreach (var entry in group) units[entry.Slot] = BuildUnit(new[] { entry.Turn }, false,
-                    "ambiguous_chunk_order;independent_record_only");
+                omissions.Add("ambiguous_reply_order:" + group[0].Turn.EventId);
             else units[slot] = BuildUnit(group.Select(t => t.Turn).ToArray(), true, null);
         }
         return new(units.Where(unit => unit != null).ToArray(), omissions.AsReadOnly());
@@ -402,6 +418,12 @@ internal sealed class LogicalDialogueSelection : IReadOnlyList<MemoryTurn>
         => new(LogicalDialogueCatalog.Build(records).Units, directHitEventIds, null, sparkEventIds);
     public IReadOnlyList<LogicalDialogueUnit> Units { get; }
     public IReadOnlyList<string> DirectHitEventIds { get; }
+    // Let the independent semantic pass run as if the follow-up had not
+    // filled any lexical seats. Its own hits retain their original roles.
+    internal IReadOnlyCollection<string> FollowUpEventIds { get; init; } = Array.Empty<string>();
+    // Exact answer versions surfaced via their original inputs. This is
+    // request-local retrieval provenance, never saved to an utterance.
+    internal IReadOnlyDictionary<string, string>? ReplySearchCues { get; init; }
     public IReadOnlyList<string> SparkEventIds { get; }
     public IReadOnlyList<string> ProbeEventIds { get; }
     public int Count => _records.Length;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -19,31 +20,106 @@ internal sealed partial class MemoryStore
         // Legacy/missing observations remain unknown; no archive/request clock.
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public DateTimeOffset? FullDeliveryCompletedAtUtc { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public DisplayAppend? Afterbeat { get; init; }
     }
-    private Dictionary<string, ReflectionDeliveryReceipt>? _reflectionDeliveries;
+
+    // Delivery has two boundaries. Do not change the original question, generated
+    // body, attempt, or its ranges. Only a completed presenter callback may bind
+    // that exact prefix to the new, complete set of displayed raw events.
+    private sealed record DisplayAppend(int MainCount, string MainVersion, string FullVersion, string Attempt);
+
+    internal void FinishDisplayedAfterbeat(ApiResult reply)
+    {
+        if (!reply.IsAfterbeat || reply.IsLocalFallback || reply.Error.Length != 0
+            || reply.StagedFrom is not { Count: > 0, Input.Length: > 0 } anchor
+            || reply.AfterbeatParentRequestId != anchor.Request || reply.SourceUserEventId != anchor.Input
+            || reply.AfterbeatChunkOffset != anchor.Count || reply.Text != anchor.PlannedText
+            || reply.Delivery is not { IsFullyDelivered: true } tail || tail.UnknownChunks > 0
+            || tail.RequestId != reply.RequestId || tail.UserEventId != anchor.Input
+            || tail.AttemptId != reply.Response.AttemptId || tail.GeneratedText != anchor.PlannedText
+            || reply.DeliveredText != tail.DeliveredText) return;
+        try
+        {
+            lock (_experienceLock)
+            {
+                var ledger = ReflectionDeliveries();
+                if (!ledger.TryGetValue(anchor.Input, out var prior) || prior.Afterbeat != null
+                    || prior.SessionId != _sessionId || prior.RequestId != anchor.Request
+                    || !prior.Complete || prior.Outcome != "completed" || prior.ShownChunks != anchor.Count
+                    || prior.LastShownEventId != anchor.Request + ":" + (anchor.Count - 1)) return;
+                var view = GetExperienceValidationView();
+                var rows = view.GetOwnerReplyEvents(_sessionId, anchor.Input, "model", anchor.Request);
+                if (rows.Count != anchor.Count + tail.ShownChunks.Count || view.HasAmbiguousEventIds
+                    || !view.TryGetUnique(anchor.Input, out var input) || input.SessionId != _sessionId
+                    || input.Role != "user" || input.Origin != "user" || input.Sequence + 1 != rows[0].Sequence
+                    || rows.Where((t,i) => t.EventId != anchor.Request + ":" + i
+                        || t.Sequence != input.Sequence + 1 + i || t.DeliveryState != "delivered"
+                        || i >= anchor.Count && t.Text != tail.ShownChunks[i-anchor.Count].Text).Any()) return;
+                var main = new LogicalDialogueUnit(rows.Take(anchor.Count).ToArray(), true);
+                var full = new LogicalDialogueUnit(rows, true);
+                if (main.Text != anchor.MainDisplay || full.HasGaps || full.Text != main.Text + tail.DeliveredText) return;
+                var next = prior with {
+                    LastShownEventId = rows[^1].EventId, ShownChunks = rows.Count,
+                    FullDeliveryCompletedAtUtc = tail.CompletedAtUtc,
+                    Afterbeat = new(anchor.Count, main.VersionFingerprint, full.VersionFingerprint, anchor.Attempt)
+                };
+                if (!ledger.TryUpdate(anchor.Input, next, prior)) return;
+                SaveReflectionDeliveries();
+                ReflectionMaterialChanged();
+            }
+        }
+        catch (Exception error)
+        {
+            NativeEventLog.Trace("memory.afterbeat.unverified", "mod", "system", "display extension unavailable", error.GetType().Name);
+        }
+    }
+
+    private DisplayAppend? RecordedAppend(LogicalDialogueUnit unit) =>
+        ReflectionDeliveries().TryGetValue(unit.SourceEventId, out var receipt)
+        && receipt.SessionId == unit.SessionId && receipt.RequestId == unit.RequestId ? receipt.Afterbeat : null;
+
+    private static LogicalDialogueUnit? VerifiedMain(LogicalDialogueUnit unit, DisplayAppend append)
+    {
+        if (unit.VersionFingerprint != append.FullVersion || unit.HasGaps || !unit.HeadKnown
+            || append.MainCount <= 0 || append.MainCount >= unit.Members.Count) return null;
+        var main = new LogicalDialogueUnit(unit.Members.Take(append.MainCount).ToArray(), true);
+        return main.VersionFingerprint == append.MainVersion ? main : null;
+    }
+
+    internal bool ObservationMatches(AnswerQuestion question, LogicalDialogueUnit unit)
+    {
+        if (RecordedAppend(unit) is not { } append) return unit.VersionFingerprint == question.ReplyVersion;
+        return question.End == ObservationEnd.Displayed && append.MainVersion == question.ReplyVersion
+            && VerifiedMain(unit, append) != null;
+    }
+    private ConcurrentDictionary<string, ReflectionDeliveryReceipt>? _reflectionDeliveries;
     private long _reflectionMaterialGeneration;
     internal long ReflectionMaterialGeneration => System.Threading.Interlocked.Read(ref _reflectionMaterialGeneration);
     private void ReflectionMaterialChanged() => System.Threading.Interlocked.Increment(ref _reflectionMaterialGeneration);
     private string ReflectionDeliveryPath => Path.Combine(_root, "v4-reflection-delivery-v1.json");
-    private Dictionary<string, ReflectionDeliveryReceipt> ReflectionDeliveries()
+    private ConcurrentDictionary<string, ReflectionDeliveryReceipt> ReflectionDeliveries()
     {
-        if (_reflectionDeliveries != null) return _reflectionDeliveries;
-        _reflectionDeliveries = new(StringComparer.Ordinal);
+        var published = System.Threading.Volatile.Read(ref _reflectionDeliveries);
+        if (published != null) return published;
+        // History projection can run off-thread. Publish only a fully loaded index.
+        var loaded = new ConcurrentDictionary<string, ReflectionDeliveryReceipt>(StringComparer.Ordinal);
         try
         {
             if (File.Exists(ReflectionDeliveryPath))
                 foreach (var receipt in JsonSerializer.Deserialize<ReflectionDeliveryReceipt[]>(File.ReadAllText(ReflectionDeliveryPath)) ?? Array.Empty<ReflectionDeliveryReceipt>())
                     if (receipt.Version == 1 && !string.IsNullOrEmpty(receipt.UserId) && !string.IsNullOrEmpty(receipt.RequestId))
-                        _reflectionDeliveries[receipt.UserId] = receipt;
+                        loaded[receipt.UserId] = receipt;
         }
         catch (Exception error)
         {
             NativeEventLog.Trace("memory.reflection.delivery_load_error", "mod", "system", "delivery metadata unavailable; old sessions remain terminal-unknown", error.GetType().Name);
         }
-        return _reflectionDeliveries;
+        return System.Threading.Interlocked.CompareExchange(ref _reflectionDeliveries, loaded, null) ?? loaded;
     }
     private bool SaveReflectionDeliveries()
     {
+        System.Threading.Interlocked.Increment(ref _reflectionReceiptRevision);
         if (!_longTermEnabled || !_experienceArchiveEnabled) return false;
         try
         {
@@ -73,6 +149,29 @@ internal sealed partial class MemoryStore
         if (!ReflectionDeliveries().TryGetValue(userId, out var receipt) || receipt.RequestId != requestId)
             BeginReflectionDelivery(userId, requestId);
     }
+    // A local command ends here, including an invalid command. Leaving a
+    // received user event open would stall subsequent reflection windows.
+    // No model request, interaction order or displayed reply was produced.
+    internal void CloseLocalManagementInput(MemoryTurn input)
+    {
+        if (input.EventId.Length == 0 || input.SessionId != _sessionId) return;
+        var receipts = ReflectionDeliveries();
+        if (!receipts.TryAdd(input.EventId, new(1, input.EventId, "local:" + input.EventId, _sessionId,
+            "local_management", false, ""))) return;
+        if (!SaveReflectionDeliveries() && _history.LastOrDefault(t => t.EventId == input.EventId) is { } local)
+        {
+            // The short-term file can be kept independently of long-term archiving.
+            // Keep the command distinct without activating the disabled archive.
+            local.LocalManagementInput = true;
+            SaveList("sessions\\v4-native-chat.json", _history);
+        }
+        ReflectionMaterialChanged();
+    }
+    // Route by an observed transaction, never by parsing an archived sentence.
+    private bool IsLocalManagementInput(MemoryTurn turn) => turn.Role == "user" && turn.Kind == "chat"
+        && (turn.LocalManagementInput || ReflectionDeliveries().TryGetValue(turn.EventId, out var receipt)
+            && receipt.SessionId == turn.SessionId && receipt.Outcome == "local_management");
+
     internal void EndUnstartedReflectionDelivery(string userId)
     {
         string id = "not_started:" + userId;
@@ -108,7 +207,7 @@ internal sealed partial class MemoryStore
     private bool ReflectionDisplayedPrefixArchived(ReflectionDeliveryReceipt receipt, HashSet<string>? archivedIds = null)
     {
         if (receipt.ShownChunks == 0) return true;
-        archivedIds ??= ReadExperiences(includeSuppressed: true).Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
+        archivedIds ??= GetExperienceValidationView().ReflectionArchive.Ids;
         int suffix = receipt.LastShownEventId.LastIndexOf(':');
         if (suffix < 0) return false;
         string replyId = receipt.LastShownEventId[..suffix];
@@ -147,14 +246,15 @@ internal sealed partial class MemoryStore
     {
         if (!ReflectionDeliveries().TryGetValue(user.EventId, out var receipt))
             return "terminal_unknown; only archived received/delivered text is evidence; not a verified complete exchange";
-        var archive = ReadExperiences(includeSuppressed: true);
-        var archivedIds = archive.Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
-        if (!ReflectionDisplayedPrefixArchived(receipt, archivedIds))
+        // The same ordered, unfiltered archive as ReadExperiences(true).
+        // Borrow the index under the capture lock. Receipts are read live.
+        var view = GetExperienceValidationView().ReflectionArchive;
+        if (!ReflectionDisplayedPrefixArchived(receipt, view.Ids))
             return "unsettled; known_displayed_prefix_missing; not a complete exchange";
-        if (!ReflectionDeliveryMatchesArchive(receipt, archive))
+        if (!ReflectionDeliveryMatchesArchive(receipt, view.Archive, view.LastReplies))
             return "terminal_unknown; delivery_receipt_stale; archived display differs from receipt; not a verified complete exchange";
         if (receipt.Outcome == "open" && receipt.SessionId != _sessionId)
             return "interrupted_unknown; only archived displayed prefix is evidence; not a complete exchange";
-        return "outcome=" + receipt.Outcome + ";complete=" + ReflectionDeliveryComplete(user, archivedIds, archive);
+        return "outcome=" + receipt.Outcome + ";complete=" + ReflectionDeliveryComplete(user, view.Ids, view.Archive, view.LastReplies);
     }
 }

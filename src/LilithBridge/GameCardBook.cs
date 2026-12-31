@@ -78,6 +78,22 @@ internal sealed class SharedGameCard
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 #endif
     public string? picture_hash { get; set; }
+#if !NETFRAMEWORK || MONO
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+    // A page-supplied snapshot at keep time. Not the model's utterance,
+    // a program, a photo or proof that somebody made a particular edit.
+    public string? sheet { get; set; }
+    internal static bool SheetFits(string value)
+    {
+        if(value.Length is <7 or >9024)return false;
+        var v=value.Split(',');
+        return v.Length==4 && int.TryParse(v[0],NumberStyles.None,CultureInfo.InvariantCulture,out int w)
+            && int.TryParse(v[1],NumberStyles.None,CultureInfo.InvariantCulture,out int h)
+            && w is >0 and <=256 && h is >0 and <=256 && w*h<=9000 && v[3].Length==w*h
+            && v[2].Length is >0 and <=8 && v[2].All(c=>c is >= 'A' and <= 'Z' or >= '0' and <= '9')
+            && v[3].All(c=>c is >= 'a' and <= 'z' or >= '0' and <= '9');
+    }
     public SharedGameCard() { }
     internal bool Valid() => GameCardBook.IsId(id) && at is { Length: >0 and <=40 }
         && DateTimeOffset.TryParse(at,CultureInfo.InvariantCulture,DateTimeStyles.None,out _)
@@ -89,6 +105,7 @@ internal sealed class SharedGameCard
         && move is { Length: <=40 } && line is { Length: <=180 }
         && (move.Length > 0 || line.Length > 0)
         && (moment==null || moment.Fits(move,line))
+        && (sheet==null || game==edition && moment!=null && SheetFits(sheet))
         && (game=="tug" && move==RopePull.Invent ? moment!=null && pull?.Valid()==true : pull==null)
         && (track==null || (game=="sports" && moment==null && track.Length<=2 && track.Trim('1','2').Length==0));
 }
@@ -137,6 +154,12 @@ internal sealed class GameCardBook
         foreach (var f in new DirectoryInfo(_dir).EnumerateFiles("*.json").OrderByDescending(f=>f.LastWriteTimeUtc))
             if (Read(Path.GetFileNameWithoutExtension(f.Name)) is { } card && (game == null || card.game == game))
                 yield return card;
+    }
+
+    internal string? RestoreSheet(string edition,string id)
+    {
+        var card=Read(id);
+        return card!=null && card.game==edition && card.edition==edition ? card.sheet : null;
     }
 
 #if NETFRAMEWORK && !MONO

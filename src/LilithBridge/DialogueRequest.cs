@@ -7,6 +7,13 @@ using System.Threading.Tasks;
 
 namespace LilithBridge;
 
+// Numbers only. Published by the worker continuation and consumed once by local telemetry.
+internal sealed class ArchiveRecoveryMeasurement
+{
+    internal int? LockWaitMs;
+    internal int? VersionMapBuilds;
+}
+
 // Owned by one ordinary user request. Never persisted as character state.
 internal sealed record DialogueGeneration(bool Thinking, string Effort, int MaxTokens)
 {
@@ -163,6 +170,7 @@ internal sealed partial class DialogueRequest : IDisposable
     private readonly object _b1Ownership = new();
     internal bool IsAutonomousImpulse { get; init; }
     internal bool IsOrdinaryParticipation { get; init; }
+    internal Action? ParticipationPrepared;
     internal bool IsEmbodiedParticipation { get; init; }
     internal bool IsOwnInquiry { get; init; }
     internal ConversationPageAnchor? EarlierConversation { get; set; }
@@ -263,6 +271,13 @@ internal sealed partial class DialogueRequest : IDisposable
     internal bool RecoveredUnknownTool { get; set; }
     internal bool RetriedPrivateMarkup { get; set; }
     internal Func<LilithChoicePlan, string>? PresentChoicesHandler { get; set; }
+    // Only this turn's host may attach a table. No game, file or network access is supplied here.
+    internal Func<string,string>? TogetherAct { get; set; }
+    internal int TogetherCallsThisTurn { get; set; }
+    internal bool TogetherAvailable => TogetherAct != null && TogetherCallsThisTurn < 5
+        && !_disposed && !IsCancelled && RequestConfig.ModelProvider == "deepseek"
+        && SharedTurn == null && AtOldTurn == null && !IsEmbodiedParticipation
+        && (!IsAutonomousImpulse || IsOrdinaryParticipation);
     internal Func<int, string, bool, string>? ScheduleAmbushHandler { get; set; }
     internal Func<WebForageArgs, CancellationToken, Task<string>>? WebForageHandler { get; set; }
     internal Func<StageActArgs, CancellationToken, Task<string>>? StageActHandler { get; set; }
@@ -276,7 +291,6 @@ internal sealed partial class DialogueRequest : IDisposable
     internal string ConsumedChoiceFeedback { get; set; } = "";
     internal ChoiceOutcomeKind ConsumedChoiceKind { get; set; }
     internal string SuppliedSparkNoteId { get; set; } = "";
-    internal bool SkipNaturalMemory { get; set; }
     internal PendingRoomChangeBatch? PendingRoomChanges { get; set; }
     internal string ConsumedStageInteractionLine { get; set; } = "";
     internal long ConsumedStageInteractionSeq { get; set; }
@@ -345,7 +359,7 @@ internal sealed partial class DialogueRequest : IDisposable
     }
     private int TurnHttpLimit => MaxHttpAttempts + ActionCredits;
     internal bool WorkbenchCalledThisTurn { get; set; }
-    internal bool HasEmbodiedVerbHandlers => PresentChoicesHandler != null || ScheduleAmbushHandler != null
+    internal bool HasEmbodiedVerbHandlers => TogetherAvailable || PresentChoicesHandler != null || ScheduleAmbushHandler != null
         || WebForageHandler != null || StageActHandler != null
         || UnifiedRoomHandler != null || CellHandler != null
         || RoomReadHandler != null || RoomWriteHandler != null
@@ -356,6 +370,7 @@ internal sealed partial class DialogueRequest : IDisposable
     // Local elapsed times only. Update gaps include other work and time spent
     // outside the game. Never treat them as model latency or a rendered FPS.
     internal int? RecoveryMs, ArchiveRecoveryMs, SemanticBasisMs, ArchiveBasisMs, ComposeMs, ArchiveComposeMs, OwnerComposeMs, ValidationMs;
+    internal ArchiveRecoveryMeasurement? ArchiveRecovery;
     internal int MaxPreparingUpdateGapMs, MaxPendingUpdateGapMs;
     internal int ValidationChecks, ValidationTotalMs;
     private long _lastPreparingUpdate;
@@ -388,7 +403,7 @@ internal sealed partial class DialogueRequest : IDisposable
     internal string[] ReflectionToolTargetIds {get;set;} = Array.Empty<string>();
     internal ReflectionReasonBasis? ReflectionToolReasonBasis {get;set;}
     internal ReflectionReasonBasis? ReflectionProtocolReasonBasis {get;set;}
-    private static ReflectionReasonBasis? MergeReflectionBases(params ReflectionReasonBasis?[] bases)
+    internal static ReflectionReasonBasis? MergeReflectionBases(params ReflectionReasonBasis?[] bases)
     {
         var present = bases.Where(b => b != null).Cast<ReflectionReasonBasis>().ToArray();
         var generated=present.SelectMany(b=>b.GeneratedSources??Array.Empty<PublicExpressionGeneratedSource>()).Distinct().ToArray();
@@ -429,6 +444,12 @@ internal sealed partial class DialogueRequest : IDisposable
         if(!outcome.MethodSourcesTracked)ReviewDerivationUntracked=true;
         return true;
     }
+    // Only an actual read extends this particular path. Another alias or
+    // regular search may return to an earlier turning point.
+    private readonly Dictionary<string, string[]> _clueOrigins = new(StringComparer.Ordinal);
+    internal ArchiveClue NextArchiveClue(string alias, LogicalDialogueUnit source) =>
+        new(source.Key, source.VersionFingerprint, _clueOrigins.GetValueOrDefault(alias) ?? Array.Empty<string>());
+
     internal bool RegisterReviewOutcome(ReviewToolOutcome outcome,Action register)
     {
         lock(_b1Ownership)
@@ -439,7 +460,40 @@ internal sealed partial class DialogueRequest : IDisposable
                     ||!RegisterReviewSupply(outcome.SourceRecords,outcome.SourceViews,outcome.SourceVersions))return false;
                 if(outcome.SourceSnapshot is {} historySnapshot && (historySnapshot.HasChatHistory || historySnapshot.HasExactB1 || historySnapshot.HasLogicalMessage))
                 {ChatHistorySnapshots.Add(historySnapshot);ChatHistoryBudgetActive |= historySnapshot.HasChatHistory || historySnapshot.HasExactB1;}
+                RememberPaperRead(outcome);
                 if (CanLeaveLine) outcome.ObservePointedSources(this);
+                if (outcome.ExperienceTraversal is { Graph.ShownOnly: true } traversal
+                    && !outcome.IsControlReceipt && !outcome.InspectionBodiesOmitted)
+                    BindVisibleTraversalReferences(traversal, outcome.Json);
+                if (outcome.OpenedTrail?.Citations is { } page && !outcome.IsControlReceipt && !outcome.InspectionBodiesOmitted)
+                    BindCitationReferences(page, outcome.Json);
+                if (outcome.OpenedTrail is { Places.Length: > 0 } opened && outcome.Json == opened.Json
+                    && !outcome.IsControlReceipt && !outcome.InspectionBodiesOmitted)
+                    RegisterVisibleArchiveUnits(opened.Places.Select(place => (place.Unit, place.Alias)));
+                if (outcome.LogicalMessage is { ReplySettings: { } replies } own && !outcome.IsControlReceipt
+                    && !outcome.InspectionBodiesOmitted && outcome.Json == own.Json)
+                {
+                    RememberReplyFocus(own, replies);
+                    RegisterVisibleArchiveUnits(replies.Select((r, i) => (r.ArchiveRef, Page: own.Pages[2*i+1]))
+                        .Where(t => t.ArchiveRef != null && t.Page.BodyIncluded && t.Page.Text == t.Page.Unit.Text
+                            && outcome.Json.Contains(t.ArchiveRef, StringComparison.Ordinal))
+                        .Select(t => (t.Page.Unit, t.ArchiveRef!)));
+                }
+                if (outcome.LogicalMessage is { Then: { } scene } heard && !outcome.IsControlReceipt
+                    && !outcome.InspectionBodiesOmitted && heard.Pages.All(p => p.BodyIncluded)
+                    && (scene.EarlierAlias != null || scene.LaterAlias != null) && outcome.Json == heard.Json)
+                {
+                    if (scene.EarlierAlias != null) RegisterVisibleArchiveUnit(heard.Pages[0].Unit, scene.EarlierAlias);
+                    if (scene.LaterAlias != null) RegisterVisibleArchiveUnit(heard.Pages[^1].Unit, scene.LaterAlias);
+                }
+                if (outcome.ContextDiscovery is { Clue: { } clue, ShortRefs: { } refs } matches
+                    && !outcome.IsControlReceipt && !outcome.InspectionBodiesOmitted && outcome.Json == matches.Json)
+                {
+                    RegisterVisibleArchiveUnits(matches.Items.Where(m => m.Unit != null && m.Offset == 0
+                        && m.Text == m.Unit.Text && refs.ContainsKey(m.Reference)).Select(m => (m.Unit!, refs[m.Reference])));
+                    var visited = clue.Ancestors.Append(clue.Reference).ToArray();
+                    foreach (var alias in refs.Values) _clueOrigins[alias] = visited;
+                }
                 register();return true;
             }
             return outcome.SourceSnapshot is { } snapshot?snapshot.TryUse(Apply):Apply();
@@ -530,27 +584,12 @@ internal sealed partial class DialogueRequest : IDisposable
         && Interlocked.CompareExchange(ref _memoResultContinuationStarted, 1, 0) == 0;
     public const string ScreenRequest = "<screen:request>";
     public string Id { get; } = Guid.NewGuid().ToString("N");
-    public UserMemoryOperationResult? MemoryOperation { get; private set; }
-    public bool BindMemoryOperation(string sourceEventId, UserMemoryOperationResult outcome)
-    {
-        if (sourceEventId != UserEventId || !outcome.ContinueDialogue || MemoryOperation != null) return false;
-        MemoryOperation = outcome;
-        return true;
-    }
-
-    public string MemoryOperationContext() => MemoryOperation == null ? "" :
-        "\n[本轮长期记录操作的实际结果] "
-        + (MemoryOperation.Succeeded
-            ? MemoryOperation.Reason == "already_current" ? "当前记录已是新值；本轮没有新增版本。"
-            : MemoryOperation.Reason == "already_applied" ? "同一输入以前已处理；当前事实以本次供给的现存记录为准。"
-            : "本轮明确更正已保存为同一条记录的新版本；当前长期材料已更新。"
-            : "本轮没有提交长期记录。" + MemoryOperation.Reply)
-        + "继续回应玩家的话。不要把未提交说成更新成功；记录没更新也不代表旧值可以否定玩家这次的新陈述。";
-
     public string UserEventId { get; }
     public DialogueGeneration Generation { get; }
     public int ReviewNoteMaxTokens { get; }
     private readonly bool _nativeToolsInitiallyEnabled;
+    // Unlike individual offers, this route remains native for the entire request.
+    internal bool NativeTranscriptGuaranteed => _nativeToolsInitiallyEnabled;
     public bool NativeTools => CanLeaveLine || CanUseEncounterText || CanInspectInterventions || _nativeToolsInitiallyEnabled || ScreenshotNative || CanStopReview || HasEmbodiedVerbHandlers;
     // This is the selected carrier, not permission to capture. Vision and the
     // one-attempt/cancellation guards still live in CanRequestScreen.
@@ -581,6 +620,7 @@ internal sealed partial class DialogueRequest : IDisposable
         if (outcome.IsControlReceipt || (Lookup & LookupReceipt.Material) != 0) return;
         bool supplied = !outcome.InspectionBodiesOmitted && (
             outcome.OpenedFuture != null || outcome.OpenedTrail != null
+            || outcome.LogicalMessage is { Status: "ok", PendingRead.IncludeOriginal: true }
             || outcome.LogicalMessage?.Pages.Any(p => p.BodyIncluded && p.Text.Length > 0) == true
             || outcome.ContextDiscovery?.Items.Any(i => i.Text.Length > 0) == true
             || outcome.GeneratedReply is { BodyText.Length: > 0 }
@@ -800,6 +840,12 @@ internal sealed partial class DialogueRequest : IDisposable
         Token.ThrowIfCancellationRequested();
     }
 
+    internal void ObserveModelResponse(bool imageAttached, ApiResponseDiagnostic response)
+    {
+        if (response.WebSocket == null) ObserveResponse(imageAttached, response.HttpStatus);
+        else if (imageAttached && response.TerminalEvent == "response.completed") FrameAccepted = true;
+    }
+
     public void ObserveResponse(bool imageAttached, int httpStatus)
     {
         if (imageAttached && httpStatus == 200) FrameAccepted = true;
@@ -867,11 +913,13 @@ internal sealed partial class DialogueRequest : IDisposable
         bool received = !reconsider && step is { Mode: "read", IncludePriorThought: false, Offset: 0 }
             && step.OperationId.Length == 0 && step.SourceRefs.Count == 1
             && step.SourceRefs[0].Equals("#received", StringComparison.OrdinalIgnoreCase);
-        bool finish = received && CanFinishPreviousReply || !reconsider && CanFinishReading(step);
+        bool located = !reconsider && CanFinishLocatedReview(step);
+        bool finish = located || received && CanFinishPreviousReply || !reconsider && CanFinishReading(step);
         if (ReviewBudget is { } process)
         {
             if (!process.Accept(reconsider, out rejection, finish)) { ReviewRejectedCalls++; return false; }
             _previousReplyRequested |= received && PreviousReply != null;
+            if (located && _locatedReview?.Earlier is {} pageStart) EarlierConversation = pageStart;
             ReviewCalls++;if(reconsider)ReconsiderCalls++;return true;
         }
         if (ReviewCalls >= ReadLimit && !finish)
@@ -884,22 +932,27 @@ internal sealed partial class DialogueRequest : IDisposable
         if (HttpAttempts + neededHttp > MaxHttpAttempts)
         { ReviewRejectedCalls++; rejection = "http_budget"; return false; }
         _previousReplyRequested |= received && PreviousReply != null;
+        if (located && _locatedReview?.Earlier is {} anchor) EarlierConversation = anchor;
         ReviewCalls++;
         if (reconsider) ReconsiderCalls++;
         rejection = "";
         return true;
     }
 
-    public void Cancel() { lock (_b1Ownership) { WaitStatus.Complete(); if (!_disposed) _cancellation.Cancel(); } }
+    public void Cancel() { lock (_b1Ownership) { ParticipationPrepared = null; WaitStatus.Complete(); if (!_disposed) _cancellation.Cancel(); } }
     public void Dispose()
     {
         lock (_b1Ownership)
         {
             if (_disposed) return;
+            ParticipationPrepared = null;
             WaitStatus.Complete();
             _cancellation.Cancel();
             _cancellation.Dispose();
             _recallBase = _recallBoundary = "";
+            VisibleArchiveCarrier = null;
+            _mappedBlocks.Clear();
+            ClearEarlierWords();
             PreparedPresentation = null;
             OpenedSpeech = null;
             _disposed = true;

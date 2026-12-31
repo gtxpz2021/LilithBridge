@@ -24,6 +24,12 @@ internal readonly record struct ReflectionWindowSnapshot(string InputId, long Fa
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReflectionRevisitCompletion? LastRevisitCompletion { get; init; } = null;
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReflectionRevisitCompletion[]? EarlierRevisits { get; init; } = null;
+    // A pending private line can outlive the browsable window. Its proof
+    // remains solely for validation and erasure, never as another history row.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReflectionRevisitCompletion[]? ReferencedRevisits { get; init; } = null;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReflectionServiceCompletion? LastDialogueService { get; init; } = null;
     // Independent coverage fact: old-lane completion must not erase the last
     // current-session completion. Missing legacy data stays unknown.

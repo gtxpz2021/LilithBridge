@@ -130,11 +130,11 @@ internal sealed partial class DeepSeekClient
         =>review!=null&&(envelope.DialogueRequest is {HasChatHistorySupply:true} owner
             ?owner.TryUseChatHistory(use,review):review.TryUse(use));
 
-    private static string AdaptHistoryBudgetPayload(BridgeConfig config,string json,string kind="main")
+    private static string AdaptHistoryBudgetPayload(BridgeConfig config,string json,string kind="main", DialogueRequest? request=null)
     {
         if(!config.IsOpenAI)return json;
         json=OpenAIProtocol.BuildRequest(config,json,kind);
-        return config.UsesChatGPT?ChatGPTProtocol.Adapt(json):json;
+        return config.UsesChatGPT?ChatGPTProtocol.AdaptTurn(json, request?.PlanPreview):json;
     }
     private static bool ChatHistoryFits(BridgeConfig config,Dictionary<string,object> payload,List<object> messages,
         string callId,string result,DialogueRequest request)
@@ -143,7 +143,7 @@ internal sealed partial class DeepSeekClient
         {
             var prospective=new Dictionary<string,object>(payload){["messages"]=messages.Concat(new object[]{
                 new {role="tool",tool_call_id=callId,content=result}}).ToArray()};
-            long bytes=HistoryBudget.Charge(AdaptHistoryBudgetPayload(config,SerializeTimed(prospective)));
+            long bytes=HistoryBudget.Charge(AdaptHistoryBudgetPayload(config,SerializeTimed(prospective),request:request));
             return request.ChatHistoryRequestFits(bytes);
         }
         catch{return false;}
@@ -195,7 +195,7 @@ internal sealed partial class DeepSeekClient
         try
         {
             var prospective=new Dictionary<string,object>(payload){["messages"]=messages.ToArray()};
-            long main=HistoryBudget.Charge(AdaptHistoryBudgetPayload(config,SerializeTimed(prospective)));
+            long main=HistoryBudget.Charge(AdaptHistoryBudgetPayload(config,SerializeTimed(prospective),request:request));
             var worst=Enumerable.Range(0,Math.Clamp(config.ReviewMaxRecords,1,ReviewContext.MaxRecordsLimit))
                 .Select(i=>new ReviewMaterialView("a:budget"+i,"lilith",DateTimeOffset.UnixEpoch,"delivered",0,700,new string('界',700),false)).ToArray();
             var args=new ReviewToolArgs(new string('界',ReviewContext.MaxQuestionChars),"reconsider","",Array.Empty<string>(),false);

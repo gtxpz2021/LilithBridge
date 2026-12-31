@@ -26,14 +26,15 @@ internal sealed partial class MemoryStore
             return EvaluateReadableB1Sources(supplied);
         }
     }
-    private bool EvaluateReadableB1Sources(B1Packet supplied,Dictionary<string,B1Resolution>? sharedResolutionMemo=null)
+    private bool EvaluateReadableB1Sources(B1Packet supplied,Dictionary<B1Ref,B1Resolution>? sharedResolutionMemo=null)
     {
         // This live boolean gate also runs during display ticks. Borrow the
         // existing archive index under its lock instead of copying history;
         // restore resolver state before any general reader can observe it.
+        using var validation=BeginSourceValidation();
         using var borrowed=BeginBorrowedB1BooleanRead();
         var doc=BeginBorrowedB1ReadInScope();
-        if(doc==null)return false;
+        if(doc==null || !RejoinedB1Current(doc, supplied))return false;
         if(sharedResolutionMemo!=null)_b1ResolutionMemo=sharedResolutionMemo;
         foreach(var old in supplied.Materials)
         {

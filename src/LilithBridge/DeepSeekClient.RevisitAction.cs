@@ -74,13 +74,20 @@ internal sealed partial class DeepSeekClient
         catch (JsonException) { return null; }
     }
 
-    internal static string RevisitActionOfferContext(ThoughtRevisitTarget[] targets)
+    internal static string RevisitActionOfferContext(ThoughtRevisitTarget[] targets, DialogueRequest request)
     {
         if (targets.Length == 0) return "";
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("[可选重访想法（供 revisit_thought 引用，target 仅本轮有效，按需选用）]");
         for (int i = 0; i < targets.Length; i++)
-            sb.Append('#').Append(i + 1).Append(" | ").AppendLine(RevisitLocatorText(targets[i].VisibleText));
+        {
+            // A #T handle exists only for a complete, visible thought line.
+            // Match the exact source version, never the text or the position.
+            var target = targets[i];
+            string? handle = request.ThoughtSourceHandles.FirstOrDefault(p => p.Value == target.Target).Key;
+            sb.Append('#').Append(i + 1).Append(" | ").AppendLine(handle != null
+                ? "见 " + handle : RevisitLocatorText(target.VisibleText));
+        }
         return sb.ToString().TrimEnd();
     }
 

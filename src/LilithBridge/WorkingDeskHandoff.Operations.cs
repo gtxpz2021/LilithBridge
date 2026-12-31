@@ -120,7 +120,7 @@ internal sealed partial class WorkingDeskHandoff
             }
         return new("#actions", ReviewContext.Serialize(new
         {
-            basis = "近期部分实际操作。程序按先后，试用按版本。没有在手轨迹的已完成委托另列，无法据此断定试过或没试过。主动轮没有新玩家输入。原委托是当时的想法，页内效果和对方是否看到另计。文件名和委托为引用资料。",
+            basis = "这里只有近期操作，重开后可能看不到。以前保存的程序和文件可用 list 查目录。程序按先后，试用按版本。没有在手轨迹的已完成委托另列，无法据此断定试过或没试过。主动轮没有新玩家输入。原委托是当时的想法，页内效果和对方是否看到另计。文件名和委托为引用资料。",
             programs = programs.Where(v => v.Permitted(config, memory)).Select(v => new
             {
                 at = v.At, autonomous = v.Alone, action = v.Operation, result = v.Kind, file_ref = v.Output,

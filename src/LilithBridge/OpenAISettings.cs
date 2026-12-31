@@ -72,6 +72,13 @@ internal static partial class ConfigStore
         config.ResponseObservationEnabled = false;
     }
     internal static BridgeConfig SetOpenAIOption(string name, string value)
+        => SaveOpenAIOption(name, value, null);
+
+    // A click in an old drawer must never write to another account or to the plan profile.
+    internal static BridgeConfig SetApiModel(BridgeConfig selected, bool background, string value)
+        => SaveOpenAIOption(background ? "background.model" : "model", value, selected);
+
+    private static BridgeConfig SaveOpenAIOption(string name, string value, BridgeConfig? selected)
     {
         if (name is not ("provider" or "auth_mode" or "model" or "reasoning_effort" or "allow_runtime_data" or "max_output_tokens" or "timeout_seconds"
             or "background.enabled" or "background.model" or "background.reasoning_effort" or "background.max_output_tokens" or "background.timeout_seconds"))
@@ -82,6 +89,11 @@ internal static partial class ConfigStore
             string? before = File.Exists(path) ? File.ReadAllText(path) : null;
             var document = before == null ? new JsonObject() : JsonNode.Parse(before) as JsonObject
                 ?? throw new InvalidDataException("Config root must be an object");
+            if (selected != null && (!ApiModelCatalog.IsApi(selected)
+                || selected.DataDirectory != root || document["llm_provider"]?.GetValue<string>() != "openai"
+                || document["openai"]?["auth_mode"]?.GetValue<string>() == "chatgpt"
+                || selected.ApiKey != OpenAICredentialStore.Read(root)))
+                throw new InvalidOperationException("API account changed");
             if (name == "provider")
             {
                 if (value is not ("openai" or "deepseek" or "local")) throw new ArgumentException("Invalid provider");
@@ -209,6 +221,42 @@ internal static class OpenAICredentialStore
     internal static void Delete(string root) { if (Exists(root)) File.Delete(PathFor(root)); }
 }
 
+// Only used by the settings drawer. The catalogue is a list of IDs, not an
+// entitlement to generate or a description of supported generation parameters.
+internal static class ApiModelCatalog
+{
+    internal static bool IsApi(BridgeConfig c) => c.IsOpenAI && c.OpenAIAuthMode == "api_key";
+    internal static bool SameAccount(BridgeConfig a, BridgeConfig b) =>
+        IsApi(a) && IsApi(b) && a.DataDirectory == b.DataDirectory && a.ApiKey == b.ApiKey;
+
+    private static readonly System.Text.RegularExpressions.Regex Family = new(
+        @"^(?:gpt-(?<major>[0-9]{1,3})(?:\.(?<minor>[0-9]{1,3}))?o?|o[1-9][0-9]?)(?:-[a-z0-9]+)*$");
+    private static readonly System.Text.RegularExpressions.Regex Snapshot = new(@"-[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    private static readonly System.Text.RegularExpressions.Regex Specialty = new(
+        @"-(?:healthcare|search|realtime|audio|tts|transcribe|embedding|vision|image|codex|moderation|instruct|deep-research|computer-use|live)(?:-|$)");
+    private static int Rank(string id)
+    {
+        if (!OpenAIProtocol.ValidModel(id) || Specialty.IsMatch(id)) return -1;
+        var m = Family.Match(id);
+        if (!m.Success) return -1;
+        if (!m.Groups["major"].Success) return 0;
+        int major = int.Parse(m.Groups["major"].Value);
+        if (major < 4) return -1;
+        return 1000 * major + (m.Groups["minor"].Success ? int.Parse(m.Groups["minor"].Value) : 0);
+    }
+    internal static string[] Candidates(IEnumerable<string> ids) => ids.Distinct(StringComparer.Ordinal)
+        .Select(id => new { Id=id, Rank=Rank(id) }).Where(m => m.Rank >= 0)
+        .OrderBy(m => Snapshot.IsMatch(m.Id)).ThenByDescending(m => m.Rank)
+        .ThenBy(m => m.Id, StringComparer.Ordinal).Select(m => m.Id).ToArray();
+    internal static string[] Choices(string[]? catalogue, string selected)
+    {
+        var choices = catalogue is {Length:>0} ? catalogue : OpenAIProtocol.Presets;
+        return OpenAIProtocol.ValidModel(selected)
+            ? new[] { selected }.Concat(choices).Distinct(StringComparer.Ordinal).ToArray()
+            : choices;
+    }
+}
+
 internal static class OpenAISettings
 {
     internal const string ResponsesUrl = "https://api.openai.com/v1/responses";
@@ -220,15 +268,47 @@ internal static class OpenAISettings
         429 => "OpenAI HTTP 429：额度不足或请求受限；没有自动重试",
         _ => "OpenAI HTTP " + code + "：请求失败；没有自动切换服务商"
     };
-    internal static async Task<string[]> FetchModelsAsync(string root, CancellationToken token)
+    internal static Task<string[]> FetchModelsAsync(string root, CancellationToken token)
+        => FetchApiCatalogAsync(root, token, null);
+
+    internal static async Task<string[]> FetchApiCatalogAsync(string root, CancellationToken token,
+        BridgeConfig? selected, HttpMessageHandler? handler = null, Func<string,string>? keyReader = null)
     {
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-        using var request = Request(root, HttpMethod.Get, "https://api.openai.com/v1/models");
-        using var response = await client.SendAsync(request, token).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException(HttpError((int)response.StatusCode));
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
-        return doc.RootElement.GetProperty("data").EnumerateArray().Select(m => m.GetProperty("id").GetString() ?? "")
-            .Where(OpenAIProtocol.ValidModel).Distinct().OrderBy(id => id).ToArray();
+        const string url = "https://api.openai.com/v1/models";
+        if (selected != null && (!ApiModelCatalog.IsApi(selected) || selected.DataDirectory != root))
+            throw new InvalidOperationException("请先选择 API 密钥。");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        token = deadline.Token;
+        using var client = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false });
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var cursors = new HashSet<string>(StringComparer.Ordinal);
+        string page = url;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            using var request = Request(root, HttpMethod.Get, page, keyReader);
+            if (selected != null && selected.ApiKey != request.Headers.Authorization?.Parameter)
+                throw new InvalidOperationException("密钥已变更，请重新刷新。");
+            using var response = await client.SendAsync(request, token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) throw new InvalidOperationException(HttpError((int)response.StatusCode));
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+            var body = doc.RootElement;
+            var items = body.GetProperty("data").EnumerateArray();
+            foreach (var item in items)
+            {
+                if (!item.TryGetProperty("id", out var row) || row.ValueKind != JsonValueKind.String) continue;
+                string id = row.GetString() ?? "";
+                if (OpenAIProtocol.ValidModel(id)) ids.Add(id);
+            }
+            if (!body.TryGetProperty("has_more", out var more) || !more.GetBoolean()) break;
+            string cursor = body.GetProperty("last_id").GetString() ?? "";
+            if (!OpenAIProtocol.ValidModel(cursor) || !cursors.Add(cursor))
+                throw new InvalidDataException("模型目录分页异常。");
+            page = url + "?after=" + Uri.EscapeDataString(cursor);
+        }
+        token.ThrowIfCancellationRequested();
+        return ids.OrderBy(id => id, StringComparer.Ordinal).ToArray();
     }
     internal static async Task<string> TestSelectedConnectionAsync(BridgeConfig selected, CancellationToken token,
         HttpMessageHandler? handler = null, Func<string,string>? keyReader = null)

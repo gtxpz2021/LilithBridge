@@ -30,6 +30,11 @@ internal sealed partial class MemoryStore
                 ? new() : owner.B1Packet.Materials
                     .Where(m => m.Ref.Kind == "utterance" && m.DependencyRole == "original_utterance_candidate")
                     .Select(m => m.Ref with { Purpose = "history" }).Distinct().Take(2).ToList();
+            // Preserve the last offered passage across otherwise empty
+            // turns, so the same incidental match does not oscillate.
+            if (_b1DiscoveryShownSession != shown.SessionId) _lastOfferedReply = "";
+            if (owner.B1Packet.Materials.FirstOrDefault(m => m.Origin == "model"
+                && m.DependencyRole == "returned_speech") is { } offered) _lastOfferedReply = offered.Ref.Version;
             _b1DiscoveryShownEvent = shown.EventId;
             _b1DiscoveryShownSession = shown.SessionId;
         }
@@ -60,7 +65,7 @@ internal sealed partial class MemoryStore
         foreach (var root in roots.OrderBy(t => t.Timestamp).Take(2))
         {
             if (root.SessionId.Length == 0) continue;
-            var users = _b1ReadTurns.Values.Where(t => t.Kind == "chat" && t.SchemaVersion == 1
+            var users = _b1ReadTurns.Matching(t => t.Kind == "chat" && t.SchemaVersion == 1
                     && t.SessionId == root.SessionId && t.Role == "user" && t.Origin == "user"
                     && t.DeliveryState == "received")
                 .OrderBy(t => t.Timestamp).ThenBy(t => t.Sequence).ToList();
@@ -75,8 +80,7 @@ internal sealed partial class MemoryStore
         return selected.Values.OrderByDescending(t => t.Timestamp).ToList();
     }
 
-    private IReadOnlyList<MemoryTurn> B1OriginalPublicReply(MemoryTurn root) => _b1ReadTurns.Values
-        .Where(t => t.Kind == "chat" && t.SchemaVersion == 1 && t.SourceEventId == root.EventId
+    private IReadOnlyList<MemoryTurn> B1OriginalPublicReply(MemoryTurn root) => _b1ReadTurns.Matching(t => t.Kind == "chat" && t.SchemaVersion == 1 && t.SourceEventId == root.EventId
             && t.SessionId == root.SessionId && t.Role == "assistant" && t.Origin == "model"
             && t.DeliveryState == "delivered")
         .OrderBy(t => t.Sequence).ThenBy(t => t.Timestamp).ToList();

@@ -21,7 +21,8 @@ internal sealed partial class DialogueRequest
     }
 
     internal CellInput? OpenedLetter(string key) =>
-        CanUseOpenedLetter && _openedLetters.TryGetValue(key, out var item) ? EncounterWorkspace?.ReopenForWork(item) : null;
+        CanUseOpenedLetter && _openedLetters.TryGetValue(key, out var item)
+            && ReviewStore?.IsMentionTextAllowed(item.Name) == true ? EncounterWorkspace?.ReopenForWork(item) : null;
 
     // The receipt, after clipping, is also a possible input. No second
     // search, new archive permission, generated summary or implicit action.
@@ -30,6 +31,8 @@ internal sealed partial class DialogueRequest
     internal string[] ReadingKeys => _readings.Keys.ToArray();
     internal string ReadingGuide => _readingCount == 0 ? "" : " " + string.Join("、", _readings.Keys)
         + " 为本轮回看材料。#seen 加编号是回执 JSON。"
+        + (_readings.Values.Any(v => v.Proof.LogicalMessage != null)
+            ? "read_unit=logical_message 的原话在 JSON.parse(files[i].text).records 各项的 text，body_included=false 表示未展开。" : "")
         + (_readings.Values.Any(v => v.Proof.ThoughtRead != null)
             ? "单条想法的正文在 JSON.parse(files[i].text).records[0].text。" : "")
         + (_readingCount == _readings.Count ? "" : "带 .answer 的只有那次你已显示的气泡原文。")
@@ -40,13 +43,18 @@ internal sealed partial class DialogueRequest
         if (!CanCompute || outcome.SourceSnapshot == null || outcome.IsControlReceipt || outcome.InspectionBodiesOmitted
             || outcome.SuppliesPriorThought || outcome.Json.Length is 0 or > CellFiles.MaxInputBytes
             || _readings.Values.Any(v => v.Proof.Json == outcome.Json)) return;
+        // A try_back can also arrive without a lookup. Only a page actually
+        // opened through this turn's review consumes one of the two searches.
+        if (outcome.OpenedFuture is { Thread.Head.TryOnce: true } trial && ReferenceEquals(Future, trial)
+            && ReviewSuppliedText.LastOrDefault() == outcome.Json)
+            _openedTrial = trial;
         if (outcome.ThoughtRead is { } page)
         {
             // The packet keeps full turns even for a directory, a clipped body,
             // or a repeat pointer. Only the registered record itself is input.
             if (page.Status != "ok" || !ReviewToolEnabled || !ChatHistorySnapshots.Contains(outcome.SourceSnapshot)
                 || ReviewSuppliedText.LastOrDefault() != outcome.Json || page.DataVersion != outcome.ReadDataVersion) return;
-            if (page.Options.Scope == "focus" && Future?.Via == "try_once"
+            if (page.Options.Scope == "focus" && (Future?.Via == "try_once" || OpenedTrial || CanSeekFuture)
                 && outcome.Json == DeepSeekClient.ThoughtReadJson(page, this)) _readingDirectory = outcome;
             if (page is not { Options.Scope: "record", Items.Count: 1 }) return;
             var item = page.Items[0];
@@ -72,32 +80,47 @@ internal sealed partial class DialogueRequest
         _readings.Add(key, (outcome, null));
         // The same text-reading program can work on a displayed reply. Bind
         // it to the exact delivered receipt, never a trial or a repeat pointer.
-        if (outcome.LogicalMessage is { Status: "ok", Then.Tried: false, Pages.Count: >= 2 } scene
-            && scene.Pages[1] is { BodyIncluded: true, Offset: 0, NextOffset: null,
+        if (outcome.LogicalMessage is { Status: "ok", Then.Tried: false } scene
+            && scene.ExchangeReply is { BodyIncluded: true, Offset: 0, NextOffset: null,
                 Unit: { Role: "assistant", Origin: "model", IsMessage: true, HeadKnown: true, HasGaps: false } } reply
             && reply.Text == reply.Unit.Text && scene.Pages.All(p => p.BodyIncluded)
             && MemoryStore.SemanticTextHash(outcome.Json) == outcome.ReadDataVersion)
             _readings.Add(key + ".answer", (outcome, reply.Text));
     }
 
-    // Two searches may have located both pieces, one still folded. Only
-    // on the occasion she chose can the last step open that exact edition.
-    // The directory never becomes a JS input, nor do we choose the record.
+    // Opening a saved trial herself and locating a note use both searches,
+    // in either order. Only the offered edition may be unfolded. The original
+    // trial still needs its other input in hand, never a directory excerpt.
+    private FutureView? _openedTrial;
+    private bool OpenedTrial => _openedTrial != null && ReferenceEquals(Future, _openedTrial);
     private ReviewToolOutcome? _readingDirectory;
     internal string[] ReadingLocators()
     {
         if (_readingDirectory is not { ThoughtRead: { } page, SourceSnapshot: { } snapshot }
-            || IsAutonomousImpulse || Future?.Via != "try_once" || !CanReadPreviousConversation
+            || IsAutonomousImpulse || (Future?.Via != "try_once" && !OpenedTrial) || !CanReadPreviousConversation
             || ReviewCalls != ReviewContext.MaxCallsPerTurn || (ReviewBudget?.Calls ?? ReviewCalls) != ReviewCalls
             || CanFinishPreviousReply || ReviewHttpLeft < 1 || !ChatHistorySnapshots.Contains(snapshot)
             || ReadingAtHand is not { NeedsReading: true } method || method.Resolve(this) == null
             || !ReviewSupplyPermitted() || !snapshot.IsPermitted()) return Array.Empty<string>();
         var missing = method.Inputs.Where(k => KeptReading.IsReview(k) && !ReadingKeys.Any(id => ReviewInputType(id) == k)).ToArray();
-        if (missing.Length != 1 || method.Inputs.Count(KeptReading.IsReview) < 2) return Array.Empty<string>();
+        if (missing.Length != 1) return Array.Empty<string>();
+        if (OpenedTrial)
+        {
+            if (method.Inputs.Length != 2 || !method.Inputs.Contains("#input") || WordsForWork("#input") == null)
+                return Array.Empty<string>();
+        }
+        else if (method.Inputs.Count(KeptReading.IsReview) < 2) return Array.Empty<string>();
         return page.Items.Where(i => i.Material.Ref.Kind is "note" or "lesson" or "reading"
                 && "#review." + i.Material.Ref.Kind == missing[0])
             .Select(i => _reviewAliasesByHandle.TryGetValue(new("thought", i.Material.Ref.Key, "", i.Material.VersionFingerprint),
                 out var alias) ? alias : "").Where(alias => alias.Length > 0).ToArray();
+    }
+
+    internal string QuestionForLocatedThought(string alias)
+    {
+        if (!RequestConfig.ReviewContextSlimSchema || !alias.StartsWith("#", StringComparison.Ordinal)
+            || !ReadingLocators().Contains(alias, StringComparer.Ordinal)) return "";
+        return _readingDirectory?.SourceSnapshot?.ThoughtDirectoryQuestion ?? "";
     }
 
     internal bool CanFinishReading(ReviewToolArgs? step) =>

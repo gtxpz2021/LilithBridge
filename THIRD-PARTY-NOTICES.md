@@ -15,12 +15,12 @@
 
 ## 旧 IL2CPP 准备材料（历史）
 
-- 旧版 Setup 中 `setup/offline-cache/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.769+32fb12f.zip` 原样固定官方归档（v0.5.3-beta 的 Setup 与更新 ZIP 均不含此二进制归档，仍保留迁移校验摘要），34325441字节，SHA `12f70b8d7489c0931de5dada591b0e2eb6dc9d16a17161fe15f4144912f8924f`。BepInEx 6 为 LGPL-2.1；完整许可、上游 `32fb12f` 源码ZIP及来源收据在 `THIRD-PARTY-SOURCES/BepInEx/`。归档内 Doorstop 4.5.0、CoreCLR、Il2CppInterop/Cpp2IL 等各自独立，其完整通知/对应源码范围仍未逐项闭合；thin更新ZIP不含该归档。该归档与本次 Mono 加载链的许可闭合是两件事，不能互相替代。
+- 旧版 Setup 中 `setup/offline-cache/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.769+32fb12f.zip` 原样固定官方归档（自 v0.5.3-beta 起，Setup 与更新 ZIP 均不含此二进制归档，仍保留迁移校验摘要），34325441字节，SHA `12f70b8d7489c0931de5dada591b0e2eb6dc9d16a17161fe15f4144912f8924f`。BepInEx 6 为 LGPL-2.1；完整许可、上游 `32fb12f` 源码ZIP及来源收据在 `THIRD-PARTY-SOURCES/BepInEx/`。归档内 Doorstop 4.5.0、CoreCLR、Il2CppInterop/Cpp2IL 等各自独立，其完整通知/对应源码范围仍未逐项闭合；thin更新ZIP不含该归档。该归档与本次 Mono 加载链的许可闭合是两件事，不能互相替代。
 - Python3.12.10 NuGet原包含Python LICENSE与自带pip通知，普通EXE和thin更新ZIP均内嵌，归档SHA `0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8`，不归项目MIT。
 - 普通EXE的25个小wheel逐项见 `INSTALL-NETWORK-INVENTORY.json`，保留未改原wheel归档及其中通知；BGE的10个小配置/说明文件也逐项锁定，原ModelScope/HF同源。没有据此声称全部第三方许可均已单独核完。
 - 专门源码ZIP不含上述第三方二进制、wheel或模型正文；保留第三方上游源码、许可与来源记录。原作语料仍只随安装候选，非MIT，授权状态不变。
 
-## v0.5.3-beta Mono 加载链的许可闭合与剩余边界
+## v0.5.4-beta Mono 加载链的许可闭合与剩余边界
 
 **已补齐（2026-12-16）：**
 
@@ -36,4 +36,4 @@
 - **原作语料与角色材料**：`setup/story/first-game.collection.jsonl`（第一作 2076 条脚本整理）与 `PersonaDefaults.cs` 中的原作示例/角色引用仍不归项目 MIT；既有再分发授权证据为 `not_established`。
 - **可选语音包/模型**：SenseVoice、Qwen3-TTS、FlashSR、audiocpp_server、BGE 及 wheel 各有独立许可或模型条款；本仓库的 MIT 不覆盖它们，也未在本轮完成逐项法务核对。
 
-**更正说明：** 此前文档把 BepInEx 5.4.23.6 写成“BepInEx 项目为 LGPL2.1-or-later”，这是把旧 BepInEx 6（IL2CPP）的许可证误套到 BepInEx 5 上。现已更正：BepInEx 5.4.23.6 为 MIT；Doorstop 4.6.0 为 LGPL-2.1；旧 BepInEx 6 be.769 为 LGPL-2.1。v0.5.2-beta 已发布的 Setup / thin / source 二进制（`a128b99d…` / `40895378…` / `a59346f0…`）未重新打包，其内嵌文档是构建时快照；本文与 Release 的 [许可与源码补充包](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.2-beta/LilithBridge-Licenses-0.5.2-beta.zip) 记录了上版更正。本版另附 LilithBridge-Licenses-0.5.3-beta.zip。
+**更正说明：** 此前文档把 BepInEx 5.4.23.6 写成“BepInEx 项目为 LGPL2.1-or-later”，这是把旧 BepInEx 6（IL2CPP）的许可证误套到 BepInEx 5 上。现已更正：BepInEx 5.4.23.6 为 MIT；Doorstop 4.6.0 为 LGPL-2.1；旧 BepInEx 6 be.769 为 LGPL-2.1。v0.5.2-beta 已发布的 Setup / thin / source 二进制（`a128b99d…` / `40895378…` / `a59346f0…`）未重新打包，其内嵌文档是构建时快照；本文与 Release 的 [许可与源码补充包](https://github.com/gtxpz2021/LilithBridge/releases/download/v0.5.2-beta/LilithBridge-Licenses-0.5.2-beta.zip) 记录了该次更正。本版另附 LilithBridge-Licenses-0.5.4-beta.zip。

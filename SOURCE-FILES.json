@@ -3,93 +3,93 @@
   "files": [
     {
       "path": ".gitattributes",
-      "bytes": 1524,
-      "sha256": "62f384c5d1c3903724847c7267cff53ac00f1cf068e6a22256dc7304be199769"
+      "bytes": 1502,
+      "sha256": "e6bbd0ade3004cfb2e7ea3e6d3282463d521fdc414e289741f4a78c98c96e4a2"
     },
     {
       "path": ".gitignore",
-      "bytes": 516,
-      "sha256": "e2189b12f0e0b2dfb3f926ed956170c795962faba329a7c288724b2eda155f40"
+      "bytes": 475,
+      "sha256": "3ea68ade6821cbc9483fca0360fa79152ff158584736a4bacf516e1ab701d282"
     },
     {
       "path": "AGENTS.md",
-      "bytes": 30290,
-      "sha256": "696a5a6021747e44b5ea81880bd0c1e2cb232ffcb7f452445754a4cd63a6357c"
+      "bytes": 31091,
+      "sha256": "013caf238d7d7d9b89fd698c227f014e136ad9c953260cc6137b8ce78b6fee3f"
     },
     {
       "path": "ARCHITECTURE.md",
-      "bytes": 24153,
-      "sha256": "57b86ddf5bfd6f0f4bc28d6cdeab5e08277d4f628740bedfaf275e7ac26ae298"
+      "bytes": 24020,
+      "sha256": "2812049fda5471abd36a44c9cec65ba3c3fd1d8701de54918a2575a2e305fe97"
     },
     {
       "path": "BUILD-IDENTITY.txt",
-      "bytes": 5521,
-      "sha256": "4385f8517922058126683e8586e9e348054f8e0d428e53fedc7b0a16240d2865"
+      "bytes": 5556,
+      "sha256": "77755ee5da9207960cf9b882d631462c4621cb158e616214b26b499c1226ea27"
     },
     {
       "path": "BUILD.md",
-      "bytes": 3719,
-      "sha256": "1b77f09add287f457fa54cf764226b83c97ce1f1ad51ab0ced9e204c76f492e2"
+      "bytes": 4410,
+      "sha256": "aac9947cf337242871ee370397a45a953e99f2aec931d74886bf85c4c46c80a3"
     },
     {
       "path": "CANDIDATE-VALIDATION.md",
-      "bytes": 1103,
-      "sha256": "4eab8cae571557d750b06e76dfd9767d3bd34f12a514c1efd53d6f5977951292"
+      "bytes": 3823,
+      "sha256": "e749e7dd2f7efc99add0d9ad91b63ae6a565f11741ef4adb70667c5cb0ddeb31"
     },
     {
       "path": "CANDIDATE.json",
-      "bytes": 5521,
-      "sha256": "4385f8517922058126683e8586e9e348054f8e0d428e53fedc7b0a16240d2865"
+      "bytes": 5556,
+      "sha256": "77755ee5da9207960cf9b882d631462c4621cb158e616214b26b499c1226ea27"
     },
     {
       "path": "DEEPSEEK-SETUP-REVIEW.zh-CN.md",
-      "bytes": 1599,
-      "sha256": "3064efb1ef4054fe01b2c2bfdd2d4ef22a7eac472ae0ed33669f47b2def03372"
+      "bytes": 1207,
+      "sha256": "869f728edf79906a4da6f4ec187e0aae93718af596e407f53724bf75b83ef3bb"
     },
     {
       "path": "DEPENDENCIES.md",
-      "bytes": 4559,
-      "sha256": "2ccc2cc09005d8e7606e0cd8753f570edd65f8bd2670ea3382b9458a7df3771f"
+      "bytes": 5159,
+      "sha256": "5c11e01fedd8b925e49c2c4adebf1419fd8c707906723ea7bb9f88d904965090"
     },
     {
       "path": "FEEDBACK.zh-CN.md",
-      "bytes": 2186,
-      "sha256": "9b25593d1994a85a0f8c4463a8d5e8487dc1fcd6a1934dbdff0c10a66dac70b6"
+      "bytes": 2603,
+      "sha256": "805aecd022c03251e75ef0fc9b9cc5dc33f048e0b0be37c809409e8d3787b652"
     },
     {
       "path": "INSTALL-CHAIN.zh-CN.md",
-      "bytes": 8978,
-      "sha256": "4698daaed80da342741ecff5624bffad00a3f9dc992ffed127ac696a22105030"
+      "bytes": 9225,
+      "sha256": "4a1ea700941bc415eaac7f0e93624910ce012ab1cd39b828820121c1e7b1f094"
     },
     {
       "path": "INSTALL-NETWORK-INVENTORY.json",
-      "bytes": 31154,
-      "sha256": "66577cbecc9c685db0a3214419d922f81b6e1bca875cacca95993741b94e0986"
+      "bytes": 30839,
+      "sha256": "72853525f1189a491baea9fb70319a6fa5c2feb9991545ec3fccd4117ed87eb0"
     },
     {
       "path": "LICENSE",
-      "bytes": 1087,
-      "sha256": "62c5efbbcbc5edb31188bcdb7ee711e13fa10e57bb918167eab078f4e81aa424"
+      "bytes": 1066,
+      "sha256": "2ba419c4f13d26b5461c483e1fa0956f6dc73daf33d60d5939cfd2a53f109b6c"
     },
     {
       "path": "LICENSE-BUNDLE-README.md",
-      "bytes": 2535,
-      "sha256": "fbd32818362416ac89ef792d6cb66f2813b87f2c5321fa43083d1f21d2d3053f"
+      "bytes": 2534,
+      "sha256": "2b7d1319df20d66fe35159357879cd7ee3ca316334253303c2220235b6734612"
     },
     {
       "path": "LICENSE-STATUS.md",
-      "bytes": 5987,
-      "sha256": "c2a66aa89926ebfc2f851c629b23ca730bc541091190d793f796833c4257ad1b"
+      "bytes": 5956,
+      "sha256": "c85ab817488b221e66dff9f47d93a6e756e2a27e3e0c1d07da3d566735eea311"
     },
     {
       "path": "LICENSES/BepInEx-5.4.23.6-MIT.txt",
-      "bytes": 1083,
-      "sha256": "dbfeb372fd35d28379a24fbf10a1d2d102b1ed2ccd30b3ad69c2db97fe493c01"
+      "bytes": 1062,
+      "sha256": "e6e534ef6f4347b6449407ee046a3d09cb0174c6f688c996ad0bed94b74b3933"
     },
     {
       "path": "LICENSES/BepInEx.Harmony-MIT.txt",
-      "bytes": 1078,
-      "sha256": "1562a639d7aeab4f9ab3a262e0c96c593b29a99b55031fd1ec8394ee6dd77727"
+      "bytes": 1057,
+      "sha256": "feb87a2e0c305de3464cc44077da5393c52d8ca6362d37427157d04ec6f4510d"
     },
     {
       "path": "LICENSES/HarmonyX-MIT.txt",
@@ -108,8 +108,8 @@
     },
     {
       "path": "LICENSES/Mono.Cecil.txt",
-      "bytes": 1115,
-      "sha256": "695240dc7a42d87f437375b326cf1bcafa40c7dc6af5aa6737213a6d9f271f48"
+      "bytes": 1096,
+      "sha256": "337e09e19b9e83a660c8999c1812b45069d3b8da042d62069b36a8952fa97770"
     },
     {
       "path": "LICENSES/MonoMod-MIT.txt",
@@ -123,8 +123,8 @@
     },
     {
       "path": "LICENSES/UnityDoorstop-LGPL-2.1.txt",
-      "bytes": 27030,
-      "sha256": "7ffe1954587c77dfba1cf8eb9b2ea743671fa6e63f9e7a2f258119d42e14eefe"
+      "bytes": 26526,
+      "sha256": "20c17d8b8c48a600800dfd14f95d5cb9ff47066a9641ddeab48dc54aec96e331"
     },
     {
       "path": "LICENSES/dotnet-runtime-MIT.txt",
@@ -133,63 +133,63 @@
     },
     {
       "path": "NETWORK-CANDIDATE.md",
-      "bytes": 7148,
-      "sha256": "f099ebf17b20ffa54fba4e5d970054538a909c55b591e60aa3d2e53a86dbc60e"
+      "bytes": 7813,
+      "sha256": "bc1d6d6981d35df0abb50d78413d474bf6ff06d1fe0a7b05d83eb3843894316d"
     },
     {
       "path": "NETWORK-DIAGNOSTIC.md",
-      "bytes": 1029,
-      "sha256": "4256025e1583ea19b7a056b5156c76bb25be3d31e5da3fb79378a17466d69f48"
+      "bytes": 1124,
+      "sha256": "8292949e52bbc2769d8fa54c44c972c23e93cf1740fc0895b4b602e9b07b87a3"
     },
     {
       "path": "NORMAL-USE.zh-CN.md",
-      "bytes": 16460,
-      "sha256": "6bd593a58145a236a248b68fe4d3ddeccce242db85b0f5da8cb0dd28171715b3"
+      "bytes": 25292,
+      "sha256": "4f38749521179ad01a33e592fd908856a7500a706cb53db591c4840a879365cb"
     },
     {
       "path": "Optional-Recall.ps1",
-      "bytes": 1500,
-      "sha256": "95b132c66a7340e9273880ae6af4648158d385c998fbfdf45faca16f8ea2a50c"
+      "bytes": 1478,
+      "sha256": "d242302902833f84d33b5d25f213f66142fda538ee4fdc0f16ea84560104d13f"
     },
     {
       "path": "QUICK-START.md",
-      "bytes": 1614,
-      "sha256": "f4204a4fdf8247441ecea10a977a50b0bfb2938aae65d6c5bf7e04fb8819826c"
+      "bytes": 2035,
+      "sha256": "61b813c025cb9134e847c5ea6b3937aab6c02e2a0ef7e7a85fc6794eaf4ad134"
     },
     {
       "path": "README-LOCAL-RESEARCH.txt",
-      "bytes": 7148,
-      "sha256": "f099ebf17b20ffa54fba4e5d970054538a909c55b591e60aa3d2e53a86dbc60e"
+      "bytes": 7813,
+      "sha256": "bc1d6d6981d35df0abb50d78413d474bf6ff06d1fe0a7b05d83eb3843894316d"
     },
     {
       "path": "README.md",
-      "bytes": 14983,
-      "sha256": "59c65cd7e03f2118a62688db8fb9c86d107e1d0e3b2da538cac0b5418e4a8c86"
+      "bytes": 8867,
+      "sha256": "7c20028bc5256913672d496e5569373b9498b9a6a14bbf7202bf7645118077af"
     },
     {
       "path": "RECALL-CHECK-REVIEW.zh-CN.md",
-      "bytes": 4950,
-      "sha256": "0faacaa8b2a3a3a0c46e6e5221dc0b0b0c05e3e503244f94c7ae0cec5cabd3fb"
+      "bytes": 5104,
+      "sha256": "6e013d1c4d5455dca8b3421e73279f56d2c1bad9394fbbcb5702d06bd5099262"
     },
     {
       "path": "RELEASE-NOTES.zh-CN.md",
-      "bytes": 7148,
-      "sha256": "f099ebf17b20ffa54fba4e5d970054538a909c55b591e60aa3d2e53a86dbc60e"
+      "bytes": 7813,
+      "sha256": "bc1d6d6981d35df0abb50d78413d474bf6ff06d1fe0a7b05d83eb3843894316d"
     },
     {
       "path": "SOURCE-IDENTITY.json",
-      "bytes": 5521,
-      "sha256": "4385f8517922058126683e8586e9e348054f8e0d428e53fedc7b0a16240d2865"
+      "bytes": 5556,
+      "sha256": "77755ee5da9207960cf9b882d631462c4621cb158e616214b26b499c1226ea27"
     },
     {
       "path": "SOURCE-MATERIALS.json",
       "bytes": 3985,
-      "sha256": "47fa24c795bd5222eea875be7b16da92e976835b6daa12e0f40434e227a114f1"
+      "sha256": "3a1afa7bbcf145e0950682b76738a0ee338daf03f7a03c7cc9441c6e050447b0"
     },
     {
       "path": "THIRD-PARTY-NOTICES.md",
-      "bytes": 8102,
-      "sha256": "da17c4f3791dfc8c180f53ebd8a4139b3c2048f546797cbdf7258c32548ce807"
+      "bytes": 8108,
+      "sha256": "e065656dc151a705cae86c43b6940b1ebe9387eb0a118f49785bff471ab134ee"
     },
     {
       "path": "THIRD-PARTY-SOURCES/BepInEx/BepInEx-32fb12f-source.zip",
@@ -198,8 +198,8 @@
     },
     {
       "path": "THIRD-PARTY-SOURCES/BepInEx/BepInEx-LGPL-2.1.txt",
-      "bytes": 25820,
-      "sha256": "fcceae7f61fe78d843ae4a2c9afa61bd215f7864e6c9d946c511ff23a9221dc0"
+      "bytes": 25338,
+      "sha256": "f2ceca48af033d8adf337a8f9453e633cfad10a1f8c9fec2e5ae55a2d8ffe952"
     },
     {
       "path": "THIRD-PARTY-SOURCES/BepInEx/NOTICE.md",
@@ -248,13 +248,13 @@
     },
     {
       "path": "UPGRADE-COMPATIBILITY.zh-CN.md",
-      "bytes": 12981,
-      "sha256": "952419c8c7984f206d385e9a12ead7b28be543b444a7955574b61a70afb997d4"
+      "bytes": 13901,
+      "sha256": "69a355744ddaa7a8760e7bc5021cc989e4951881132e3b337b56f064afd0a10b"
     },
     {
       "path": "Verify-Package.ps1",
-      "bytes": 2435,
-      "sha256": "8d35784fedac44457656323ce474f27dc3626f1160a48d1486907a15e9098c46"
+      "bytes": 2403,
+      "sha256": "760350a2fce75e4eacca3bba526aff1af619bc4682b1112de0f3aac305248c76"
     },
     {
       "path": "auto-resources-on-candidate3.patch",
@@ -273,58 +273,58 @@
     },
     {
       "path": "config.example.json",
-      "bytes": 4068,
-      "sha256": "fcc1c943e274d3c836b10e6f092808b87473b89dada5ccbfe7ba2aca3da3033d"
+      "bytes": 3934,
+      "sha256": "b8e2a3c1cbd38f7fa646f7d65456e420a889cd5aa85e01cab63c507f36f71b7c"
     },
     {
       "path": "docs/ARCHITECTURE.md",
-      "bytes": 465,
-      "sha256": "4a585da6eed928623633c7e6c23c32c04f32d8c154379321fac2f7d293dfc4ce"
+      "bytes": 1062,
+      "sha256": "475cd6efb7e79b47265a9ca6b2581a6b29c7ee1da7d0a24b89ad35fcce639a98"
     },
     {
       "path": "docs/DEPENDENCIES.md",
-      "bytes": 4566,
-      "sha256": "4e57e309d139e7192b304585dc9f7c3ec6304bd78a9fd8d81206a4e1f560da15"
+      "bytes": 5170,
+      "sha256": "304110eeae95cb961ee231b4755b53d50c4df4ba3d2466db72aa3d066e638500"
     },
     {
       "path": "docs/HANDOFF-PROTOCOL.md",
-      "bytes": 1764,
-      "sha256": "cad4c700e2054ae3e5c355e4ffc0880acc8feccc7794e3ea42af4a935cc2baa2"
+      "bytes": 4221,
+      "sha256": "511bba51465620c6b9e381aed1b3f882b2c28f978063f82a7af62b54816ecba9"
     },
     {
       "path": "docs/INSTALLER-WIZARD.md",
-      "bytes": 6943,
-      "sha256": "113fddcf4bad138146530db8584f29262853f86393b21e179729453e5d35a082"
+      "bytes": 7457,
+      "sha256": "e0612c2a8626e637b11c22aaab4100dc7abf387df158c2115875efc8c6550955"
     },
     {
       "path": "docs/PLAYER-GUIDE.md",
-      "bytes": 9140,
-      "sha256": "5437b6bafae167f24fd52f0daf0a00de78a701bb06e087fc7098c992422146cf"
+      "bytes": 3486,
+      "sha256": "0a2336dc16952447fe98de765b6a862948855d524c8992703135a734b9827051"
     },
     {
       "path": "docs/RELEASE-NOTES-fix2.md",
-      "bytes": 2202,
-      "sha256": "6ca11398e34363f0af41f194c6670c077376c1a2b569a0112732eac8b5787737"
+      "bytes": 2184,
+      "sha256": "eef9e5061884e86580ca390bf4614bea701a53b93b4ae24abb41a192ff74d0a1"
     },
     {
       "path": "docs/RELEASE-NOTES-rc3.md",
-      "bytes": 4093,
-      "sha256": "2c87c6ba3338f6c4d495dc146a41580c1fbb9717c21b6895061e2464d147866a"
+      "bytes": 4061,
+      "sha256": "00788403da8a3221e2f582d4b64be8282512f4291da625731aa4a33d2d10b873"
     },
     {
       "path": "docs/RELEASE-NOTES-unified-r3.md",
-      "bytes": 1567,
-      "sha256": "d92e60faac6f2a2ad06ffcc1defa799caa7e55c5e1716cb850d71b4c6226bd25"
+      "bytes": 1552,
+      "sha256": "db5053a0a7f1398ce906dec8085c1c8d05de3630b2524716a3fd63ab42f923c5"
     },
     {
       "path": "docs/TECHNICAL-NOTES.md",
-      "bytes": 2158,
-      "sha256": "f1e86a90325f3b31f3ef62a46350574cb0dce8501c1a4decab2e0bff470d9cf0"
+      "bytes": 18712,
+      "sha256": "5c14db21320a13b0e52bd33d2521fd030cc9176b40ce42d92c471456b8d028df"
     },
     {
       "path": "docs/UPGRADE-COMPATIBILITY-fix2.md",
-      "bytes": 2225,
-      "sha256": "47f6d317ab60ea731371b44e7491fd2bf3e4e5acbbd69b48b5edb83d4b1ee356"
+      "bytes": 2210,
+      "sha256": "f3c1b4d532879a15fba5259324012e3edc8d5a390b5bed7c1f344dac4d2c13e1"
     },
     {
       "path": "network-and-cache-on-64a92.patch",
@@ -333,8 +333,8 @@
     },
     {
       "path": "optional-recall/probe-fixture/identity.json",
-      "bytes": 192,
-      "sha256": "d27a1cf5149cbb01bfa031a804bdbc68755d320263840165f6bf51e560bfd7ee"
+      "bytes": 188,
+      "sha256": "7c206f63db2f16091f541869935cde2c45ace74f24524b0fc534454c20b0cf8b"
     },
     {
       "path": "optional-recall/probe-fixture/model-manifest.json",
@@ -358,13 +358,13 @@
     },
     {
       "path": "optional-recall/synthetic_worker_launcher.py",
-      "bytes": 1396,
-      "sha256": "a7cdcbe8f720053d2d2fb6a49ac524496f2b09d78b4f3b237737bffbb15b381a"
+      "bytes": 1357,
+      "sha256": "85ceefa6cf3a99336fd5b1e1b5b9b1ef59d8adfd77985944905345c86edd4d7f"
     },
     {
       "path": "optional-recall/verify_runtime.py",
-      "bytes": 7020,
-      "sha256": "bb63a18aeeee311c05e4fdc35bfb96b06533ab27202af9638774cfadc9e8f7de"
+      "bytes": 6907,
+      "sha256": "1a5d8de2773197780a531d5481986a44a42b21ccb93bfcc273f54d019d6ced26"
     },
     {
       "path": "optional-recall/wheels.lock.json",
@@ -373,28 +373,28 @@
     },
     {
       "path": "optional/semantic-worker/INTEGRATION.md",
-      "bytes": 2307,
-      "sha256": "f6cc574fc5de7dd84940b01a2bc3c7a24c058edda8b1a279bac49e9aa78c5d93"
+      "bytes": 2287,
+      "sha256": "b8b4fc5b857eb3dee509f9c140a6589c9c3fa75991037a59989aa235019a0a85"
     },
     {
       "path": "optional/semantic-worker/MODEL-ACQUISITION.md",
-      "bytes": 1891,
-      "sha256": "70eff1969c91dc67e58528c3304caf840bccd4c35a933b1cf90854fbc103a908"
+      "bytes": 1862,
+      "sha256": "b71173267edb0e0911c75a7c2cff43f6707b189ff8f28b0cb9f39fb28f156bb8"
     },
     {
       "path": "optional/semantic-worker/NOTICE-REFERENCES.md",
-      "bytes": 1320,
-      "sha256": "6e66a0e8816a7275d225e44945cf1042d87a3f2b2200b2f1c3fbc88711bc3095"
+      "bytes": 1311,
+      "sha256": "d0a414747bbde12dcbd48fa484b11cf089a801069a983ce63bb2d7d99e560d82"
     },
     {
       "path": "optional/semantic-worker/README.md",
-      "bytes": 2247,
-      "sha256": "c4d5470cdb6d07066b3ec897b7c47cddbadc693b5058a8c546a743b28e1a3c66"
+      "bytes": 2202,
+      "sha256": "81bca9eb58819741f32cb4575b3f76b35328b663c91b2ddedf7a0c0fb2eb456b"
     },
     {
       "path": "optional/semantic-worker/Start-Worker.cmd",
-      "bytes": 609,
-      "sha256": "7e11d93dcb658d9762dfb9ff9948bac89e9acc1d3a3ef5bef3e984ff0b459d44"
+      "bytes": 597,
+      "sha256": "fddd1fb97cfb57f194bb72a89a6cd29cc5e463f9924de5659f8d3666788521e6"
     },
     {
       "path": "optional/semantic-worker/model-manifest.json",
@@ -418,8 +418,8 @@
     },
     {
       "path": "optional/semantic-worker/verify_model_files.py",
-      "bytes": 1425,
-      "sha256": "21b735cc9645b1f90d483a11d11268daf56b701a660751f4cd959160b3aa5a37"
+      "bytes": 1395,
+      "sha256": "7977998ec9d7c61f009dc11d717a83da973420890afa326170f83fa01e234325"
     },
     {
       "path": "optional/stt-worker/README.md",
@@ -458,8 +458,8 @@
     },
     {
       "path": "optional/tts-worker/test_tts_worker.py",
-      "bytes": 29211,
-      "sha256": "3d111fa54df38f3f83252f00ffbaf52b6fb8e5b315869f587bcc26a6cb0c38e6"
+      "bytes": 28669,
+      "sha256": "c37ed3d0d9eac5b91305c6f67d464507b2ce0c20ed60740e70a4794edce19793"
     },
     {
       "path": "optional/tts-worker/tts_worker.py",
@@ -473,13 +473,13 @@
     },
     {
       "path": "release/preview-20261101-rc3.json",
-      "bytes": 974,
-      "sha256": "bb76d6a13065a12f2107d18bf5697cb672c910489677dab78bc0ee520224461c"
+      "bytes": 957,
+      "sha256": "89f5e467726df88ad8c85f85bca62b467d27b481eb308d8cb72edc695b2aff5e"
     },
     {
       "path": "release/preview-20261103-rc3-fix2.json",
-      "bytes": 983,
-      "sha256": "fa61654a616551b67a4a806aacb8a92b7e5f52d710aa84fca6dd3dd0ffea9295"
+      "bytes": 966,
+      "sha256": "89dbe75fa7e98ef91163eb8b25a15fb5fd6a6255859d6526de1fc5590017e202"
     },
     {
       "path": "singlefile-on-cn15.patch",
@@ -500,6 +500,11 @@
       "path": "src/LilithBridge/ActionDirector.cs",
       "bytes": 3233,
       "sha256": "0157aa2aadb09755d55d6178cc7a2ea9f138fe5838760730a2629bec0baec153"
+    },
+    {
+      "path": "src/LilithBridge/ActionExecutor.Quiet.cs",
+      "bytes": 6743,
+      "sha256": "99777c6a60ed370880aa5ecdd749063da06b683fb1e289c19e096e60767313b9"
     },
     {
       "path": "src/LilithBridge/ActionExecutor.Waiting.cs",
@@ -527,9 +532,29 @@
       "sha256": "8883a27d139feb5c016be8b9833e8163905099cc0534f46132c0536d0ed4c68e"
     },
     {
+      "path": "src/LilithBridge/AnswerEvidence.cs",
+      "bytes": 11206,
+      "sha256": "ce54e0a0ba01f200d7223d53efb6255b8ec431c1922aded76769f95768f0c31c"
+    },
+    {
       "path": "src/LilithBridge/AnswerQuestion.cs",
-      "bytes": 10369,
-      "sha256": "622f41a7e8c71f5e6fae07122812a6c87fcbb4fa019491853d502f5234cb7da9"
+      "bytes": 15303,
+      "sha256": "68f810646f3e1a835a24566874eddb65edd109e68ece54b3f755ec9d9c3b4eef"
+    },
+    {
+      "path": "src/LilithBridge/AnswerSupply.Reflection.cs",
+      "bytes": 3588,
+      "sha256": "6b9819e27b9c2a42dd303e1507812c3b72adb377f8910469a94cc34ea14281bb"
+    },
+    {
+      "path": "src/LilithBridge/AnswerSupply.cs",
+      "bytes": 11280,
+      "sha256": "06bd462a94f05e5a8ad91df8fa5f3efe432eda4ce4f599cfda46fe3a7e9088df"
+    },
+    {
+      "path": "src/LilithBridge/AnswerThoughts.cs",
+      "bytes": 6687,
+      "sha256": "ea09b5e1c95537a02699830ee95a1b98acbcca5274c63c7a26ba1b2d3518a78d"
     },
     {
       "path": "src/LilithBridge/AppAwareness.cs",
@@ -537,14 +562,14 @@
       "sha256": "e8fbb5626d42909bebaa987856f6c8f65f7cfe0f09063e9014d43f0caf2a1c13"
     },
     {
-      "path": "src/LilithBridge/AutonomousExtractionPolicy.cs",
-      "bytes": 2061,
-      "sha256": "95734e1534a7e3ed38f59b60e574d458aa15e606c8b6fb57d246ebd6add99ae2"
+      "path": "src/LilithBridge/Arrangement.cs",
+      "bytes": 3686,
+      "sha256": "be691313a439722a526d44d4ee3c3d53d10f28cfc11d8a09b6dd968042619da6"
     },
     {
       "path": "src/LilithBridge/B1Continuity.cs",
-      "bytes": 24412,
-      "sha256": "8710fe0a8f7deecffce7ad8fe4cd864740c354e6456b6d7ab7e769b907af4c27"
+      "bytes": 29699,
+      "sha256": "6ebb71d198bae1e3277590a623a3be33ddfc5b9ae961629b089a86bc0696e22d"
     },
     {
       "path": "src/LilithBridge/B1FailureDiagnostic.cs",
@@ -553,8 +578,8 @@
     },
     {
       "path": "src/LilithBridge/B1ProjectionBudget.cs",
-      "bytes": 17697,
-      "sha256": "8e36e8efb1db3126ff6594495a9519b618fd8558b41eb59c0ed8dc6f1fb1d037"
+      "bytes": 19964,
+      "sha256": "0b44c291b5e4f462945dbfbdef66a21d746a6ccf01065c4069f11e8f63e70d59"
     },
     {
       "path": "src/LilithBridge/B1ReadIndex.cs",
@@ -563,8 +588,8 @@
     },
     {
       "path": "src/LilithBridge/B1ReadableView.cs",
-      "bytes": 30707,
-      "sha256": "6ac09cfa95553a9d92aba0538c578a2f22277b52b5fdb54fc528fc1714656d4e"
+      "bytes": 32085,
+      "sha256": "3915d8aac709394a638ee7a405c5d3a4366b8b02c13321d211883dca8c571ba9"
     },
     {
       "path": "src/LilithBridge/B1SelectionSession.cs",
@@ -583,13 +608,13 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.Afterbeat.cs",
-      "bytes": 10494,
-      "sha256": "fe3dff1b39a2b8aa96343df92c5739ed928bddcd9a59b32ebaabf83de2934589"
+      "bytes": 11257,
+      "sha256": "ded55025776ca1664694be9a2b022bc31fb91d47293e4a5464591feba666ac6c"
     },
     {
       "path": "src/LilithBridge/BridgeController.B1Reflection.cs",
-      "bytes": 12301,
-      "sha256": "183cdaca234069b9e82545906ba02ecfaa6803f9cb16a5600ec09ebc59d75ba5"
+      "bytes": 12837,
+      "sha256": "6e13a6bc1afab348396b4e61188f09d5bd252e9a65654643af5a03a027fb01c5"
     },
     {
       "path": "src/LilithBridge/BridgeController.B1Selection.cs",
@@ -598,33 +623,33 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.BackgroundWrites.cs",
-      "bytes": 9969,
-      "sha256": "db22eec951722f91bdadcea7a48347fa291fdca68b5e6c05263bd33096088924"
+      "bytes": 10460,
+      "sha256": "cb212001840d51928d0824504cf0f038ed7601d19da387de527e66802745b09c"
     },
     {
       "path": "src/LilithBridge/BridgeController.ContextRelevance.cs",
-      "bytes": 3573,
-      "sha256": "a95cf00afa3f1f77d781e1ae003a509c508c5e9e9a7417db2dc5fbc7628caa7e"
+      "bytes": 3619,
+      "sha256": "502a43cec1b6eb897da2e28609f78a5200c748876231fbde804e02adc1eec9c9"
     },
     {
       "path": "src/LilithBridge/BridgeController.Delivery.cs",
-      "bytes": 32808,
-      "sha256": "923c2032c5756bdcb29be85597b409fd1f1f007e01746e1e60eb3a0a994f1ed7"
+      "bytes": 33013,
+      "sha256": "ae042705abc0d616f0c80e477f3fb0eec407ba83491c8c41e37b825b17370f39"
     },
     {
       "path": "src/LilithBridge/BridgeController.DisplayHandoff.cs",
-      "bytes": 2195,
-      "sha256": "60e662cb043108a805d1cee4bce968ec4e0cf82c8cb095321c2ee2f8dcf1698b"
+      "bytes": 2249,
+      "sha256": "73b5f87ce4bc7895f32dcb63027d3c6575855618a37bf2e97c582a51a46af53a"
     },
     {
       "path": "src/LilithBridge/BridgeController.EmbodiedVerbs.cs",
-      "bytes": 118655,
-      "sha256": "5ac7450a75d931f9155c34a915d7cb136a8801750b1b5389fd495bcab00420fe"
+      "bytes": 120244,
+      "sha256": "abb386bb6c0002e404cbcd716a8f05c7af6619015eedc68ed4f66f7a7decd60f"
     },
     {
       "path": "src/LilithBridge/BridgeController.ExplicitRevisit.cs",
-      "bytes": 6790,
-      "sha256": "08054b4be8a142aa0276980bedb81e2e3e73433daa0de9eb6053d8a3ce77b1d5"
+      "bytes": 6873,
+      "sha256": "be913944395cdc8b20e76c8a7ecfa9c35ae43928011fc8153164236f7a4603ab"
     },
     {
       "path": "src/LilithBridge/BridgeController.FinalExpression.cs",
@@ -638,8 +663,8 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.FutureThreads.cs",
-      "bytes": 8064,
-      "sha256": "965c1882efaec654debbfa19dda5992fd955a52ca0a164b41fdc561da9f680b7"
+      "bytes": 9386,
+      "sha256": "e963a9590a7386e6df84a1b5e138881b8417527808d15c0e63ec613ee582ca67"
     },
     {
       "path": "src/LilithBridge/BridgeController.GameExchange.cs",
@@ -648,18 +673,18 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.InputSubmission.cs",
-      "bytes": 18015,
-      "sha256": "9c2039f163807e0dd81a1511ddc5e2b6277ade7d1198cef9d55f4ca7f1936ebb"
+      "bytes": 18624,
+      "sha256": "19db247fd2108e0b146bfb0c017a06d88c63672ad58fd73093d9aad974cbc50d"
     },
     {
       "path": "src/LilithBridge/BridgeController.MemoResult.cs",
-      "bytes": 7552,
-      "sha256": "0d11562219497ddd2660854fd32d834489e27b382a7ae67ec15131a7490fdf73"
+      "bytes": 7503,
+      "sha256": "fda5a0a1c0d415d9f58cbf016b0ba1355c6ce2d25c1aabb7d7a5e60849193309"
     },
     {
       "path": "src/LilithBridge/BridgeController.MemoryCommands.cs",
-      "bytes": 2584,
-      "sha256": "65500252d45620d500fde401bd93b1c41298e1425b8328c968eea4750e3ca93b"
+      "bytes": 2026,
+      "sha256": "dbcbbdc0601409045a3c1c9c8cbf8915f0c9b271e3413b914a7291106f39be1d"
     },
     {
       "path": "src/LilithBridge/BridgeController.NativeConversation.cs",
@@ -668,23 +693,23 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.NativeLinkage.cs",
-      "bytes": 13808,
-      "sha256": "ee79b3d5032f7dec72c8164de90747abfd30e0d9cb46f7f5f5ae7ed3b8881a95"
+      "bytes": 14238,
+      "sha256": "1b60bb2a80c35d9e6f1abc6aaddfa22bc397ef390e072d3605f25803e17242bc"
     },
     {
       "path": "src/LilithBridge/BridgeController.Paper.cs",
-      "bytes": 19238,
-      "sha256": "839056440c2dc4cf96851b5a1e3e1750b4d18cf95b15365f33673fd896714fde"
+      "bytes": 20776,
+      "sha256": "c7ee48de8120848ad366aaafea2d93c26b8c3405e9e0686de5eaad923dbbc414"
     },
     {
       "path": "src/LilithBridge/BridgeController.Participation.cs",
-      "bytes": 30368,
-      "sha256": "b064cef0cbedeeccb75d43215cb3481fe57d8766f8411eb7536eea5134b9f1ab"
+      "bytes": 33722,
+      "sha256": "d14ba9806808c73d77c0985bc10f1e259850994efdeca7ab2164601c9465bcda"
     },
     {
       "path": "src/LilithBridge/BridgeController.PreparationObservation.cs",
-      "bytes": 3128,
-      "sha256": "8917d509ff42adc9e6b78ba5f7b62cd48d01a83babd9bcdc62a423c0d3ac78dc"
+      "bytes": 3189,
+      "sha256": "77acf79e689f981985220b52555386fad4f403346ab11dd1776588209d9e5d0a"
     },
     {
       "path": "src/LilithBridge/BridgeController.PrivatePress.cs",
@@ -708,13 +733,13 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.ReflectionPreparation.cs",
-      "bytes": 16811,
-      "sha256": "5fba236ce9e6afa3ca8c083370a7a4809a6e7a483be855cf673713c0090ad40b"
+      "bytes": 23341,
+      "sha256": "28dd51b9a4c20b511f9ed54ca32dd2d1cd5b7774c9a08fd632ae40706154af39"
     },
     {
       "path": "src/LilithBridge/BridgeController.ReflectionResponse.cs",
-      "bytes": 5071,
-      "sha256": "6216c86cdd53df0a576407948a7e1a45e53762f1d80034ca5533edf1aa3a19c4"
+      "bytes": 5069,
+      "sha256": "a1fb0d45cfb0cc1af67298c442cb6491533372f074022ccf7499e458f4dd6611"
     },
     {
       "path": "src/LilithBridge/BridgeController.ReflectionRetry.cs",
@@ -728,13 +753,13 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.Screens.cs",
-      "bytes": 8193,
-      "sha256": "f52fa2bdf62f01a411866bde9df7e567ff9ee4cc4ee688e92b7fcaecdcc06127"
+      "bytes": 8314,
+      "sha256": "8dcdbadce11094f993ee86a095adffd851066f76d6369e66e9f9fc59ee330d27"
     },
     {
       "path": "src/LilithBridge/BridgeController.SemanticRecall.cs",
-      "bytes": 26051,
-      "sha256": "efeb34f865d8343c41af47e563bcf1c086f0e08cf95a9d2620864f80de34104c"
+      "bytes": 27375,
+      "sha256": "4398ffa3cd7cb8913c764dbc2760cd1f30a95aa3b95473def435e957330ac91c"
     },
     {
       "path": "src/LilithBridge/BridgeController.Sensory.cs",
@@ -743,8 +768,8 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.SharedActivity.cs",
-      "bytes": 7247,
-      "sha256": "0e84838ec17ded5578aba724d2c5c15ac68685efb2ee74a2ba27e9e7858be100"
+      "bytes": 7122,
+      "sha256": "d4cdd332d50865bec82a384292bc3e4813dad1cae934fd00002c38638b684073"
     },
     {
       "path": "src/LilithBridge/BridgeController.SharedTurn.cs",
@@ -758,13 +783,13 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.Stt.cs",
-      "bytes": 11500,
-      "sha256": "8a4cc97511fe7ed8e84d53f3aa5e682ed02e16bfad7ed0f25d17a82ac717aa6c"
+      "bytes": 11649,
+      "sha256": "d370ceb420896dd54c63c00729f5b7ceb2e07d35e5c63889b58c18f5e71ff735"
     },
     {
       "path": "src/LilithBridge/BridgeController.Submission.cs",
-      "bytes": 28419,
-      "sha256": "b5793452e404235d7b40fad9e6d6e802d71df0dd11ac2fb4307066e66ac04b07"
+      "bytes": 33033,
+      "sha256": "7e860123bd8bcbe46e15a959b7658bc7c2fdd879c0bf031827704ab49297ddaf"
     },
     {
       "path": "src/LilithBridge/BridgeController.Sunroom.cs",
@@ -773,8 +798,8 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.Tide.cs",
-      "bytes": 12275,
-      "sha256": "ce4d3848848b4a37abd58014521853299b1a3dbcc585f664376d0f4f869fb9aa"
+      "bytes": 13103,
+      "sha256": "866e1079112a22bd41dd5ad89114bafab82c7ca88dd41667bf855d21775f119a"
     },
     {
       "path": "src/LilithBridge/BridgeController.Tts.cs",
@@ -788,13 +813,18 @@
     },
     {
       "path": "src/LilithBridge/BridgeController.cs",
-      "bytes": 157143,
-      "sha256": "3066589ec335bdbedcbc52ce9587b6f6aec4834c7dbc55c89d245b77c93d49ba"
+      "bytes": 155392,
+      "sha256": "758a4825b40b42e5f24662ba1b966d77497faed6a29057e40249801caba2a50d"
     },
     {
       "path": "src/LilithBridge/BubbleChunks.cs",
       "bytes": 14166,
       "sha256": "697c8f7c2baabdb74574e80c26e434cecbe45ba4b8742a46514f5cc85d61764b"
+    },
+    {
+      "path": "src/LilithBridge/BubbleTrial.cs",
+      "bytes": 23710,
+      "sha256": "95c07826c6bcccd7622989e0f74cd9d5fd0923c666f33394f6eedba8a84ce2b4"
     },
     {
       "path": "src/LilithBridge/CausalRecall.cs",
@@ -808,8 +838,8 @@
     },
     {
       "path": "src/LilithBridge/CellCatalogue.cs",
-      "bytes": 6373,
-      "sha256": "eec3eb25e2d1c7856ae965f3a03568d68a748e9a0994b46d44286925e9be71c8"
+      "bytes": 8338,
+      "sha256": "53fa857cf86137b22ad40745dd1d8a1d3008eb98c9047bdb9bce378b4ab14413"
     },
     {
       "path": "src/LilithBridge/CellClient.cs",
@@ -818,13 +848,13 @@
     },
     {
       "path": "src/LilithBridge/CellExchange.cs",
-      "bytes": 4736,
-      "sha256": "41b94adce7985051dc729a4d77daf88ec11e1db322da3353d03098133e54948d"
+      "bytes": 6204,
+      "sha256": "72f35ada3b2c40167eecde647bf42b24a2b52b80051fb3f446ac9c3befbac5af"
     },
     {
       "path": "src/LilithBridge/CellFiles.cs",
-      "bytes": 11106,
-      "sha256": "a5b0b9f6300a23ac7807afbd26c116e678a5feada3afcf34abb4855aa37e210e"
+      "bytes": 11532,
+      "sha256": "8b04b6c040bd32dd4079ffdfb3c93bbb2876990869a5dc3451968c5aad600fc8"
     },
     {
       "path": "src/LilithBridge/CellGuide.cs",
@@ -838,8 +868,8 @@
     },
     {
       "path": "src/LilithBridge/CellKeptReading.cs",
-      "bytes": 9285,
-      "sha256": "5b954fe528e19b7cfb2851339da140c393b87a5dbc17bec612b885f5b891ea4f"
+      "bytes": 9294,
+      "sha256": "e758b64916837dc24bb099caa7e726de56f1420e23551bb4f9af363055cc1933"
     },
     {
       "path": "src/LilithBridge/CellMix.cs",
@@ -858,8 +888,13 @@
     },
     {
       "path": "src/LilithBridge/CellObservation.cs",
-      "bytes": 10727,
-      "sha256": "a9a6c01e04286c5851f596a5e1b9b432c2ce51a6ef928aeb3ce4040eb29ec9cf"
+      "bytes": 18018,
+      "sha256": "20880c05dd9239877a0837ce107770e2c779e343f081f181297692538e8216cb"
+    },
+    {
+      "path": "src/LilithBridge/CellOffers.cs",
+      "bytes": 10205,
+      "sha256": "65eafed362538c91e164d94d475d74e1edea0b5ad9f60012543826eeddebf968"
     },
     {
       "path": "src/LilithBridge/CellOrigin.cs",
@@ -868,8 +903,8 @@
     },
     {
       "path": "src/LilithBridge/CellPage.cs",
-      "bytes": 14290,
-      "sha256": "e46c3ac0bf83199ea0f6fb3fd59d436b7914d1c89a8121b55b72d859e79673ee"
+      "bytes": 16116,
+      "sha256": "3824de1b9dca4a3b5350c1aee81d5096ce97f0adb46f7015cda1d80a96089f20"
     },
     {
       "path": "src/LilithBridge/CellPictures.cs",
@@ -888,18 +923,23 @@
     },
     {
       "path": "src/LilithBridge/CellReading.cs",
-      "bytes": 7593,
-      "sha256": "e30c9036967b2bc2a7854a736fccb9f8dd371ca46b5bbd71471c2a683900a2a4"
+      "bytes": 9039,
+      "sha256": "fb7487bb4fbf3ea25fba429a7452c951924592d4c41e081815590009fc0b1892"
+    },
+    {
+      "path": "src/LilithBridge/CellRowOrder.cs",
+      "bytes": 3784,
+      "sha256": "43b359d730f094fbb3de223864a4af1346fba04bc45090e4de7d540239efdf55"
     },
     {
       "path": "src/LilithBridge/CellSession.cs",
-      "bytes": 46274,
-      "sha256": "ea7aacc0a92438ab5be0a59480236ee0814ac18d154dbb125d7638b7727b453c"
+      "bytes": 51932,
+      "sha256": "00865dcbe65da6d08e7efc2bc673440b718f03a199bb3c8362eb8e00db34e8cb"
     },
     {
       "path": "src/LilithBridge/CellSolar.cs",
-      "bytes": 10147,
-      "sha256": "cb45b33b4ef815dcd9146b8433d6f073eb44d3853c1c6457cc9c58f03b70efe7"
+      "bytes": 10353,
+      "sha256": "8c549f5bddfb2938b518a53dd58682393fa80937061784469b4fb001b20bb8af"
     },
     {
       "path": "src/LilithBridge/CellStudies.cs",
@@ -907,14 +947,19 @@
       "sha256": "1b9881c30c4da2c8ad3f855b093e6a0c3bda4f8581a63429c4f2c8862b73ef34"
     },
     {
+      "path": "src/LilithBridge/CellSunTrial.cs",
+      "bytes": 8741,
+      "sha256": "eb82a9ab30ecddad7e68da4eb9986362072c7e7e35a66e335a04379000e60ec0"
+    },
+    {
       "path": "src/LilithBridge/ChatAttachment.cs",
-      "bytes": 44084,
-      "sha256": "0ced9b2ea255fa9e17c82edd6834c250f29eee032a8d28b6ba689935d2007799"
+      "bytes": 44068,
+      "sha256": "36253cf6950493aad37bf5794a6cc05fdfa1089f1b252d5ad6ae5f9c4be64420"
     },
     {
       "path": "src/LilithBridge/ChatGPTAuth.cs",
-      "bytes": 22755,
-      "sha256": "3e099d36538041d4bd99a941708529c9fc5e443743a35e2e2dfb3861966245e6"
+      "bytes": 23213,
+      "sha256": "69e05237782a8cbbb4930176bf1aff19fe1ae8f43a5b7c0474f30c667d8529ad"
     },
     {
       "path": "src/LilithBridge/ChatGPTCredentials.cs",
@@ -922,14 +967,24 @@
       "sha256": "8489a509f653265557fbf6e58a732f42ff31fa43e86b5c259ed0df31b976f7ec"
     },
     {
+      "path": "src/LilithBridge/ChatGPTIdleSlot.cs",
+      "bytes": 10558,
+      "sha256": "75d9f89f2a70391c3fa984ce67c37fef8d0e0bc5dff73a9b6427e61d498e42f1"
+    },
+    {
+      "path": "src/LilithBridge/ChatGPTPreparation.cs",
+      "bytes": 3243,
+      "sha256": "a2386af0eb7c44abc3ab766c1b409ea585ac42077b1d0300706b343bc73d0c4f"
+    },
+    {
       "path": "src/LilithBridge/ChatGPTProtocol.cs",
-      "bytes": 3364,
-      "sha256": "d1b49a6b5ce5795f326bb69ddc757c63c660ae5e7c756909f4fe5dc4d0e6eba1"
+      "bytes": 3563,
+      "sha256": "7469a55085efd9bb799fc99ceeb7dca375c843f03660f2a2fec3890c700f0dfd"
     },
     {
       "path": "src/LilithBridge/ChatGPTSettings.cs",
-      "bytes": 5646,
-      "sha256": "a1c91655a4000500a67fb83fba4672052c8fb86a414d6151799f3d3dfb7e51b6"
+      "bytes": 5706,
+      "sha256": "f6ef8d045820e99ced7122c0c823af646481accda00b2b07e8641c470db2abcc"
     },
     {
       "path": "src/LilithBridge/ChatGPTSignInDiagnostics.cs",
@@ -940,6 +995,16 @@
       "path": "src/LilithBridge/ChatGPTSignInLifetime.cs",
       "bytes": 4810,
       "sha256": "a8d13c6a44e182eff44416ea00f81939d57d499b453f592783f4465713c4e92c"
+    },
+    {
+      "path": "src/LilithBridge/ChatGPTTurnSocket.cs",
+      "bytes": 35694,
+      "sha256": "5e51b651e08792f80c920998d3692967506c61460511552233a32139f773f793"
+    },
+    {
+      "path": "src/LilithBridge/ChatGPTTurnTransport.cs",
+      "bytes": 14575,
+      "sha256": "784e3c154eeacdc5ec3d3fd6faa1728d1f790c4cd00a31a1318bfc04f303fc9f"
     },
     {
       "path": "src/LilithBridge/ChildProcessJobObject.cs",
@@ -1008,23 +1073,23 @@
     },
     {
       "path": "src/LilithBridge/ConfigStore.cs",
-      "bytes": 99427,
-      "sha256": "991c4c49b76cd318f39c760f2efb15d9d22ef7f7055ae84307d535fb3b4357e4"
+      "bytes": 99495,
+      "sha256": "f490bed6e8610da0273ac906072ee0cadb3beee687b5f7ea288b546f52c0465d"
     },
     {
       "path": "src/LilithBridge/ContextBuilder.cs",
-      "bytes": 85547,
-      "sha256": "e5a4865ba79ac33e3c100e83cc2c8314e086f3fe31f38c863e8c6159488bf8df"
+      "bytes": 90660,
+      "sha256": "77b95173b992ce85dd0f258c049bf333ea60efd6d4c9a77b3b766806955a2a63"
     },
     {
       "path": "src/LilithBridge/ContextDiscovery.Reading.cs",
-      "bytes": 4985,
-      "sha256": "92828c562f68d7ce1a558a75e9fc7f8ce6e099449b0e2d7e37d301aed6facfc6"
+      "bytes": 6047,
+      "sha256": "27580dd48ee37630802a28f78a7eaa91be741ff79d5e10cebd8fcebf56bd8efa"
     },
     {
       "path": "src/LilithBridge/ContextDiscovery.cs",
-      "bytes": 13501,
-      "sha256": "21b39d1e541872fefd26ca77ef6ff2b9a1b5a17732ff3610b36137bf4ebf272f"
+      "bytes": 13784,
+      "sha256": "6cb9c3d1b334f0efc9dda8b7c3c5aa8c0f3f2c3fe7e5f353c582ef032dd5c1bc"
     },
     {
       "path": "src/LilithBridge/ContextDiscoveryScope.cs",
@@ -1062,34 +1127,39 @@
       "sha256": "e6e4edf5f63d730fafa842ad70fe1c204eecdcbe34c6b2491246eb7b0fe06bdb"
     },
     {
+      "path": "src/LilithBridge/DayArtifactLinks.cs",
+      "bytes": 3296,
+      "sha256": "3039c8294851bf1bb38fe17153c0ea1c512a24d64b1133edaec52671cef4398e"
+    },
+    {
       "path": "src/LilithBridge/DeepSeekClient.AnotherTake.cs",
-      "bytes": 2705,
-      "sha256": "5730a0438ee1a77ac24ade7c533ee234ceb25636ab9070dad7a28c88e7bf1eb4"
+      "bytes": 2726,
+      "sha256": "7786034f13e01b16a021e2a3331f254216a3d4759ce84167f5ede0393d1c6dd7"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.B1Directory.cs",
-      "bytes": 4947,
-      "sha256": "15e9d7a1ab64b612842940e4009bc70f713daa73607dfab7fcbb8bec475b3d59"
+      "bytes": 5228,
+      "sha256": "0edf1fdc7db9cddd7a0bc87a38129732f54292702465e9a6b86adfe4f123267c"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.B1Reflection.cs",
-      "bytes": 13764,
-      "sha256": "32dc8b67cbebb1e934a5adae96adb7c5f5b71f5426eb4703e0d088890ff9494f"
+      "bytes": 30215,
+      "sha256": "81da7e995725fb94a1d46d7106c78cd49d3cad668231fe21825b30fd6c1b91d4"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.ChatRelationshipHistory.cs",
-      "bytes": 16687,
-      "sha256": "b75e0d683902f14b58b09b29632b80f1134f1c046f39d3a8f4d3812f689be774"
+      "bytes": 16776,
+      "sha256": "6727959ba7d10afac1443c2e1a8c4410f595e3874bd4ccea072c752b862b8353"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.ClaimBoundary.cs",
-      "bytes": 1362,
-      "sha256": "5c7e7270b57595e42c06cc35eac39e24ec1b3eb8b5a98ce0e5d73f2f108262b6"
+      "bytes": 1662,
+      "sha256": "cb84f64438ddd801044e024f44a82ce360b91b54a4620b45585fc09d7f8b22d0"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.ContextDiscovery.cs",
-      "bytes": 6821,
-      "sha256": "5fa1d2c2a979df6480d1c8444c3ff8053bfc9c3e8e16b678e3170c191ab57d17"
+      "bytes": 8256,
+      "sha256": "d5be52cc82c7111a02829525bfae1e79ba4d888786e4bb93064379c59a40f341"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.ContextRelevance.cs",
@@ -1098,18 +1168,23 @@
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.DayArtifactRead.cs",
-      "bytes": 6952,
-      "sha256": "ecd54c2090d4219baed85c9269ad7cfce6f5ffdb20e637925c34193baea2ce9a"
+      "bytes": 8478,
+      "sha256": "fbdfd24a8e2747fbb0360f26bf90cc17025720d3313b2bcdcede505624ba0659"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.ExperienceTraversal.cs",
-      "bytes": 4893,
-      "sha256": "3e0871caef7c2ffa55e2e4cf2fd750bd8f56eee78ce1b6a00807b01c366c7b0a"
+      "bytes": 5439,
+      "sha256": "48572b4903df916ef149a0d455087d60e6562a8037e95cd3504ff46f8e0696d1"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.ExpressionYield.cs",
       "bytes": 5929,
       "sha256": "4f073e7fbdd0e394019f87953d092b0aad5362ec095d6d14cc49e88eaf1faa96"
+    },
+    {
+      "path": "src/LilithBridge/DeepSeekClient.FirstLook.cs",
+      "bytes": 4449,
+      "sha256": "472c0b82aa48ef64d09f382d07183bf0c0363df06460cb8155155b2e41b6f956"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.GeneratedReplyRead.cs",
@@ -1143,8 +1218,8 @@
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.ObservationPair.cs",
-      "bytes": 8326,
-      "sha256": "dbe3dd394ce4e5d98066c2392832c2688b942115e6ad135976142129ba50e6f6"
+      "bytes": 8357,
+      "sha256": "b7d09f38decf5e0fe32c342e2837079ee05c64746daefbc920f7d89e8a728e77"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.PaperRead.cs",
@@ -1153,8 +1228,8 @@
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.PublicExpressionArchive.cs",
-      "bytes": 3700,
-      "sha256": "139f5583d14a7443d452f874a7ad5b3509955bbf6bc257e65e91ca93d00eba58"
+      "bytes": 3844,
+      "sha256": "374ad47e8d7f5b1a15bddf12a9528de768f29e19fbf65012a3c0719fa0c54d07"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.PublicItemStream.cs",
@@ -1163,28 +1238,28 @@
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.ReflectionDiagnostics.cs",
-      "bytes": 11157,
-      "sha256": "f1d8a57304dee19e7c90d865e8dfb2e3ae0433be4f75a619b95e30c487fb722b"
+      "bytes": 6513,
+      "sha256": "dde62ae780375c159e648f55be044e3efa74de30d30b78c16cf6df3479c965fc"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.Response.cs",
-      "bytes": 38835,
-      "sha256": "49a4df45b75a79ccb9cba50f3ad3f28a15d5e279532f843a3e7fde8b3dda9538"
+      "bytes": 50585,
+      "sha256": "231afd442edd1a2535b1f65fe4a651c7aee0330ade4d3b8569db42beb570ca44"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.ReviewTool.cs",
-      "bytes": 54368,
-      "sha256": "b8b6bbf8ab58ec02bf963584b1848bc857bd3cbd1e2a1ae734e437dc5b55fa49"
+      "bytes": 60844,
+      "sha256": "4980feb25c0f59dcb46d4e55f3804d9b22d42935a9a3d66be8070410240f4496"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.RevisitAction.cs",
-      "bytes": 10696,
-      "sha256": "0e7b24d4ff78bb5dc61a21b99dda56bc4d38694b2400a71c042ee1410aaae997"
+      "bytes": 11097,
+      "sha256": "97b3c4901c829aa22a092bcdeeeb33c86c86dfcbb52f0a9ad81f5949d55c978f"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.RevisitRead.cs",
-      "bytes": 6586,
-      "sha256": "e6af9fd2a29840917581acb6f326a1030f33104c4c2254342cd354e7553e0a77"
+      "bytes": 10124,
+      "sha256": "682fdef6d4933d790ea5eccb714794cefc9361380e91fe985c0b346efa8362a0"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.Selection.cs",
@@ -1198,28 +1273,33 @@
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.SourceBodies.cs",
-      "bytes": 11191,
-      "sha256": "cc5e6a4b3a28301c86d2dda188861b0bbd27237dbf86ac780edbe9a7f18b51df"
+      "bytes": 12175,
+      "sha256": "58a3afe22cfca9adfbef671d93f11468f167843e9ef6143af72ce2e2f3ffa662"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.ThoughtBoundary.cs",
-      "bytes": 4429,
-      "sha256": "62e50339f39bf89a443edd0f3079438a51ed995110d30e7628c3fcc9d96a15c8"
+      "bytes": 4320,
+      "sha256": "7690f6b121e929ad9cb591f00cd147dfde6166e50410d5341e1b5846f030e6f8"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.ThoughtRead.cs",
-      "bytes": 11163,
-      "sha256": "9a3e359a654166afba08c466d1808eef050de14f8b6592e0f397f899d73a9e3b"
+      "bytes": 13787,
+      "sha256": "1257395741efeef6ea5b7c51b354fced29061b4160616831fc01b4696d57fcd2"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.Tools.cs",
-      "bytes": 173853,
-      "sha256": "6c68b63fdf280627736e67bdb02938e5cba11e22cf3e8b311d3cc362b380fca0"
+      "bytes": 212068,
+      "sha256": "7609a63b1a71bc084508047ed4b32a0eedd4b3695cc6d226f77db2fede9fb05d"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.TransportRecovery.cs",
-      "bytes": 15332,
-      "sha256": "d96eff0918633952e88ed5f25d2424ef693551c3bc331c19f2bf5434deae3fc9"
+      "bytes": 17477,
+      "sha256": "f02446ddcbeee010351639ca428f9ee6b49a21c84a90ffbf341b65f5436d518a"
+    },
+    {
+      "path": "src/LilithBridge/DeepSeekClient.Turntable.cs",
+      "bytes": 2158,
+      "sha256": "c3d95a255df94fc86a4557ba1ff3a34f2c7a281aaca2448bc9a1f41eaf9df7c4"
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.WorkPrototype.cs",
@@ -1233,8 +1313,8 @@
     },
     {
       "path": "src/LilithBridge/DeepSeekClient.cs",
-      "bytes": 163015,
-      "sha256": "abd84d79b4800711129aaa59c15708ed276d49f4faefafc6767bb95540346146"
+      "bytes": 169840,
+      "sha256": "ce9bc53de0f5d4ce0166c2a4b8d2375c7cbfe64a70f3ad9e2b2b4b6b1eac2e0d"
     },
     {
       "path": "src/LilithBridge/DeepSeekModels.cs",
@@ -1250,6 +1330,16 @@
       "path": "src/LilithBridge/DeliveredFiles.cs",
       "bytes": 14558,
       "sha256": "2b3564919af2d3f68e1ff7a9b6c83400ab5797964d1f32efb485948bf58d5719"
+    },
+    {
+      "path": "src/LilithBridge/DeliveryTailTiming.cs",
+      "bytes": 6141,
+      "sha256": "61b8b36bccd05e7ad0c1c1f3f160c89366a522ebf6c7087f976412f6f6c2e620"
+    },
+    {
+      "path": "src/LilithBridge/DeskTools.cs",
+      "bytes": 5586,
+      "sha256": "592a9fed03c0e6429324d24dc23d2a090b0ffc8cbab1e17be277cbbb04032f78"
     },
     {
       "path": "src/LilithBridge/DesktopArrangePolicy.cs",
@@ -1273,28 +1363,28 @@
     },
     {
       "path": "src/LilithBridge/DialogueMaterialEnvelope.cs",
-      "bytes": 19477,
-      "sha256": "656862392d315ca2f4bafb0cc0790152f00c7b773448dcb7799a27ed182e5d28"
+      "bytes": 24499,
+      "sha256": "0396d849986e2563921b639f19e78bc5a5803708b2b202c4ad400c0a7e27fa51"
     },
     {
       "path": "src/LilithBridge/DialogueProviderOptions.cs",
-      "bytes": 2791,
-      "sha256": "473fc75fc4147c4e1e30e9932cb8766fddeef06b6b7e392219f970fd5c1d2fb9"
+      "bytes": 2868,
+      "sha256": "ed5b5688216295f442b87f7dba2d7319e67b87a98d20980027976d7faa5f23c4"
     },
     {
       "path": "src/LilithBridge/DialogueRequest.AnswerConditions.cs",
-      "bytes": 5356,
-      "sha256": "934f48b851bc14fb314a3ba41942d4f647c737606d550d50cd4c3da6257a2220"
+      "bytes": 9458,
+      "sha256": "4fdb25bd4274878be39ac87fce831385e8adbb9f53c20cecfa8279ed10441f99"
     },
     {
       "path": "src/LilithBridge/DialogueRequest.ChatRelationshipHistory.cs",
-      "bytes": 4254,
-      "sha256": "3163e7e4ce5cf96df0cc2720fa3800fd35b0e58bb14bea2165b9658ee561bc13"
+      "bytes": 4839,
+      "sha256": "ea2394c059d54b17cfc8e52fe5e2e50f378ded58d8c7897f780ce265ab630f35"
     },
     {
       "path": "src/LilithBridge/DialogueRequest.ContextBodies.cs",
-      "bytes": 6584,
-      "sha256": "fe8f49a84ac4d758e0fc1ca1d84ac172a89200c8c9b838676d5733e967a8112a"
+      "bytes": 7477,
+      "sha256": "e32a009ea1a8a0fd9ea606724973cb196ba1ec5c925d22d46cdd19f700994dc4"
     },
     {
       "path": "src/LilithBridge/DialogueRequest.FirstLook.cs",
@@ -1307,14 +1397,19 @@
       "sha256": "c9d8ad416fff5e00251d612e2d1509639f3e6b96d8565cd3b7b4d09e8b092127"
     },
     {
+      "path": "src/LilithBridge/DialogueRequest.VisibleArchive.cs",
+      "bytes": 36774,
+      "sha256": "c3bef7c0925aed198762e408cbefc5424f81699327d4e94d1c296895df2b8eaf"
+    },
+    {
       "path": "src/LilithBridge/DialogueRequest.Works.cs",
-      "bytes": 6283,
-      "sha256": "eb7f1130f923c76e352aad0f83a2b781c1b668e3f09155f87c9a494d46be7914"
+      "bytes": 9549,
+      "sha256": "34c553746ce2198abd1fd73da7361c98af04538fb1035f594fc1a763a58bc076"
     },
     {
       "path": "src/LilithBridge/DialogueRequest.cs",
-      "bytes": 57568,
-      "sha256": "e84884823adcd263e89823ff478bdbd2d6b9a491c17c6dcf98878622438abff0"
+      "bytes": 61451,
+      "sha256": "7e03877e134c9097712f9c22685069f6b169190a276a699edfe0c8af4883fbc1"
     },
     {
       "path": "src/LilithBridge/DialogueUiFocus.cs",
@@ -1353,8 +1448,13 @@
     },
     {
       "path": "src/LilithBridge/EditionChanges.cs",
-      "bytes": 4845,
-      "sha256": "addf7935575753fd9c67ef2a19509ba1c0035b083f21d3297e1f77a770e294ab"
+      "bytes": 5372,
+      "sha256": "5abbecfb7abc148d31b6f83625d28dc512195ed60c91f1b28bdfb4a0db762f0b"
+    },
+    {
+      "path": "src/LilithBridge/EditionConversation.cs",
+      "bytes": 9021,
+      "sha256": "2c1d6ad34bf211040bcbd371b5bb0112613caf8eb3a38af7b8865d30896e83f4"
     },
     {
       "path": "src/LilithBridge/FinalOutboundObservation.Structure.cs",
@@ -1363,13 +1463,13 @@
     },
     {
       "path": "src/LilithBridge/FinalOutboundObservation.cs",
-      "bytes": 13355,
-      "sha256": "f2f50c056ed0fb5055f248de8286161ecbcb718ccb41c61a15be69ec6045eb20"
+      "bytes": 13638,
+      "sha256": "3e9e7822e2e686bc40a2bb8f9fc31064fdad2cae03e7c3251a7188e42a6eab6f"
     },
     {
       "path": "src/LilithBridge/GameCardBook.cs",
-      "bytes": 7445,
-      "sha256": "11c8fe49ff4ea3dfc929600b9b0b9020b503389ea7efc3c30cb8e30705896a30"
+      "bytes": 8665,
+      "sha256": "1ce85b88b2fdf58b632988de1f9ac4e35d09cf9d0185df3439b4c61e127e8385"
     },
     {
       "path": "src/LilithBridge/GeneratedReadableView.cs",
@@ -1378,13 +1478,13 @@
     },
     {
       "path": "src/LilithBridge/GeneratedReply.cs",
-      "bytes": 8113,
-      "sha256": "7818d6ceb2f78d31ede817c0182d790308d30112a6664f4e3df930f254ced471"
+      "bytes": 8293,
+      "sha256": "a4424c4040221a6c6801f95e236e7e3c5561a850edbfb0cc8d26ab03b454da39"
     },
     {
       "path": "src/LilithBridge/GeneratedReplyMaterial.cs",
-      "bytes": 32137,
-      "sha256": "daa6d58911a159b213ab77b16ea148a9ed8cd1bcdf8eabebfca910a9c950fe4b"
+      "bytes": 33524,
+      "sha256": "fa7fb75b2b7a3a7be7071911c3949a6f3473d8ccceb18339df097f5f59f40e58"
     },
     {
       "path": "src/LilithBridge/HistoryBoundary.cs",
@@ -1432,6 +1532,16 @@
       "sha256": "4d50836d574fe8616eecead67784d52e10ef4ea8f263a5a8980c60167e8ba1e2"
     },
     {
+      "path": "src/LilithBridge/Interaction.js",
+      "bytes": 2508,
+      "sha256": "8a5bde1589c3d7126bf67773e133d62f27a11dbfa6f6599703e332ad785ac933"
+    },
+    {
+      "path": "src/LilithBridge/JointSheet.js",
+      "bytes": 8941,
+      "sha256": "f70d5a4086629a3ff3f0a6c0709f3468db2651486b6a7a3a8f0814a32ccf8c6f"
+    },
+    {
       "path": "src/LilithBridge/LastFerry.html",
       "bytes": 31515,
       "sha256": "9c19a50bdf91a601d3ae2204121ace4a884582c437bab149781a420c2de8287c"
@@ -1453,18 +1563,18 @@
     },
     {
       "path": "src/LilithBridge/LilithBridge.Mono.csproj",
-      "bytes": 13441,
-      "sha256": "91af292cb941ae1e952492162ef21bdfd488b18f151b9ba2cb7b38bb09af1cb7"
+      "bytes": 13809,
+      "sha256": "0bd7995c4d019246d8bd50ed36fd7b5643499eb8b44180d02725b21bebc78728"
     },
     {
       "path": "src/LilithBridge/LilithBridge.csproj",
-      "bytes": 5997,
-      "sha256": "a25d52a729e4b56c75ce09c3ce20bfbd5274720c23d3572b36214e80fc0c9471"
+      "bytes": 6365,
+      "sha256": "31f0d052296692ab8037b9b320a30a1ae16f884cf901505180c8b523bd372c71"
     },
     {
       "path": "src/LilithBridge/LilithChoiceDirector.cs",
-      "bytes": 47795,
-      "sha256": "2bc09794610b1729792e50752cf515b665b4a131b82634e56257ca0a2553b15f"
+      "bytes": 56791,
+      "sha256": "ebeebd3905760017e6ab328f778aa20a8f985ba32472ff3b17d1c4629973c990"
     },
     {
       "path": "src/LilithBridge/LilithCode.Local.cs",
@@ -1473,8 +1583,8 @@
     },
     {
       "path": "src/LilithBridge/LilithCode.cs",
-      "bytes": 25632,
-      "sha256": "0aa5e5a3548c23050ed7e39f89a2ac4f0bc548422bd2313f4bbc484af4ce0d4e"
+      "bytes": 31347,
+      "sha256": "ffe722b275cd95772ec086516806b65fdc1438cb25e2ecb03421b58630750d37"
     },
     {
       "path": "src/LilithBridge/LilithCraftWorker.cs",
@@ -1482,24 +1592,29 @@
       "sha256": "5d723b1a3fb896ff896f6cbe20547ded16a097bd31e68d85d7fee10ae9a75449"
     },
     {
+      "path": "src/LilithBridge/LilithRoomSandbox.PresentationSize.cs",
+      "bytes": 4158,
+      "sha256": "82b994bf2c479c99700e0abef10096c06b4efa68a4264ec211897528e9fbcd9d"
+    },
+    {
       "path": "src/LilithBridge/LilithRoomSandbox.cs",
-      "bytes": 71961,
-      "sha256": "c4c05d8ad7db64526c86b1a90739a809c73b7729e17d16ba5309af3806e9f2a5"
+      "bytes": 73690,
+      "sha256": "220b870c485d4f8dd214f2198300b41ca62b5120a625734f651de35b9a3b45b3"
     },
     {
       "path": "src/LilithBridge/LilithRoomTool.cs",
-      "bytes": 79384,
-      "sha256": "a673cf705a5c2181fc8a8b450020e83331ce1cb4d2dcffcdc9588edae0e45416"
+      "bytes": 79802,
+      "sha256": "c52c26c16ff5eea5ee777fdc0a31aa3c231612ea8b67ea835d3ba75b153f1471"
     },
     {
       "path": "src/LilithBridge/LilithSceneEvent.cs",
-      "bytes": 1406,
-      "sha256": "818952c247e38849e483ea2faeca3b5f41d05bf0a384b154f2b8e5aa46dc9c96"
+      "bytes": 1610,
+      "sha256": "28761fe24d2a99489be485ab029d49f62a1de6e8006123b810780d47f5e76028"
     },
     {
       "path": "src/LilithBridge/LilithStageClient.cs",
-      "bytes": 35031,
-      "sha256": "3414e9b07c233d023950d0e9278c2eadf0c6285accd1852afbb94d91f7364328"
+      "bytes": 35521,
+      "sha256": "695bbeb5453cfb8441c8d8c52d1a0580c65c608bdfcbc8c5b771d67b4787c8a9"
     },
     {
       "path": "src/LilithBridge/LocalInference.cs",
@@ -1523,13 +1638,18 @@
     },
     {
       "path": "src/LilithBridge/LogicalDialogue.cs",
-      "bytes": 23461,
-      "sha256": "e4384ee7a101b91bcce263ec5e1446d6a8af9dfa77babad3034fd823f236be55"
+      "bytes": 25046,
+      "sha256": "111d878388d518c3813d62d7ce3d3b34319e93cca2ab2f5c3390ecc2776f4dd8"
     },
     {
       "path": "src/LilithBridge/LogicalMessageRead.cs",
-      "bytes": 47680,
-      "sha256": "ca75c7597a0123c9b148ab73f71d5e97a2ab638cb0549658cdecbdf8a96b0100"
+      "bytes": 59999,
+      "sha256": "62540ea0e3408c48cad76aa023c77730ec314f6800f5cb2166eaaedc24e5ead1"
+    },
+    {
+      "path": "src/LilithBridge/LookingAgain.cs",
+      "bytes": 8706,
+      "sha256": "f5437860c230fcd4e5a9379f63d1669b1d902ee89058462d6c14467cd5c1bde7"
     },
     {
       "path": "src/LilithBridge/ManuscriptReference.cs",
@@ -1548,8 +1668,13 @@
     },
     {
       "path": "src/LilithBridge/MemoryLifecycle.cs",
-      "bytes": 14589,
-      "sha256": "703b54cb3b81dd9da85eca9337704ad692de502284274797065b418e9c4c468d"
+      "bytes": 15013,
+      "sha256": "1d8369a04a9648c10c27a85eab86338bef9c3e0604cea3827c52bd763e6597c7"
+    },
+    {
+      "path": "src/LilithBridge/MemoryReceiptPresentation.cs",
+      "bytes": 1650,
+      "sha256": "fd050b4a905cae51c70b9ad8b8e270bc6055d73a89ef9b6b0f1260e512c47774"
     },
     {
       "path": "src/LilithBridge/MemorySemantics.ContentQuery.cs",
@@ -1558,8 +1683,8 @@
     },
     {
       "path": "src/LilithBridge/MemorySemantics.RecallScope.cs",
-      "bytes": 20313,
-      "sha256": "b9329f1276e68765fe24e3147eb5066f96bb0211a8aeba52a6d7707781b4f26d"
+      "bytes": 20471,
+      "sha256": "c1654d307171df49f70dbc9866126b46aa8ce0bacb70001f8f6c49b48a5db8af"
     },
     {
       "path": "src/LilithBridge/MemorySemantics.SpeechRelative.cs",
@@ -1568,18 +1693,23 @@
     },
     {
       "path": "src/LilithBridge/MemorySemantics.cs",
-      "bytes": 26735,
-      "sha256": "146a0b6e16f02b924154ab16a71d2c0efaef85e0756c690286456ef5f36e301c"
+      "bytes": 26348,
+      "sha256": "d584d240b78c84f6f47f684dc04e9c61d1078b3aac539e156e6a1b5d4b5b1dff"
     },
     {
       "path": "src/LilithBridge/MemoryStore.Afterwards.cs",
-      "bytes": 7279,
-      "sha256": "939bb2e329d37fdb7f79ed0f54b9a8e2c7c139df235453a169a2fbed394859ab"
+      "bytes": 8431,
+      "sha256": "f88edf3316dd279a916ee7a8358f88293981ff015a2b509a301b710cc48ef7d5"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.AlternateWording.cs",
+      "bytes": 2510,
+      "sha256": "8aa6f9f66435f377ded058e7b320182705a490f4794d70943752329427abf75c"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.AnotherReading.cs",
-      "bytes": 6445,
-      "sha256": "7557a1bfe2304efc4fef52493d803bc1fd7fdd8509a00195e83e946d8df3b7a4"
+      "bytes": 8283,
+      "sha256": "7136203a78a8eccd3f6d0d9b9466d73b8367717fb15d10e15f0820d565352511"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.CreatorRecovery.cs",
@@ -1598,33 +1728,43 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.Discovery.cs",
-      "bytes": 15211,
-      "sha256": "95c189e74cecf8127522c44c641b75b75574ac11d94de53b2af67144a3d2d22d"
+      "bytes": 18467,
+      "sha256": "dc4456156a0406197750147ddc776b6745373fbeaf781179901a1422441dcd55"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.ExactReview.cs",
-      "bytes": 10278,
-      "sha256": "7399da30d05c3868f6a1e6a30621135d90b6f355b47f6393a3e92a088f25dfb4"
+      "bytes": 11495,
+      "sha256": "6f8a3c3fcc96ba02ca16bb2497ae98ce9ee80f83e0b250b43ede316975272021"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.Exchanges.cs",
-      "bytes": 4492,
-      "sha256": "2dd3cef00324a6d14ef8dbe60d4a5c704d1bbafaaffd3bc3869bd9b0d93547db"
+      "bytes": 4903,
+      "sha256": "dda805e0d2ed5a8c7e502ccfbe5fbfc58a36b59d5e4e0919b16e6bddf1917748"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.B1.FollowingInput.cs",
+      "bytes": 5308,
+      "sha256": "6b83915bf18ee1f65471da3deb2f32a66a99d7bb86be26f1dd448fd292cdb1fd"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.Late.cs",
-      "bytes": 7690,
-      "sha256": "e3977d65794ea36aef61d760cb06e5c4c73f350555b672253e14aa1566aaaede"
+      "bytes": 8559,
+      "sha256": "a7b1466c5c56f2e861df6270e50c5cf5d4b5c09073887fb295f84ccdd431230d"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.Management.cs",
-      "bytes": 18758,
-      "sha256": "ea67b96b932ee6f9d95a22aac2f3228b07697967e0cbcb14adef937e66fdb197"
+      "bytes": 17888,
+      "sha256": "daf4bb2a5b27c8e5396ab2b024d28b8622c4f9d1629138039bfd4f1709eda3ac"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.Origins.cs",
       "bytes": 3505,
       "sha256": "d51a36f67a5740b580173579e1211123afc959e947753f9ac6ee9233627c16bc"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.B1.PersonalLinks.cs",
+      "bytes": 6992,
+      "sha256": "c2cf7e17e75e5539cfc7580b9215f7ed8fffaa47b8cda682c2708ecad6bae500"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.ProactiveExposure.cs",
@@ -1633,8 +1773,8 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.Projection.cs",
-      "bytes": 38974,
-      "sha256": "8bb0e5ddb8af2024ecaccb350d9666e44a76e9c9c2a29295d44237cbb30e964e"
+      "bytes": 41425,
+      "sha256": "baa6e949f36c1d462ba534846b88997f644e2780c60f192caa2300c5ff87aca6"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.ReadIndex.cs",
@@ -1643,13 +1783,23 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.Reconsideration.cs",
-      "bytes": 43738,
-      "sha256": "56e9c693202c85891a47b273b56bb96a8d6a22f2f654b067da9ced6a4cc1ee5c"
+      "bytes": 51623,
+      "sha256": "485c9829f4069c6273ddacab5daae108554ebc31ab60e9d906a8fa9db43949cf"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.ReflectionFlow.cs",
-      "bytes": 32834,
-      "sha256": "977db34c1960a0707c415a9aa3e85a373a2ae7fbf09e929af8dae10fd05f1457"
+      "bytes": 40684,
+      "sha256": "d623feff1e7890fb2923e820c446e99959dc1ba22311c1ce383cdbdbb7a54d74"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.B1.ReflectionUnits.cs",
+      "bytes": 3313,
+      "sha256": "8edae1196acd3d1657eab3fc2f30af96005c1d8663f95468a318d198ad6c119a"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.B1.Rejoin.cs",
+      "bytes": 9348,
+      "sha256": "6b9fb98712f291b2f2d698f6797e3190f2269295be0556ab34d83f0635712ced"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.Review.cs",
@@ -1663,13 +1813,13 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.Storage.cs",
-      "bytes": 33191,
-      "sha256": "0a48a8cda2f6813c2521df488494ec67fd7912f6a69eea6003d3424e60ade8d6"
+      "bytes": 33265,
+      "sha256": "addb93ee0dbd3c7523528e8408bbbeeca2b2b897122c57b011a1c6e3e96f224c"
     },
     {
       "path": "src/LilithBridge/MemoryStore.B1.cs",
-      "bytes": 51501,
-      "sha256": "f8fcda4f17bd6e0db7e7c7edad2584dcbc400c10e19fa7f99a92f44ba5773ef5"
+      "bytes": 58033,
+      "sha256": "8ee7580b8c0c957b3c617bbe45e06e76b62f6416dc5da618c2525e5e8b841b8b"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ChatRelationshipHistory.cs",
@@ -1677,49 +1827,54 @@
       "sha256": "e165329a5a7f4595050b4de20da7f28765c83b11d40232417b8d1072ee01e5f3"
     },
     {
+      "path": "src/LilithBridge/MemoryStore.CitationTrail.cs",
+      "bytes": 7149,
+      "sha256": "f3585eaa5cab5c6cfa8a90e81dba2c9860bb1c1e8d7cb614940bbfb6724d23d1"
+    },
+    {
       "path": "src/LilithBridge/MemoryStore.ContextDiscovery.cs",
-      "bytes": 20155,
-      "sha256": "c0111530455475c860ce23d2183422788bd11f2240532547339deb516dff1177"
+      "bytes": 24261,
+      "sha256": "f7106d0eb9adf0521b1421ccd217ab395e753fc83197c8196a60ad213ffd5230"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ContextRelevance.cs",
-      "bytes": 17045,
-      "sha256": "45a6ca097c930c44dff0bf34d59456f12232928243b80c81f586be76ef648170"
+      "bytes": 17202,
+      "sha256": "4547016efa2702c05c9b52f633bb7d101c5ec06661c942729de0cb4443019302"
     },
     {
       "path": "src/LilithBridge/MemoryStore.DayArtifactRead.cs",
-      "bytes": 11958,
-      "sha256": "78cd91f8611808e2144c8f8bff5fdecdea35fa813a7a7014ae5a442fad995963"
+      "bytes": 14355,
+      "sha256": "310e99c080c162e7639eb422f5da445ac9591ecb9b71e7e27d1131edb75766ae"
     },
     {
       "path": "src/LilithBridge/MemoryStore.Days.cs",
-      "bytes": 38369,
-      "sha256": "ab79b0d228e944628734960790b832a84fd1e015896966c6011d6746f1a2872f"
+      "bytes": 39708,
+      "sha256": "aeb220a1ff549d749e427255d1f1a865a834fe94a89a49d7a1afaa01ff468f72"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ExperienceMatching.cs",
-      "bytes": 5997,
-      "sha256": "fca24709194e26f6037841e7875e88a2d5c72e4f6382f2b8a82857b59f51525f"
+      "bytes": 6346,
+      "sha256": "8c88551ba44e6b67a7dc433bf2674f3c302d0e1604dc09a030e3d4870a8c8917"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ExperienceTraversal.cs",
-      "bytes": 20818,
-      "sha256": "eb2ec21f331ef21190a2827db69782002259eef85f47b55c9ec51ce66dd1269f"
+      "bytes": 28166,
+      "sha256": "1ddf8862075a5f5afe4c5d7a90040d919997172416af0e86eb84cb5ce89c95d4"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ExperienceValidation.cs",
-      "bytes": 13367,
-      "sha256": "01bd60ab2c6f4e9376b61b5a39f7c8f3f232f5ab6efaf43a0b301a237c22c3d4"
+      "bytes": 14121,
+      "sha256": "cb49dc2b2e369d2f822c9b82e823b18cf823553374ff69cc90e70d63963744bb"
     },
     {
       "path": "src/LilithBridge/MemoryStore.Experiences.cs",
-      "bytes": 41890,
-      "sha256": "d55a442a8ae2e7c4ba6ca80c36f00a3f20957c8331dbe667244b006742a299d0"
+      "bytes": 56259,
+      "sha256": "ca0e4f7978acd2ff27bb72623766270cbca11a3a365fed2b3ef4f82e79eb97bc"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ExplicitRevisit.cs",
-      "bytes": 21444,
-      "sha256": "7bb0c5500d95fe860cdf982137376b4b0de9f65d10860a1d8ee20a1e95314d84"
+      "bytes": 23444,
+      "sha256": "0b00d2a9dc1aa4b2a30bab07ab15783c5dda213f32469f708115718f7cbf8d02"
     },
     {
       "path": "src/LilithBridge/MemoryStore.FinalProgress.cs",
@@ -1727,24 +1882,29 @@
       "sha256": "b9689e37402dc7b9ef8e361a69c3937666aba65f6aca271439be406e5286703e"
     },
     {
+      "path": "src/LilithBridge/MemoryStore.FollowUpCues.cs",
+      "bytes": 20722,
+      "sha256": "6f535ff18bced08e8051f6c0d26eb212af6dfcd1796d5aa27efa35ab2c006d84"
+    },
+    {
       "path": "src/LilithBridge/MemoryStore.FutureThreads.cs",
-      "bytes": 35248,
-      "sha256": "d807509bad28eb1c2a1f6287ed6d714fb7b7da4219bda27f3693e51079dd1cdc"
+      "bytes": 39901,
+      "sha256": "ae5952e0b8e3f4eb3894c7cdacea3854a93d982fb5612ffd7d7465716b7ccada"
     },
     {
       "path": "src/LilithBridge/MemoryStore.GameCards.cs",
-      "bytes": 19440,
-      "sha256": "4fb2491d24a003d86c240db339bd535f673aee977af163b81e88b75a8f0112c6"
+      "bytes": 19918,
+      "sha256": "ef51d784080e260829508e9371a43ad3974536bb5f954f3ff3b8755065519c28"
     },
     {
       "path": "src/LilithBridge/MemoryStore.GeneratedReplies.cs",
-      "bytes": 38306,
-      "sha256": "f010e8be2eaec79099e2e0260f775088160064ddff1fe30ee5943d359206f804"
+      "bytes": 52674,
+      "sha256": "d00ac96ca93c9a6ccb80609ad9a4eb05a52b24ca8794d4a5a3f9a9da49dc1358"
     },
     {
       "path": "src/LilithBridge/MemoryStore.HearAgain.cs",
-      "bytes": 12793,
-      "sha256": "8efe160f1a4e506575264f2e6371430ac56c0628ca2ab86ac1013c83527e6a91"
+      "bytes": 19494,
+      "sha256": "31406dba6bf193d7c7d0459b21b8b10733f0bfc7e0d3f94d182d125477d4c4ba"
     },
     {
       "path": "src/LilithBridge/MemoryStore.LegacyArchive.Context.cs",
@@ -1758,28 +1918,23 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.MaterialSelection.cs",
-      "bytes": 12815,
-      "sha256": "7e94f65a2cfce0da0812f4cd9e3dc35abcf36500e11d304b7a5ecf8f11db56dc"
+      "bytes": 12927,
+      "sha256": "1e46b1edf7568f06d7cd6857cc6e4a665247dd808707f52a3800e25165ca4d85"
     },
     {
       "path": "src/LilithBridge/MemoryStore.MentionBoundaries.cs",
-      "bytes": 13457,
-      "sha256": "c5c2ff77adc583d21c02549f9544a0c0bc39ed7416fd3796aaf6d07eed77ac4c"
+      "bytes": 12081,
+      "sha256": "e222f968b348181f63297a4e43794ae86322946cf161515ebca9b597b4e5cd4e"
     },
     {
       "path": "src/LilithBridge/MemoryStore.MethodSources.cs",
-      "bytes": 17367,
-      "sha256": "9faf67ff45cf190efe810be08fb0a2bece7ad74e7f1e7211cb967d62aa3d0abf"
+      "bytes": 21992,
+      "sha256": "e0feffac56f6c59464784bd7b37d659298ace7cdfe37e09a77312531c923a1c0"
     },
     {
       "path": "src/LilithBridge/MemoryStore.NativeDialogueSupply.cs",
-      "bytes": 26064,
-      "sha256": "91d9f05c123b8b511bc5904858009dae1773d5b60e9cda4b08873a6d757ae824"
-    },
-    {
-      "path": "src/LilithBridge/MemoryStore.NaturalCorrections.cs",
-      "bytes": 8987,
-      "sha256": "d3e21a95e8de6cf27c23911f1ff6265c1364610ced5e01522d0ebdf3d250074f"
+      "bytes": 26061,
+      "sha256": "adab1e1dff33dca4de2613feaae92887f4c091db701a126cd80e411694e31e9c"
     },
     {
       "path": "src/LilithBridge/MemoryStore.NextGrip.cs",
@@ -1788,13 +1943,13 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.OneTry.cs",
-      "bytes": 4983,
-      "sha256": "d77bd777f5650f5aab7da6d05fb88dc96d8af69fd1e71a7ca4438025d802576e"
+      "bytes": 5062,
+      "sha256": "9c45fa53ea1526841eccec0cdc1dac32b591e23f332166a0df3f45f7c2cb18a9"
     },
     {
       "path": "src/LilithBridge/MemoryStore.OwnReplies.cs",
-      "bytes": 4762,
-      "sha256": "d182bc3daa9360359ad5eb5e7d348d3e64b3f7dcd3f2e4af2ca2d8b7ced71976"
+      "bytes": 10437,
+      "sha256": "772a20399fc23f86679ff66a12bee0e79bd9a341083b44bac5463bd42cba0b28"
     },
     {
       "path": "src/LilithBridge/MemoryStore.PaperRead.cs",
@@ -1803,8 +1958,13 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.PaperSources.cs",
-      "bytes": 17042,
-      "sha256": "ee1de4145d401561efc69e257984dd9c8e23f00b1b276404717460a649186d2e"
+      "bytes": 20765,
+      "sha256": "93f58a566afc142e1409c11ed5fa108928d0e0ec2380e73e4254202626a1546f"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.PersonalReading.cs",
+      "bytes": 3531,
+      "sha256": "bffe5aece45476643fed4ceca317fab924e6bdb5c4c55f3677ada7d6a2426833"
     },
     {
       "path": "src/LilithBridge/MemoryStore.PlayAgain.cs",
@@ -1813,8 +1973,8 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.PublicExpressions.cs",
-      "bytes": 25694,
-      "sha256": "381613756b49f090298518ff11badefc7236628d760ac37fb4a91fd1720d3c81"
+      "bytes": 26789,
+      "sha256": "969dc67ebc413dadb558f4755d7f99a7e4f4be56fe50e7bcbf7eb2d8b26f9b26"
     },
     {
       "path": "src/LilithBridge/MemoryStore.PublicItemStream.cs",
@@ -1827,14 +1987,39 @@
       "sha256": "506eb85f206d309b523b6099c563c3b7b81501ffe89312319957dc37b3bfaf7b"
     },
     {
+      "path": "src/LilithBridge/MemoryStore.ReadThrough.cs",
+      "bytes": 21610,
+      "sha256": "b7a2cf0e2155ff6059d68bda6c20e502e2c2f05bfdcf5895f0b550dce7b014ea"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.ReadTogether.cs",
+      "bytes": 11653,
+      "sha256": "9bb07117d3d402831318c080bb1d6adc06c09e5e521c980c9775fd7c4c1c21a0"
+    },
+    {
       "path": "src/LilithBridge/MemoryStore.ReadableB1Sources.cs",
-      "bytes": 3362,
-      "sha256": "e84ca2f5a6a006b62b5834a339582a1cfdc68665bb5770642c88f5716f4e645f"
+      "bytes": 3453,
+      "sha256": "a370e769f028118190b4a53f3d81d41791e0f7426ec56490cdc34a1457feea77"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ReadingOrder.cs",
       "bytes": 5660,
       "sha256": "d7a39979023ef35620a1d97c81e8d61f0a5556de1b6b02529b7322ac0b1558b0"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.RecentReflection.cs",
+      "bytes": 5593,
+      "sha256": "8e58de9a326488b0caf44e6beaf31d50f015c03bab87f0add5929ea3479daaa0"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.ReflectionAssembly.cs",
+      "bytes": 3915,
+      "sha256": "8bbdcf62ebf386dfb7b203af5a078dc5e888bb2ea8bfe76c588dfbad764a5da0"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.ReflectionContinuation.cs",
+      "bytes": 7652,
+      "sha256": "9a4ba0d8f3014403c9f40d768589badc36ec8838ac8e2de9cd6c29351e257dbb"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ReflectionDeletion.cs",
@@ -1843,13 +2028,23 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.ReflectionDelivery.cs",
-      "bytes": 9999,
-      "sha256": "7e5fb6201796a8f3571de2bf15e371f8818260d012b23f5833b88c92ef81f8c9"
+      "bytes": 16658,
+      "sha256": "ba364ed6f56b6bc070e8ab76799a46d81b7cb4657c4664c4d05ab5f9e4c4d665"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.ReflectionFollowThrough.cs",
+      "bytes": 11785,
+      "sha256": "c97ec70ae7f2d3606ac852f37e21a0ab3a758a2e612f739c6c0cdfd4fac4e4fd"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ReflectionGenerated.cs",
-      "bytes": 19415,
-      "sha256": "50fb73d9c12480192be112ed4784a1a4391287234a4d22576a34cf7dfb53c088"
+      "bytes": 19810,
+      "sha256": "e867835765794b11ceb2325c201adf034e2da2ab8e42108bd871d86d73a13dcc"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.ReflectionNative.cs",
+      "bytes": 6467,
+      "sha256": "a404fd516f2d1b0f6e41170ba148722eab4770987b144be0cc184bd0811f2d6c"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ReflectionPurpose.cs",
@@ -1858,13 +2053,13 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.ReflectionReasonBasis.cs",
-      "bytes": 9208,
-      "sha256": "6c1ab8b6be9144f49fcb18ea24b7b38bf659eb4072f60d228cb756649c1c8ed8"
+      "bytes": 10625,
+      "sha256": "85c706e8f63b8f122de4be4340052e17c317881b60fbe9b221748f52fb471ca1"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ReflectionRecovery.cs",
-      "bytes": 9319,
-      "sha256": "e0583f861b62f7f9f32428fb31b8c70f8d37a1e2aa159215a7be55a81e1143bb"
+      "bytes": 9930,
+      "sha256": "275b35048122a0177eefb91a299873762848b0acc93cbf3ba9ca011dbb6b86b0"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ReflectionRequestOrigin.cs",
@@ -1878,8 +2073,8 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.ReflectionScheduling.cs",
-      "bytes": 33765,
-      "sha256": "94e1dba3a04de689bb167f19c2d10c8e724e901d951cdd6c080612e7a87fcab3"
+      "bytes": 33901,
+      "sha256": "94f6d13a4a1c36f397e0162cd79cee88a8219797757b795eb2dfcfdcb6bd038f"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ReflectionTransfers.cs",
@@ -1888,13 +2083,33 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.Reflections.cs",
-      "bytes": 131454,
-      "sha256": "b313c91155dc2486cf90cf5946b8de4cb34b1021af4cc348337d4311a59b6604"
+      "bytes": 148007,
+      "sha256": "503b8a33c6d097f910f90cd51875a4c76b63f9af9f806d402ca98303b8a49da3"
     },
     {
       "path": "src/LilithBridge/MemoryStore.RelatedPlayerLines.cs",
       "bytes": 5661,
       "sha256": "1e636a2a773725ad6f58485b18400ed787ff90e154c6c759bd674225dbd07ba4"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.ReplySequence.cs",
+      "bytes": 16661,
+      "sha256": "e19f1fe816de1da7e229f18a16e9c365d8307efc87ed79e1cdd4611b65cba4fc"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.ReportedReply.Bridge.cs",
+      "bytes": 3228,
+      "sha256": "03bc04ebd86ac86829213d6ee7820014dbcf2d39963c1c3e998c12d3690f14ad"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.ReportedReply.cs",
+      "bytes": 11466,
+      "sha256": "4e2b98aa7756055653b74aceee9e729eff9313e709368be7b16cffcaa0d13d89"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.ReturnPassage.cs",
+      "bytes": 6828,
+      "sha256": "259b98450e7a964458c8d9a3a596048d69f9450940e0cadb96f74e046a9be598"
     },
     {
       "path": "src/LilithBridge/MemoryStore.Review.cs",
@@ -1908,23 +2123,28 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.RevisitAction.cs",
-      "bytes": 14127,
-      "sha256": "fcef51e6304c698a555b26fa9e69139e1743a5405ea1c18d310b8da7457629d7"
+      "bytes": 15152,
+      "sha256": "334ca6456c853d9043e3ea91bbd91cb9116136508fa5b688523472b737c0f765"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.RevisitHistory.cs",
+      "bytes": 11415,
+      "sha256": "f16b5cf4428f2860910a3580b6ea4c9e4bf8cbf7c79d275cd700f6e583d8b5dd"
     },
     {
       "path": "src/LilithBridge/MemoryStore.RevisitRead.cs",
-      "bytes": 10260,
-      "sha256": "85087a19b27cb3161d68c378dd2901ad268978f9bef7010790c73ef0ca76bd4e"
+      "bytes": 11666,
+      "sha256": "32fe7ab684cd1f22c31bc7731bdd8d5692d44e59cd0e31662b630db559ceab46"
     },
     {
       "path": "src/LilithBridge/MemoryStore.SemanticRecall.cs",
-      "bytes": 54287,
-      "sha256": "9cda8bf13d742003b50d5abbfd778d244567a29873390a5ad91b5bc90ce536e0"
+      "bytes": 63999,
+      "sha256": "fbff63491fff559ea3aed55bbabbb34755b8648ae5b46cdbc83e16189dc2aeb0"
     },
     {
       "path": "src/LilithBridge/MemoryStore.SemanticRuntime.cs",
-      "bytes": 5490,
-      "sha256": "c1f3b30712fa31695a2d3caa29ad42e48ba7630de4b9f56164ebc59810291c61"
+      "bytes": 5536,
+      "sha256": "05e8e525941eadbd4a11dc049112839e915fdf2d32ea0d61713b8c16fd519d90"
     },
     {
       "path": "src/LilithBridge/MemoryStore.SourceAttribution.cs",
@@ -1933,13 +2153,13 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.SourceCorrections.cs",
-      "bytes": 10399,
-      "sha256": "b5164a2c20b5efa5b7cbb360a81dd70df548326850e6e705bc6274d6d05ee3e7"
+      "bytes": 4721,
+      "sha256": "79169e944fe613730f002dbdb66d27713bf72d40516c5c42ec19c50daf4edc1f"
     },
     {
       "path": "src/LilithBridge/MemoryStore.SourceValidation.cs",
-      "bytes": 6909,
-      "sha256": "e51e26a367c84edbc6d20d50693fa5b7a795429a650a064062bd551193833ce4"
+      "bytes": 9157,
+      "sha256": "a22467982852088e0e5e7caf4d0abbf30530798c36fc20760834b711cddbe366"
     },
     {
       "path": "src/LilithBridge/MemoryStore.SupplyContract.cs",
@@ -1953,13 +2173,33 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.ThoughtRead.cs",
-      "bytes": 12874,
-      "sha256": "91fd5eecf7b87715451a9b0f76f484bfdf515f13221cceca08860a9c023a29fb"
+      "bytes": 13341,
+      "sha256": "a47e7af424faae7db2d0de8050934ad586db9bff9bea522bee37b002df30f343"
     },
     {
       "path": "src/LilithBridge/MemoryStore.ThoughtTrail.cs",
-      "bytes": 17720,
-      "sha256": "564f4fb99c1ced9475598c011c7310b48ce9718e3d07dbb882444b08dce41103"
+      "bytes": 22692,
+      "sha256": "8ea0e0da8b1d8f5d54b650d22cf5514bdb2310b70dee649b403958cb6016badd"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.TrailBefore.cs",
+      "bytes": 9338,
+      "sha256": "6e0ed4938346285e8b600cd2d6e76e278d9b9e044b5c7c94fc0d47354d087cde"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.TrailFormation.cs",
+      "bytes": 12387,
+      "sha256": "abb392fdf67aa0360fad8e93ac07ed164dc1719ab5ed6a1ff2b4d687225f5cfe"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.TrailHistory.cs",
+      "bytes": 15268,
+      "sha256": "e5a1a118e275b5c3df95077e7f7dc753b74a1b82554ed69d69ecd6ec22df9fb0"
+    },
+    {
+      "path": "src/LilithBridge/MemoryStore.TurnSequence.cs",
+      "bytes": 6136,
+      "sha256": "1a889811a9848ec019f58e54c8497de8df1d2f122441673c51d1b1da89c752ac"
     },
     {
       "path": "src/LilithBridge/MemoryStore.TwoMentions.cs",
@@ -1968,8 +2208,8 @@
     },
     {
       "path": "src/LilithBridge/MemoryStore.UserOperations.cs",
-      "bytes": 57150,
-      "sha256": "1cfde9945b7fc142bc0e7dae3d8cb3604e36e5e3d3bd172771ec2713673fcf60"
+      "bytes": 49385,
+      "sha256": "4e8f82e9c3ec52baedac5eb6092bc89b7b8c0a8206568e3639443ccc950a92a9"
     },
     {
       "path": "src/LilithBridge/MicroReactionDirector.cs",
@@ -1998,8 +2238,8 @@
     },
     {
       "path": "src/LilithBridge/MonoPortCompat.cs",
-      "bytes": 7755,
-      "sha256": "58fa201adf3423cb8ab9480fb2e5dd5ee47a37c33ae11dbc25ff92d33a3a7684"
+      "bytes": 8697,
+      "sha256": "6721415b3e4f8ebb412f716b1eb6b9704733453a2a14454e0e636e4bb3f53135"
     },
     {
       "path": "src/LilithBridge/MonoPrivateFields.cs",
@@ -2043,8 +2283,8 @@
     },
     {
       "path": "src/LilithBridge/NativeBubblePresenter.cs",
-      "bytes": 33933,
-      "sha256": "c4b5b55be8af2c09b1ac9ef2fad6693cdf509ab4f209a6c6a4dfd9de524e8ab3"
+      "bytes": 34471,
+      "sha256": "39b7d3fbdad349b7b8e2152898646d51c557f81db96d09d4fe27e9b5d38679b2"
     },
     {
       "path": "src/LilithBridge/NativeClockFields.cs",
@@ -2063,8 +2303,8 @@
     },
     {
       "path": "src/LilithBridge/NativeHooks.cs",
-      "bytes": 33554,
-      "sha256": "c99fd0e2cefbb4993c97a175b3a0057c3be9a34a4147da4c22790770329195c4"
+      "bytes": 37542,
+      "sha256": "1db702660476ccf643cb1fa629987f227c96095fe52074ad3d56090502c1389e"
     },
     {
       "path": "src/LilithBridge/NativeIdleAnimation.cs",
@@ -2138,8 +2378,8 @@
     },
     {
       "path": "src/LilithBridge/NativeOpenAISettings.ChatGPT.cs",
-      "bytes": 13234,
-      "sha256": "0f3abfefd2cb727f51d6da8a1717d3d2739aa1efeba732e24abfd91ec42630a4"
+      "bytes": 13222,
+      "sha256": "0b357f1dcd0ab28e9e40feaa8088b8655a592deae722381c52a41222bbbddf18"
     },
     {
       "path": "src/LilithBridge/NativeOpenAISettings.DeepSeekKey.cs",
@@ -2148,13 +2388,13 @@
     },
     {
       "path": "src/LilithBridge/NativeOpenAISettings.NormalUse.cs",
-      "bytes": 6620,
-      "sha256": "c742425893aaedf39e5fe23e5a389d184691644ca3ac9061612b4e542cdc70cb"
+      "bytes": 6820,
+      "sha256": "23eb1e7f26f6aa42587627dde7d493b81aad99f47cbf827930bc60b55bff04bb"
     },
     {
       "path": "src/LilithBridge/NativeOpenAISettings.cs",
-      "bytes": 33874,
-      "sha256": "f5c99b822d4e4700da685fb291edb86e0472c5b201b5e94b72487e053f41c0a7"
+      "bytes": 38361,
+      "sha256": "920ff56b8b33b802346d87ec186a7142b3c77736cf76ebe7166fd0d72f977686"
     },
     {
       "path": "src/LilithBridge/NativeOptionsMenu.cs",
@@ -2183,8 +2423,8 @@
     },
     {
       "path": "src/LilithBridge/NativeSaveStatus.cs",
-      "bytes": 4869,
-      "sha256": "e71b4345142f1c3e96b3e90fc8c6c9eb5274e6f84cfea86f7319685944f5d511"
+      "bytes": 5206,
+      "sha256": "3cf5c14199c628fcce7e1a7123129d9f809b80bee285fabe21daaed78861fe21"
     },
     {
       "path": "src/LilithBridge/NativeSharedActivityWindow.cs",
@@ -2198,8 +2438,8 @@
     },
     {
       "path": "src/LilithBridge/NativeState.cs",
-      "bytes": 98580,
-      "sha256": "a1c04c336060aab30ed0458c2ed2164ec00a5e1aa9f7169bfedeeafcd7791008"
+      "bytes": 98739,
+      "sha256": "63a3da4cf72b775e4c15ac292c03639854e82c687cdb982b7acc4961afab4547"
     },
     {
       "path": "src/LilithBridge/NativeStateInspector.cs",
@@ -2238,8 +2478,13 @@
     },
     {
       "path": "src/LilithBridge/NaturalMemory.cs",
-      "bytes": 18156,
-      "sha256": "5ef4937097b41cf9827f9a98a7110ce3f913fceb6c7db4245387ae61fb87ab1c"
+      "bytes": 3772,
+      "sha256": "a20a87abb8d84b5a8b5e4f36739689edec19d48119867be63c53a9b43279170c"
+    },
+    {
+      "path": "src/LilithBridge/NearThings.cs",
+      "bytes": 7784,
+      "sha256": "469f6565ac98f799d0a743426aab2be245ff73ec52dd5cf5c81f39846da0c195"
     },
     {
       "path": "src/LilithBridge/NightTrain.html",
@@ -2248,13 +2493,13 @@
     },
     {
       "path": "src/LilithBridge/NormalUseSetup.cs",
-      "bytes": 10783,
-      "sha256": "e7ecbf4be7a2d31efd1b9e31206ed673ea8f84f955f182a8035b293656349147"
+      "bytes": 11100,
+      "sha256": "971a595247e199b2983dc755fc2a6ee37edf4a5947ea05182c95b5aa8c409ca1"
     },
     {
       "path": "src/LilithBridge/OpenAIProtocol.cs",
-      "bytes": 26255,
-      "sha256": "72e9c32a263df9a3be91b7508f2b5dd228637b2c1785110941ec9ff39b5810ac"
+      "bytes": 32189,
+      "sha256": "a581c3cea28b57df72729e8d19cdb68e092735300f5d8b602350234973c84cfb"
     },
     {
       "path": "src/LilithBridge/OpenAIPublicItemStream.cs",
@@ -2263,23 +2508,33 @@
     },
     {
       "path": "src/LilithBridge/OpenAISettings.cs",
-      "bytes": 16216,
-      "sha256": "a8a3166d188ea299fd9e0685d1788a76c1ebcb05d3ce53057ce5cccb485337f6"
+      "bytes": 21096,
+      "sha256": "8c0f4f60e9029c75bb13aea3434e9a1caa7159083933e0aa569269e3b6f5a660"
     },
     {
       "path": "src/LilithBridge/OpenAITaskPolicy.cs",
-      "bytes": 3383,
-      "sha256": "59535dc9c849d8c6219fec2dd02bb9d14b9943ae63fff975cd69cf736d0c07a4"
+      "bytes": 3248,
+      "sha256": "ee589609bd068effae7485ae539e7d52898391875b90f56df6045366ab5e2310"
     },
     {
       "path": "src/LilithBridge/PaperTraceStore.cs",
-      "bytes": 18717,
-      "sha256": "7e5f62d84b4a1bf1ff673e5fec8888dc3c5e16b979017882a624bd130bc0870b"
+      "bytes": 25817,
+      "sha256": "eabcae12e675a9c5980f59d09f07939b4887b5c6579e2263da6c3752df1ede1f"
     },
     {
       "path": "src/LilithBridge/ParticipationPrompt.cs",
-      "bytes": 2714,
-      "sha256": "dce039daccbbfd1d0881ff502e5253c941890fc44faac10bd37f25539ae35f76"
+      "bytes": 2729,
+      "sha256": "8f96dcb5f4e286a4178c2f425bfdf7645c8ed21679d99f8f80c60078e960caa4"
+    },
+    {
+      "path": "src/LilithBridge/PendingConversation.cs",
+      "bytes": 5058,
+      "sha256": "5fbe90d931589306bc78320f6f5e7099d0209670de0e09dda3456c33474a54fd"
+    },
+    {
+      "path": "src/LilithBridge/PendingNoteReview.cs",
+      "bytes": 15687,
+      "sha256": "0356ce9eb41e82a7b09eae93891853f9e04b66bc91bd7037759f01940763f296"
     },
     {
       "path": "src/LilithBridge/PersonaDefaults.cs",
@@ -2324,12 +2579,12 @@
     {
       "path": "src/LilithBridge/Plugin.cs",
       "bytes": 6472,
-      "sha256": "49a6300417100d923fe8b655d2edbff16478553c24e548ac18d95f44b19588b1"
+      "sha256": "2b3f65215e10832d81d0ae31d5bda79faa25075c0c5ab681de1e6ebb6d0227e0"
     },
     {
       "path": "src/LilithBridge/PreparationTiming.cs",
-      "bytes": 4836,
-      "sha256": "c94788952a85aab9f44d19da5efb45e756f7dd915fd237623d5c67f1bf696f4a"
+      "bytes": 6536,
+      "sha256": "fd593bbeb74ebbab8420c413c3a16c5bbb22c30dd26ba06e7ee91e05e1c77a5c"
     },
     {
       "path": "src/LilithBridge/PreviousStoryArchive.Collection.cs",
@@ -2360,6 +2615,11 @@
       "path": "src/LilithBridge/PrivacySafety.cs",
       "bytes": 3531,
       "sha256": "418f898c4eb2a9c0444e00a7af78235e25d4fec45c05889903233b8ae920a400"
+    },
+    {
+      "path": "src/LilithBridge/PrivateLines.cs",
+      "bytes": 7809,
+      "sha256": "f7e040b52872c22b81019bb453612c4192830c644fe01c329eccc6400a6c5fe1"
     },
     {
       "path": "src/LilithBridge/ProactiveB1Supply.cs",
@@ -2398,8 +2658,8 @@
     },
     {
       "path": "src/LilithBridge/PublicFinalHandoff.cs",
-      "bytes": 1656,
-      "sha256": "7f3c8155c115c2e26a2eb0dd78b34c0729d5b4df49fe399b77ce816880ae672e"
+      "bytes": 1703,
+      "sha256": "c34f8374d76a6610aa42d8a9dfda690c4a99d7335fa27e51a2ee8b0dd9f2fece"
     },
     {
       "path": "src/LilithBridge/PublicFinalProgress.cs",
@@ -2407,9 +2667,19 @@
       "sha256": "a8095a13b7439eae6acc5af8507057e76fe861930dd16f69d14b194e9e541015"
     },
     {
+      "path": "src/LilithBridge/QuietDecision.cs",
+      "bytes": 10015,
+      "sha256": "fd818fe1f9105929863bd1f9f99b48bea34b0375872743bc3ae203f3f1db0016"
+    },
+    {
+      "path": "src/LilithBridge/QuietEditionChanges.cs",
+      "bytes": 4440,
+      "sha256": "167efaa2f3d1a3c56b2611d92502005225f1bd275ad44bca05a3849fd2d22352"
+    },
+    {
       "path": "src/LilithBridge/R4ContinuityExtensions.cs",
-      "bytes": 88998,
-      "sha256": "5fd8fccedc58b228db8206bdffa6998b752fb98f34137ca67074d6940be65dde"
+      "bytes": 99290,
+      "sha256": "fd3514930ab3e697cdc755eebfd336073e51aa9458f2413be7e1aa8e649e1da4"
     },
     {
       "path": "src/LilithBridge/RawAnimationProbe.cs",
@@ -2438,13 +2708,13 @@
     },
     {
       "path": "src/LilithBridge/ReflectionFailureEvidence.cs",
-      "bytes": 10242,
-      "sha256": "37a206d1d6f4b3c7c8ecaa127da26125409e7893445c49d8f7a8d482c7849e63"
+      "bytes": 10243,
+      "sha256": "1685c88f6952772c7ed6928614efe8d4b827f3d54b0d157d65f5b4484311272d"
     },
     {
       "path": "src/LilithBridge/ReflectionIdea.cs",
-      "bytes": 7732,
-      "sha256": "194d27bb1b7d0aef8a1fb93a2e7df7f8489972263134c437f5101e0741731aed"
+      "bytes": 8400,
+      "sha256": "ebd0bf9ef34c0ccec2a6607293f4460f1434acdd3f89497bb6977d665b94a038"
     },
     {
       "path": "src/LilithBridge/ReflectionIdleCadence.cs",
@@ -2452,9 +2722,14 @@
       "sha256": "8d5a29dd3b57df24d5ddf15f74deeb7b64b5d53b59d4a7823e72fc5dc8a0eabd"
     },
     {
+      "path": "src/LilithBridge/ReflectionInput.cs",
+      "bytes": 3319,
+      "sha256": "b4a4c3222de21c5ea5600f3264bcd6c2815f00e38fe177d96adefee4ce51c13b"
+    },
+    {
       "path": "src/LilithBridge/ReflectionIntentTrace.cs",
-      "bytes": 12513,
-      "sha256": "3ad576093c95413e042ff382ab72f5c1baab83031b940edb026f1df7eee3ae37"
+      "bytes": 12744,
+      "sha256": "602b2efbd635dd74a73e503057dbf27753400df111877b915cd0fb073288ea37"
     },
     {
       "path": "src/LilithBridge/ReflectionLaneArbitration.cs",
@@ -2473,8 +2748,8 @@
     },
     {
       "path": "src/LilithBridge/ReflectionPreparation.cs",
-      "bytes": 10091,
-      "sha256": "c9ff2a4bf9cee6aa5421ae4b6315f04b869264a39aa4a382797886f0ca1abcc4"
+      "bytes": 12140,
+      "sha256": "0c2a765bac4d1665bcb51498f18ac2ce0dbfc40e761f09c2f5cee1e264e66832"
     },
     {
       "path": "src/LilithBridge/ReflectionProgressiveCadence.cs",
@@ -2488,8 +2763,8 @@
     },
     {
       "path": "src/LilithBridge/ReflectionResponseShape.cs",
-      "bytes": 3368,
-      "sha256": "259ac5874c113bd4a2890c899be1e201b1ee7ca6d3d0130a6a8c72f1f7af2d5e"
+      "bytes": 7763,
+      "sha256": "5627933ce69dbb0f298925f197e590f8aa0b2be9b0d7f510ceaa64fd2aef9f3a"
     },
     {
       "path": "src/LilithBridge/ReflectionResultSave.cs",
@@ -2508,8 +2783,8 @@
     },
     {
       "path": "src/LilithBridge/ReflectionSerialJsonConverter.cs",
-      "bytes": 4035,
-      "sha256": "188046f1a74a3b675c1ff7b465ed5aff00b096d3c26fecf30d1f3870c2b1780e"
+      "bytes": 4694,
+      "sha256": "b1c8595c06345751bd6adeebc4be728ced9c36be36e63766adc0aa3ea1062cd2"
     },
     {
       "path": "src/LilithBridge/ReflectionTimingFacts.cs",
@@ -2518,8 +2793,8 @@
     },
     {
       "path": "src/LilithBridge/ReflectionWindow.cs",
-      "bytes": 11861,
-      "sha256": "c2026843effd09317f2edd31aa76ffc833eade0aaa5a52fab8568fde84dd2059"
+      "bytes": 12442,
+      "sha256": "98a7830b5d189e98a0293eef42498128e65d1daad6d8c34afb1d9b09df7338e7"
     },
     {
       "path": "src/LilithBridge/RelationshipHistory.cs",
@@ -2528,8 +2803,8 @@
     },
     {
       "path": "src/LilithBridge/ReplySanitizer.cs",
-      "bytes": 23143,
-      "sha256": "a6b81188657da29705b1e258e95da527730292c08e0fb31321ec737bf0b0f324"
+      "bytes": 23180,
+      "sha256": "64099792aee8f7e74d82333def3c742a79133e682edf04a77cd0b617c5141dd8"
     },
     {
       "path": "src/LilithBridge/RequestSendPermission.cs",
@@ -2553,13 +2828,13 @@
     },
     {
       "path": "src/LilithBridge/ReviewContext.cs",
-      "bytes": 32665,
-      "sha256": "e458e8cd6b04bfef89f45c5a28929c262e30455bb45e2010a96ceade3e134b8b"
+      "bytes": 34659,
+      "sha256": "6ae3da094a5ac77514cb2385ccebecfb0131d88009c462255bdcb6fb1aa1f3cb"
     },
     {
       "path": "src/LilithBridge/ReviewHandoff.cs",
-      "bytes": 28517,
-      "sha256": "118c42e62ed74c536d2c2460f56b99bc3e0b2e5b32537978ad83c14e2feb065a"
+      "bytes": 29475,
+      "sha256": "1ecbe3d9ad11649bf00830d318e141cf73e058270066660128791ff4a32e0793"
     },
     {
       "path": "src/LilithBridge/RuntimeActionCapability.cs",
@@ -2573,13 +2848,13 @@
     },
     {
       "path": "src/LilithBridge/RuntimeMemoryPipeline.cs",
-      "bytes": 9258,
-      "sha256": "e180a05e06a0c0fddfc51ecfab9d30aadb840d8e8403925ccc232bb44c27c69c"
+      "bytes": 9745,
+      "sha256": "8715e639b3995ec44866883ae02f0f5e99efa77071511632ced4568a73642ed6"
     },
     {
       "path": "src/LilithBridge/RuntimeProtocol.cs",
-      "bytes": 6309,
-      "sha256": "c0795c047b7b06ec1042160d5df6eebbd7d555d19285974952bb89054dc168d3"
+      "bytes": 6501,
+      "sha256": "c9eab110e992c010301c842129affc81273b1fa6c305ee6a065a030d25719788"
     },
     {
       "path": "src/LilithBridge/SaveFailurePresentation.cs",
@@ -2618,13 +2893,13 @@
     },
     {
       "path": "src/LilithBridge/SessionReadMethods.cs",
-      "bytes": 8519,
-      "sha256": "7772d3297db4ad768ed18310b0f42fe44ed8d0582335d66b7ce0e2a2af46dbe4"
+      "bytes": 8553,
+      "sha256": "7ae5fe3aec48528e83c3bb565d7a02168bdcf1316e6550d9cdc4b65a243544a7"
     },
     {
       "path": "src/LilithBridge/SessionState.cs",
-      "bytes": 37293,
-      "sha256": "ae539011c386d291c163eee0a018398ccba4caf6eb2c9ffe988adad34acb43fa"
+      "bytes": 37530,
+      "sha256": "b96e998c6af73f483398ab20baf72dbcc80cde8aeebf112b7c823ab730610e1e"
     },
     {
       "path": "src/LilithBridge/SharedActivity.cs",
@@ -2658,8 +2933,8 @@
     },
     {
       "path": "src/LilithBridge/SharedWork.cs",
-      "bytes": 10254,
-      "sha256": "b75042ea41c4a44b5dc75deeaef9a9829c6a7b059e080c489e9f2ea77e5b37cb"
+      "bytes": 10002,
+      "sha256": "342d32132c239259e05c399879f29d102f187cfa636bada369e0ad7db18560e2"
     },
     {
       "path": "src/LilithBridge/ShortHandleMap.cs",
@@ -2703,13 +2978,13 @@
     },
     {
       "path": "src/LilithBridge/StageAirlockPolicy.cs",
-      "bytes": 16009,
-      "sha256": "d067b3f709177ad308918ca6390c8421708fc5567bdf5e72e4655cfaca3531cb"
+      "bytes": 16289,
+      "sha256": "c8cc257f34614bcb4189c0a3616c33ab95138a1afd094abcf1ad8a5fb743cb91"
     },
     {
       "path": "src/LilithBridge/StandaloneExpression.cs",
-      "bytes": 4695,
-      "sha256": "17ffb1a8827279d5eac8bd3b5f3c5e82539e8e99a2fa885899a5b17307b8631f"
+      "bytes": 5074,
+      "sha256": "35106f52b1c416d41c42ba0ae092f03de4069ec03106d7ea829d676aebde229e"
     },
     {
       "path": "src/LilithBridge/SteamOfflineGuard.cs",
@@ -2728,8 +3003,18 @@
     },
     {
       "path": "src/LilithBridge/SubmittedMaterialBinding.cs",
-      "bytes": 1715,
-      "sha256": "cf0ae4fe1704418feea7c8599198c3d87f90b998802604b0b5aa8a2ebad99f84"
+      "bytes": 1952,
+      "sha256": "6769485dbb36cb5b6a5e0562a48365c8e2fca93e0bf4106478541e1d5471b504"
+    },
+    {
+      "path": "src/LilithBridge/SunProof.html",
+      "bytes": 17545,
+      "sha256": "ef7616e23970fed0be3beb0765a57a56c26c6f73d3396a25fcb1b91f0fa48845"
+    },
+    {
+      "path": "src/LilithBridge/SunTrial.cs",
+      "bytes": 4599,
+      "sha256": "55982f57afbf208b054bf1018bbf4da5555e24f1619d0f5b9f5cb598dec9a6b8"
     },
     {
       "path": "src/LilithBridge/SunWindow.html",
@@ -2743,8 +3028,8 @@
     },
     {
       "path": "src/LilithBridge/SystemPromptSlim.cs",
-      "bytes": 6808,
-      "sha256": "af49ede7961a93ea31cb869b0fd5da81b7a693749b22261d209bfa5e716878e0"
+      "bytes": 7194,
+      "sha256": "0fb004725ce2350a29e8b3096b8abfd2de9c622f037aa4eeeb6c0c42376a77cf"
     },
     {
       "path": "src/LilithBridge/TextToSpeechCoordinator.cs",
@@ -2768,8 +3053,8 @@
     },
     {
       "path": "src/LilithBridge/ThoughtRevisitAction.cs",
-      "bytes": 6467,
-      "sha256": "fcc5236c65b800d61ccba5f7fb2b2160b25f7674b14472c807edf83747072f4c"
+      "bytes": 6630,
+      "sha256": "7ab5fe846634ded99a82d888740fc7fa52d9bec361e0a18bca3ad03a01675f9c"
     },
     {
       "path": "src/LilithBridge/TideRelay.html",
@@ -2787,14 +3072,24 @@
       "sha256": "14368600d398c7e5d13127a4246eb7f8fb08049b0d7b28aa3993a38f3bac1c5f"
     },
     {
+      "path": "src/LilithBridge/TrialDesk.cs",
+      "bytes": 7576,
+      "sha256": "2f9619f73d958c5f49180cf8bd29280216e28c6dcf9fa1b24bf5b4ba482e464f"
+    },
+    {
       "path": "src/LilithBridge/TrialRehearsal.cs",
       "bytes": 3650,
       "sha256": "292c98241e997b1cc25415d0a430c42c157a33c35ab178baa200e8000f358734"
     },
     {
+      "path": "src/LilithBridge/TwoBars.html",
+      "bytes": 5291,
+      "sha256": "393e2fb9468bc9a5eeaf39f204db44f7b1569bd0ed1d591b11765475691b40c5"
+    },
+    {
       "path": "src/LilithBridge/UtteranceAttribution.cs",
-      "bytes": 9510,
-      "sha256": "66cb78f0fd26f54a9eb41c36a5d09c3ae0e5b5808e977444d79647540896ee3d"
+      "bytes": 9590,
+      "sha256": "e6f9ae3bf44fffa7f2d97b45c62126bed12abf0b2afabea3b4529fb7cc5d1ac6"
     },
     {
       "path": "src/LilithBridge/VisionCapture.cs",
@@ -2807,19 +3102,39 @@
       "sha256": "504c0e34318f58ed1c2a6c2889795879254ed9b43848f1122e5585a5a86e6ba1"
     },
     {
+      "path": "src/LilithBridge/VisitDiagnostics.cs",
+      "bytes": 1301,
+      "sha256": "dbf4bc6bff8d8187695c99faf7af7bf1796acf0bbe3c3c39feead5ceb2d1e133"
+    },
+    {
+      "path": "src/LilithBridge/VisitReadTrace.cs",
+      "bytes": 6620,
+      "sha256": "6d1fa8e0873e126de0e7ae9cd71c03bfbbce8da843034bcb51388d8109e434ca"
+    },
+    {
+      "path": "src/LilithBridge/VisitReflectionTrace.cs",
+      "bytes": 3579,
+      "sha256": "e1d38812cbe57209176c10f4d82cb3dd95d54fe85e467293bcd3b718e0877af5"
+    },
+    {
+      "path": "src/LilithBridge/VoiceBook.cs",
+      "bytes": 10509,
+      "sha256": "ce2b224cfd69cab54be0292bd60cc173ada5d465a905bade163ba9c19b6ee8c7"
+    },
+    {
       "path": "src/LilithBridge/WindPost.html",
       "bytes": 36729,
       "sha256": "c2f43147a839d6628c6db59cb773e6c9d1cac0aa975216aeec29d6d728246be9"
     },
     {
       "path": "src/LilithBridge/WordingSources.cs",
-      "bytes": 5869,
-      "sha256": "5ea6d3eb819d7f81c21f06c501ec3cb516732700dc61b631c6119c10ba3a0a58"
+      "bytes": 6903,
+      "sha256": "fe72e9372b52360384b8398ad11b1958e0e346847169e7974a7942d8616de4f3"
     },
     {
       "path": "src/LilithBridge/WorkMaterialContinuity.cs",
-      "bytes": 3833,
-      "sha256": "7ca7f8153f6d89e7eb7b093c4e21b0210d39a3085ad1ecb6d065703d648c6662"
+      "bytes": 3850,
+      "sha256": "636110d5b3fb6278d0b36e71b4836e3b0591f2447df1e251f0d2ba93faeea90e"
     },
     {
       "path": "src/LilithBridge/WorkReferencePositions.cs",
@@ -2833,8 +3148,8 @@
     },
     {
       "path": "src/LilithBridge/WorkingDeskHandoff.Operations.cs",
-      "bytes": 7609,
-      "sha256": "9b0f46dee8e1a321b5d845642c0d92442f6834161d63e91d5415fb2d9566879e"
+      "bytes": 7690,
+      "sha256": "b42d3e10eb44435d01a24a8c986395c9cad1ec7b6fd98ffd65695b28e387541b"
     },
     {
       "path": "src/LilithBridge/WorkingDeskHandoff.cs",
@@ -2859,12 +3174,12 @@
     {
       "path": "src/LilithStageHost/LilithStageHost.csproj",
       "bytes": 2356,
-      "sha256": "d4671c9f034539a71a64bbe51e92c6a11ad3dc971c29ded02f46875e88e5935f"
+      "sha256": "8670f4e8213fdaa4fa303f1f3f324189fa6ede50b2963b2944cf18d2ff079847"
     },
     {
       "path": "src/LilithStageHost/Program.cs",
-      "bytes": 100495,
-      "sha256": "3d908b8086df5132d088efee77c4068bb4a6a2ef5aa106549466b893104be546"
+      "bytes": 100496,
+      "sha256": "ddf92909747e852add59aa254b100940ed234a2b3bcac7e0175e9ac537fbe4a8"
     },
     {
       "path": "src/LilithStageHost/StageForm.Atelier.cs",
@@ -2878,8 +3193,8 @@
     },
     {
       "path": "src/LilithStageHost/StageForm.Cards.cs",
-      "bytes": 5675,
-      "sha256": "6d70a7cce6b51867ec3a6a4261de602b2a43395340148246449d72eb232d2b39"
+      "bytes": 6207,
+      "sha256": "c7d255e6f360a2e788fd63b8619652c4fd9ad0219874dea851ff875acd357e6f"
     },
     {
       "path": "src/LilithStageHost/StageForm.Cell.cs",
@@ -2937,34 +3252,369 @@
       "sha256": "9ea637017b66d2d02b2858f5fb0a45c775718ab9fe097d16ccad5b5562087766"
     },
     {
+      "path": "tests/InteractionCases.js",
+      "bytes": 2783,
+      "sha256": "3b597d96984f7f40789a85da824c4dc01a636e2a460ecdcc62ee2633ca63976a"
+    },
+    {
+      "path": "tests/ObservationWire.cs",
+      "bytes": 4212,
+      "sha256": "e5cc4127aebdf3606b53941969f9af3fa7f817b06e21dfd0f069924ee0dda19e"
+    },
+    {
+      "path": "tests/PrivateTimeCases.ps1",
+      "bytes": 10067,
+      "sha256": "06a8089933816c9fce0ef492a668e0924171350713c3c8431fceee305f115eb4"
+    },
+    {
+      "path": "tests/ReadingTestSupport.ps1",
+      "bytes": 5501,
+      "sha256": "17d6ffc68438eb2d8e661309f10bd7d03353a9576e66ea715aa63d86091c79e4"
+    },
+    {
+      "path": "tests/RetainedMemory.v1.json",
+      "bytes": 25556,
+      "sha256": "8998d5bfce0db4be95f91850d18affa63a13cdc28a9d0d9f58445797e193d426"
+    },
+    {
+      "path": "tests/Test-AdjacentCues.ps1",
+      "bytes": 9147,
+      "sha256": "239be4c775340c370c39bdffc1097c81259178f5d5e0640aef5440e010a77271"
+    },
+    {
+      "path": "tests/Test-AnswerObservation.ps1",
+      "bytes": 30339,
+      "sha256": "3f4a017ef723240abec8391939e0afad761f9c1a3e2307068354cc4d0d6c632c"
+    },
+    {
+      "path": "tests/Test-ArchiveOwnership.ps1",
+      "bytes": 3818,
+      "sha256": "b4577db0f6e9982690e69ffbb124d278b34eb878750bcaf8d53354ce1979b363"
+    },
+    {
+      "path": "tests/Test-ArchiveSelfCheck.ps1",
+      "bytes": 8759,
+      "sha256": "b152fb0c392de06943e9a6f64ba4ea10868420c24b426d6fc010b2151d1ef05a"
+    },
+    {
+      "path": "tests/Test-CellRowOrder.ps1",
+      "bytes": 2212,
+      "sha256": "ddfa78b9eade522c25483df60f613d287d8713cba0145fe58f464f6aedfbe9ca"
+    },
+    {
+      "path": "tests/Test-ChatGPTEffort.ps1",
+      "bytes": 6774,
+      "sha256": "f3dffa7d84fd42a7dff21ad7cc2e16eaa2ac457bf25c842d18b645fb76db8c2a"
+    },
+    {
+      "path": "tests/Test-ChoiceFeedback.ps1",
+      "bytes": 8050,
+      "sha256": "7de997cd1bb1fd359e14211aa5de587c24293828c8b4e04d816fcb215cdb0e2d"
+    },
+    {
+      "path": "tests/Test-DeleteSourceCorrection.ps1",
+      "bytes": 5295,
+      "sha256": "8f84adbd1e592caecb0a622fdbb22b23046388d9db081be4af9e3b38791f606c"
+    },
+    {
+      "path": "tests/Test-DeliveredWithReply.ps1",
+      "bytes": 9989,
+      "sha256": "caeb722061cd0c0b7d301c8d97e9b893eefe3e70a5e9917c19a9ff524805d4a1"
+    },
+    {
+      "path": "tests/Test-DisplayedPassage.ps1",
+      "bytes": 17615,
+      "sha256": "0a9f353a12d0e1086faf50dad49baaa605561a56de619be8ba111c3733ef2d75"
+    },
+    {
+      "path": "tests/Test-EditionConversation.ps1",
+      "bytes": 11267,
+      "sha256": "ea0c4b222c06b06eb16bf1eec777bef71cef763ddcdcb02ceccd1a2ebce971a0"
+    },
+    {
+      "path": "tests/Test-EditionWire.ps1",
+      "bytes": 11116,
+      "sha256": "0da7501892bb1f624361302b88c088d963a3e7c95f496a35501dbd7c6d2137be"
+    },
+    {
+      "path": "tests/Test-EnvelopeBoundary.ps1",
+      "bytes": 6241,
+      "sha256": "99488dfd74ec629ab1fc872d7fb4b30ff33e5a267308fd6148c623da88ab9ab9"
+    },
+    {
+      "path": "tests/Test-ExchangeEcho.ps1",
+      "bytes": 6064,
+      "sha256": "a30640bb5435d0b0b2ec48970e77006fceab67408af00a496a5355edaf837fd9"
+    },
+    {
+      "path": "tests/Test-ExplicitMemory.ps1",
+      "bytes": 13846,
+      "sha256": "4440d66c53bb41b1fed9a581a6b6c9e0ba865c19869f8d74a507d97593ea6bf4"
+    },
+    {
+      "path": "tests/Test-FollowUpCues.ps1",
+      "bytes": 10383,
+      "sha256": "195874e3df9cd09d2ad1de859dd5c9514c0c26e047efce374b6c3b009e60a1b1"
+    },
+    {
       "path": "tests/Test-InstallerDownloads.ps1",
       "bytes": 10803,
       "sha256": "203f3c092576e5ba2a788a0ae124cda351893bb41b41bedd49a1c156ddea49ff"
     },
     {
+      "path": "tests/Test-Interaction.cjs",
+      "bytes": 2612,
+      "sha256": "291125e48f607052ec06112fe03c6253c632dec428488e78c88aa492aebe8355"
+    },
+    {
+      "path": "tests/Test-JointBook.ps1",
+      "bytes": 2983,
+      "sha256": "c666bf1d53a931f3885bad608430ad2dc8d591f95e500b539f5c9cc9bedc18bb"
+    },
+    {
+      "path": "tests/Test-JointBridge.cjs",
+      "bytes": 4875,
+      "sha256": "c59d63056ed751e6246b6987121fd20d74e857fefdf073dcaeb52859e1f9f58d"
+    },
+    {
       "path": "tests/Test-MemoryOnRequest.ps1",
-      "bytes": 6203,
-      "sha256": "5cc802b0adfa5fdbcb245e3ebbbb7adbf9675534888ad82d1baed08ff34ff4c7"
+      "bytes": 4877,
+      "sha256": "591c92ca20113e8373508e9bf2fd04977f005022f8043118a584cb7c703ea9af"
+    },
+    {
+      "path": "tests/Test-MemoryReceipt.ps1",
+      "bytes": 11564,
+      "sha256": "323023c9216a44a7452cccd908d024a3f5ff223c81ba1b94afbcc4515f840d54"
+    },
+    {
+      "path": "tests/Test-MethodWords.ps1",
+      "bytes": 4396,
+      "sha256": "496ecdbcce2b73ee85d03480bd55a381f506578de84076f7f80dd51ff876c755"
+    },
+    {
+      "path": "tests/Test-NoteCapacity.ps1",
+      "bytes": 11201,
+      "sha256": "2124960567d4750ca5b57e2314866ac89a495cd8ffee0f04f68e430f7318c3df"
+    },
+    {
+      "path": "tests/Test-ParticipationTime.ps1",
+      "bytes": 3194,
+      "sha256": "27165f0d41726d1bc24e95e567bc26bd9c7092e42833a89c5e129e3c1e41a602"
+    },
+    {
+      "path": "tests/Test-PassageBoundaries.ps1",
+      "bytes": 7664,
+      "sha256": "57b4b6db89f326c3d4c7c644e9d5a1e2ed34f972d85eb339a276a434af4056b6"
+    },
+    {
+      "path": "tests/Test-PendingNotes.ps1",
+      "bytes": 30601,
+      "sha256": "4e952c5290204004e8014b86d7257ac52ca8dad1274f51d5d0539d48cb23385d"
+    },
+    {
+      "path": "tests/Test-PendingPaperStore.ps1",
+      "bytes": 10064,
+      "sha256": "c3d18c02055c09972cead6fd01c74fc084e70aae74393008b93e9c38ceb17f2b"
+    },
+    {
+      "path": "tests/Test-PendingPreviews.ps1",
+      "bytes": 14081,
+      "sha256": "f2fb5ea4eb46e471a8bae6f226ed754f61593bf2f9554f0cc21d936b2f3a7e74"
+    },
+    {
+      "path": "tests/Test-PersonalLinks.ps1",
+      "bytes": 23561,
+      "sha256": "ee7ce4a55eb5ffff075ec2be5558aebf2e3ede605ac6c0e21c71a15bb019d796"
+    },
+    {
+      "path": "tests/Test-PrivateLines.ps1",
+      "bytes": 27582,
+      "sha256": "ff912a7439a40c0fc0442ba1c45a9e6fe1bcdb09ba55ece9bbfff38b2319132d"
+    },
+    {
+      "path": "tests/Test-PrivatePageSources.ps1",
+      "bytes": 8630,
+      "sha256": "f57a349cc2d1a6a2ed13790e127bbcbe89e13881bd8ca94196aa61c1ca85d2c9"
+    },
+    {
+      "path": "tests/Test-QuietChanges.ps1",
+      "bytes": 16806,
+      "sha256": "f729249ecd2470f2d683018bf9f814e6094e9b437447da6bc1f024e84b4a22ce"
     },
     {
       "path": "tests/Test-QuietDraft.ps1",
-      "bytes": 23874,
-      "sha256": "e4fcb48f2487a92316af5865bb77748b7a01ab33b61b55b4fdee7413b57ce772"
+      "bytes": 24137,
+      "sha256": "5bd537ee587aabfeb201a40530883678a70c9098f5ed5141c7a5a0fb7141a5d8"
+    },
+    {
+      "path": "tests/Test-ReadingBoundaries.ps1",
+      "bytes": 6707,
+      "sha256": "fcbced32bc584ec7091fb65310e40e52398b3ea6aedbe8eeda4f5792acba5f51"
+    },
+    {
+      "path": "tests/Test-ReadingPairs.ps1",
+      "bytes": 13003,
+      "sha256": "6ef16a3b2ab73a5aadd559bb331db301dd765fae9411367219d9531d325de3d9"
+    },
+    {
+      "path": "tests/Test-ReadingPassage.ps1",
+      "bytes": 10083,
+      "sha256": "5753053d0172a2d4bd64ca3fc9e8e116a40ee435487fd2a81ba544fa1365bb9d"
+    },
+    {
+      "path": "tests/Test-ReadingRecurrence.ps1",
+      "bytes": 7523,
+      "sha256": "19e74f9ae8398aafe65536128e8b3b24757c05ee0120de96069ae78d3a4f93ba"
+    },
+    {
+      "path": "tests/Test-ReadingSources.ps1",
+      "bytes": 23429,
+      "sha256": "b96964faa384caba7a6984025c9fee946dbe5a1a8dff84fbbea65b7845a36e21"
+    },
+    {
+      "path": "tests/Test-RecallSequence.ps1",
+      "bytes": 13566,
+      "sha256": "d30227f7a59e799addf0f7cf11a84638ff9ca32dd91f285287e7ef5425b136eb"
+    },
+    {
+      "path": "tests/Test-RecallSource.ps1",
+      "bytes": 20608,
+      "sha256": "9e41b11a5956db82092e2afb0cc1180b12335205e450588688f3e485859d30a6"
+    },
+    {
+      "path": "tests/Test-RecallVersions.ps1",
+      "bytes": 9882,
+      "sha256": "b78ca09ae9eb4b99c7c63c0ddb733c1f54f313f180bca863cb2cf956cb2f02d6"
+    },
+    {
+      "path": "tests/Test-RecoverySpark.ps1",
+      "bytes": 17645,
+      "sha256": "f447c17103d26691ae5e59c54d908f2f32fde3a20a23d861a94c8c6b8cb485eb"
+    },
+    {
+      "path": "tests/Test-ReflectionContext.ps1",
+      "bytes": 7803,
+      "sha256": "ee9dda481c65e430e465314e3c651bb7a8ec2c27044b92ca9d1593e9cecfbbe4"
+    },
+    {
+      "path": "tests/Test-ReflectionFollowThrough.ps1",
+      "bytes": 23080,
+      "sha256": "30fbf09f2c4681490c524199be1cf74e9e35901a63c02fea9625e9393677fd7e"
+    },
+    {
+      "path": "tests/Test-ReflectionRelations.ps1",
+      "bytes": 5592,
+      "sha256": "6da4d9f8b75f31c4e0dd2e459c18fc73de26f4465423c17dc26e3964935a8049"
+    },
+    {
+      "path": "tests/Test-ReflectionSettings.ps1",
+      "bytes": 6568,
+      "sha256": "72bff8088b6dda9f0a7864ea3c6803367dcfb63589552f14189fbf7e320ab3cc"
+    },
+    {
+      "path": "tests/Test-Rejoin.ps1",
+      "bytes": 16370,
+      "sha256": "9be7a46f42facfd3ade086688eede1004fadd7e550b7caf1af5c2326cdb24d8a"
+    },
+    {
+      "path": "tests/Test-ReplySequence.ps1",
+      "bytes": 12670,
+      "sha256": "850ec35fb5647c36481897217d23fdb1a8cec9c1ba9b407a66e1c562b1ff8b64"
+    },
+    {
+      "path": "tests/Test-ReportedReply.ps1",
+      "bytes": 16894,
+      "sha256": "f77ba6dc5b5cd79593ad5771b3ce922fbcc07f2e5ba984d6ca4dbf6c392d732b"
+    },
+    {
+      "path": "tests/Test-RetainedMemory.ps1",
+      "bytes": 11757,
+      "sha256": "591a34489d677f18bf085c49419d5ecf42b1e6ac5f50adf8d1a7612b6644b1a6"
+    },
+    {
+      "path": "tests/Test-ReverseLinks.ps1",
+      "bytes": 15251,
+      "sha256": "f35028d65d240444bb35ea1e6a9fba48b1befdc8ef98e46c5a7116dd22c4071d"
+    },
+    {
+      "path": "tests/Test-RevisitHistory.ps1",
+      "bytes": 31274,
+      "sha256": "31f4f84b121eb6fc13c97a83fbafc3850b96bac2fe93350fac36eb28998ce6db"
+    },
+    {
+      "path": "tests/Test-SameEventHypothesis.ps1",
+      "bytes": 9483,
+      "sha256": "95670d1a32b8ddbc130dcc0b165290406f7a69a34bd450ca7a94fa1f828e084b"
     },
     {
       "path": "tests/Test-SelectedReply.ps1",
-      "bytes": 5041,
-      "sha256": "68eaca0a7ab81e0d69339c968995e39a46b4e38292ae791f5bb25c1fb9dcf495"
+      "bytes": 5039,
+      "sha256": "c2b9bdc6c47568949262fdfd77d7529f0e4c11f40afa5a93b31b2ad89ad6344c"
+    },
+    {
+      "path": "tests/Test-SharedPageBoundary.ps1",
+      "bytes": 7973,
+      "sha256": "6b5eedce3c8f8d8e3146b8366a4c70dae05d87602a8428b0095c618dfb16a9a6"
+    },
+    {
+      "path": "tests/Test-SparkInput.ps1",
+      "bytes": 6451,
+      "sha256": "1c5883607490ed4d903ed71ea605db67a8ec8425fd6eb9a364c97beec4a3543a"
+    },
+    {
+      "path": "tests/Test-StatementRecall.ps1",
+      "bytes": 6006,
+      "sha256": "2451f5800aeba56d324cc48572616858c33ee987d8d6370bb1837edf6ae4033a"
+    },
+    {
+      "path": "tests/Test-SunTrial.ps1",
+      "bytes": 23921,
+      "sha256": "86717cd9f5acac239d13067c51f74cfb26d236039945cb56808c8d97dcd6efd5"
+    },
+    {
+      "path": "tests/Test-ThoughtSources.ps1",
+      "bytes": 16981,
+      "sha256": "f3160bed0635537410b16175ffa4c5943127bdeacd1717253a6fa1798ffb3dbc"
+    },
+    {
+      "path": "tests/Test-TrailBefore.ps1",
+      "bytes": 10092,
+      "sha256": "6e258b3349a37b55c5f0115dc23b01a23be2d3accc6419bad59a01e671f51548"
+    },
+    {
+      "path": "tests/Test-TrailHistory.ps1",
+      "bytes": 13561,
+      "sha256": "df94a060232aa9a19ce92f2b2ba67d25284da55822e9c316a6e350d6f416e50b"
+    },
+    {
+      "path": "tests/Test-VisibleArchive.ps1",
+      "bytes": 16464,
+      "sha256": "64f46eb7967b35167296fe149d54623ebf6eeab4952f1cb54d507d8036610118"
+    },
+    {
+      "path": "tests/Test-Wording.ps1",
+      "bytes": 7993,
+      "sha256": "8aedd908c14ede76bae9257528b5dd8e4516162a25e7f96f54d747e5822db29a"
+    },
+    {
+      "path": "tests/TrailFormationCases.ps1",
+      "bytes": 12078,
+      "sha256": "e9ec29c1cb3e70f1e1e930f8c7ffe64f799d49bfb8b19d8ba304d40c66788a14"
+    },
+    {
+      "path": "tests/TurnSequenceCases.ps1",
+      "bytes": 7853,
+      "sha256": "326fa5cafae7615c20215a09694b956d8cfa0b551cb9b087abe4aaa88df95250"
     },
     {
       "path": "tests/test_optional_recall_fixture.py",
-      "bytes": 2172,
-      "sha256": "fcd0a42ac5230b7dd418bae89cd8335d28b6d03be8ff1518c8448513c2cbfc9b"
+      "bytes": 2126,
+      "sha256": "65b9d3e080e01d34c8361ae819a667cb716bd099bdf5032909547fcc80ef2714"
     },
     {
       "path": "tools/Build-Mono.ps1",
-      "bytes": 14208,
-      "sha256": "8bfa54115277a45169f8d02d9d8180711c8a9c0626c1dbf36f3e4f3c8cb0b6f8"
+      "bytes": 13909,
+      "sha256": "b971f715e1df8668312894b7315bfeb6bb448b06f5d3bf63a2aa2e9b1787b4ff"
     },
     {
       "path": "tools/Publicize-Refs.ps1",
@@ -2988,8 +3638,8 @@
     },
     {
       "path": "tools/installer-source/MAINTENANCE.zh-CN.md",
-      "bytes": 3788,
-      "sha256": "f8a429e9357041d29c5f9a98b58fb32e944228242b6cf9cb0ccd0e527ede19b0"
+      "bytes": 3761,
+      "sha256": "e88261b4cd447aa1dc5ff5e2e6490bf09364e371e282ba38ee011707da7d7029"
     },
     {
       "path": "tools/installer-source/handoff/HandoffProgram.cs",
@@ -2999,17 +3649,17 @@
     {
       "path": "tools/installer-source/launcher/Bootstrap.cs",
       "bytes": 11959,
-      "sha256": "c386c7317bd78cb8783922d628ee58409112efe3be09eddc4cfaa958d5930443"
+      "sha256": "3e71e4accd47004c4a2931807450f803086cafe2feaa02ede6cedc4bdaca2d52"
     },
     {
       "path": "tools/installer-source/launcher/PayloadIdentity.g.cs",
       "bytes": 203,
-      "sha256": "aecb00ef6f6dbe5eebe114d60310c9ef209becee6e5c3870fc4be2f120c98bc4"
+      "sha256": "d175f7ccce3920c03cb72a5e1e56733216c43cefaaf3caea8d8373365f4f0af9"
     },
     {
       "path": "tools/installer-source/launcher/README.md",
-      "bytes": 1298,
-      "sha256": "9b65d74489b63ce7cc818df9c4253c01d6711d4e66ad4057995ad063ac82801c"
+      "bytes": 1274,
+      "sha256": "d9aef8c356cf202b2113946d2d0069c7fd53695aff5c7b83066d0e919104c080"
     },
     {
       "path": "tools/installer-source/package_staged_release.py",
@@ -3023,8 +3673,8 @@
     },
     {
       "path": "tools/installer-source/release-profile.json",
-      "bytes": 2444,
-      "sha256": "d7a4cffc1257b34fab4246b320139c553697f462e2604ae4f08403b199dfca10"
+      "bytes": 2380,
+      "sha256": "9eeabd272a7690f7145eac564fc9a563baf967088cc5ec07193725041a83fa76"
     },
     {
       "path": "tools/installer-source/src/BundledStory.cs",
@@ -3038,8 +3688,8 @@
     },
     {
       "path": "tools/installer-source/src/ExistingDataRoot.cs",
-      "bytes": 7442,
-      "sha256": "1d44862bcf0d35bc0be5847d4aaa55d9efbf91d385c184ed9601b0789b7c8ec0"
+      "bytes": 7418,
+      "sha256": "308929b0621ed4250d4a8cebfc552850dee7bd756e0a2bec844011f518027d3f"
     },
     {
       "path": "tools/installer-source/src/HostCapabilities.cs",
@@ -3049,12 +3699,12 @@
     {
       "path": "tools/installer-source/src/Installer.Core.cs",
       "bytes": 59062,
-      "sha256": "aa83bf36764f907b626f1e3d1796afba047def8211c69398dbb0cb4697956122"
+      "sha256": "a69bace116b168dd1d520df98a7c7cd70136bf44763db79c9b4de90f525d8f98"
     },
     {
       "path": "tools/installer-source/src/Installer.Form.cs",
       "bytes": 18519,
-      "sha256": "c68db8c7b8f992832d7e775940631bf808a4a209c593b1bd34eb22a225464131"
+      "sha256": "f1b0307b9ec18c9b23bdb6d584a4bee3f6b0bda069c219f9a86ba55abbeba220"
     },
     {
       "path": "tools/installer-source/src/Installer.Handoff.cs",
@@ -3093,13 +3743,13 @@
     },
     {
       "path": "tools/installer-source/src/PersistentStateCompatibility.cs",
-      "bytes": 11698,
-      "sha256": "8faccae17cb42425301fba16e92662aa31847ce9838de56f3f2dbec192b7342e"
+      "bytes": 18377,
+      "sha256": "808eddba355f7eef8d0ea25831c55252e93ea071fdebddaf15197020b0beb96a"
     },
     {
       "path": "tools/installer-source/src/Program.cs",
       "bytes": 2266,
-      "sha256": "43f302102a2ea1d8699da0eb4b555898e248eb0e2d0a86f6492caa3d7d5b7f34"
+      "sha256": "ef448c5e7fa420abb5e6a8f5723f82e7aabc4a3dc9c0bd703b116b83efddc633"
     },
     {
       "path": "tools/installer-source/src/ProviderPresets.cs",
@@ -3113,8 +3763,8 @@
     },
     {
       "path": "tools/installer-source/src/ReflectionWorkCompatibility.cs",
-      "bytes": 35433,
-      "sha256": "5614823ab66c039d8b0b6590f24856b0b5a9abd9b9d788a5eb9e9e4c35a71e72"
+      "bytes": 37010,
+      "sha256": "462e458a9fa797ebf73ceac9123c5b93f32dde946103a56e7c29b69a5037d893"
     },
     {
       "path": "tools/installer-source/src/Setup.Core.cs",
@@ -3138,8 +3788,8 @@
     },
     {
       "path": "tools/installer-source/src/StorySetup.cs",
-      "bytes": 5032,
-      "sha256": "dd2d17a534db310a9eb366aca0b0e69fe6cfcee2d0d116a6169f20fc580f9a70"
+      "bytes": 5002,
+      "sha256": "443ea1e624d85ba2c77f0fe747614bda3781b569654193c4cb20832c9aec9565"
     },
     {
       "path": "tools/installer-source/src/TrustedDownloads.cs",
@@ -3154,7 +3804,7 @@
     {
       "path": "tools/installer-source/src/Wizard.Core.cs",
       "bytes": 45204,
-      "sha256": "bd958835047993217d21f5542bdff421906dff08f5eaf2d95ac812c7e3e405cb"
+      "sha256": "e9b79eed166dcf3ecb5867e8ea7858be027ff855ddace19b5b35c11126a0bef7"
     },
     {
       "path": "tools/installer-source/src/Wizard.Form.cs",
@@ -3187,19 +3837,29 @@
       "sha256": "c7fe4046853063fbd8538cff3e328b72e586f76593334b516db3228120f7d149"
     },
     {
+      "path": "tools/installer-source/tests/ConversationDataChecks.cs",
+      "bytes": 8935,
+      "sha256": "d040adca7ae380138ea70a270c6cda3b698214ea10b655ef61a54a17839fdae8"
+    },
+    {
+      "path": "tools/installer-source/tests/Test-ConversationData.ps1",
+      "bytes": 2318,
+      "sha256": "45f58fa34acee8662c42261c24feaaf66afec36cb10aeaff889372a6c7dbcdac"
+    },
+    {
       "path": "tools/installer-source/verify_embedded_payload.py",
       "bytes": 3821,
       "sha256": "f3b2ea85510e1ec3b4280b7f47b03b34d426bb3d49a946b445218cbeb5d214a9"
     },
     {
       "path": "tools/mono-audit/Program.cs",
-      "bytes": 16245,
-      "sha256": "49044f4aebd63b7d2e05b7b82179e66f4d52819fda30fc96b0d4f95098f9c7c0"
+      "bytes": 15968,
+      "sha256": "21250c28dd0242f1692739f30cca02acd3fc6c8428de80c3c5e85194e94c191e"
     },
     {
       "path": "tools/mono-audit/mono-audit.csproj",
-      "bytes": 1150,
-      "sha256": "209de119c5248b314ef954b764d0c2dcdf3ae5ac1f323ad7f221564ce0356037"
+      "bytes": 1125,
+      "sha256": "0ed6e465965072537b0750659b540f6473d0e748922c3aa6c7f85b91a7547f38"
     },
     {
       "path": "tools/mono-publicizer/Patcher.csproj",
@@ -3228,13 +3888,13 @@
     },
     {
       "path": "tools/setup/install-manifest.json",
-      "bytes": 7419,
-      "sha256": "5052596f2de1526ca91f62b37d7c7dce2438f4d0ccf8a03504687a9959764c63"
+      "bytes": 7492,
+      "sha256": "e7a49048b2514a94da8c631c9d83e506b8fb891c04d631930f94a45e80d757b7"
     },
     {
       "path": "tools/setup/loader-files-mono5.json",
-      "bytes": 38504,
-      "sha256": "67da3709bfd79420f80b892b47cc9a600d4106e043528de8d0afbb1dd38f9d6a"
+      "bytes": 38045,
+      "sha256": "815f22525c85cda0cb4c936aae5e1a9e5620309c0b93a9715b4c0b059f155963"
     },
     {
       "path": "tools/setup/loader-files.json",
@@ -3363,8 +4023,8 @@
     },
     {
       "path": "tools/setup/story/README.md",
-      "bytes": 3286,
-      "sha256": "2794139f939c11b22c962279d66301ffbb175d480323f70d8f900ffa7774e7ad"
+      "bytes": 3261,
+      "sha256": "fc6473bfe5d01c6d9d4bcf837abc29efaf5e51cb2a0bc39fb94b1fe1316b6b32"
     },
     {
       "path": "tools/setup/story/SOURCE.json",

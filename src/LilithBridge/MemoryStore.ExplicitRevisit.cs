@@ -10,7 +10,13 @@ internal sealed record ReflectionRevisitInvocation(string EntryPoint, string Cau
     DateTimeOffset RequestedAt, string DataRoot, string SessionId, DaySourceDependency Target,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] MainRevisitOrigin? Main = null);
 internal sealed record ReflectionRevisitCompletion(string OperationId, ReflectionRevisitInvocation Invocation,
-    DateTimeOffset CompletedAt, string Outcome, string Reason, string[] ResultIds);
+    DateTimeOffset CompletedAt, string Outcome, string Reason, string[] ResultIds)
+{
+    // Older receipts only identify results by event and operation. Bind
+    // new ones to the written body and its sources, independent of retirement.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DaySourceDependency[]? ResultVersions { get; init; }
+}
 
 internal sealed partial class MemoryStore
 {
@@ -30,7 +36,10 @@ internal sealed partial class MemoryStore
         && !string.IsNullOrWhiteSpace(c.OperationId) && c.OperationId.Length <= 256 && ValidRevisitInvocation(c.Invocation)
         && c.CompletedAt != default && c.Outcome is "completed_no_output" or "completed_with_output" or "blocked" or "result_unavailable" or "rejected"
         && !string.IsNullOrWhiteSpace(c.Reason) && c.Reason.Length <= 256
-        && c.ResultIds != null && c.ResultIds.Length <= 4 && c.ResultIds.All(id => !string.IsNullOrWhiteSpace(id) && id.Length <= 256);
+        && c.ResultIds != null && c.ResultIds.Length <= 4 && c.ResultIds.All(id => !string.IsNullOrWhiteSpace(id) && id.Length <= 256)
+        && (c.ResultVersions == null || c.ResultVersions.Length == c.ResultIds.Length
+            && c.ResultVersions.All(v => v != null && v.Fingerprint is { Length: 64 })
+            && c.ResultVersions.Select(v => v.EventId).SequenceEqual(c.ResultIds));
 
     private bool ValidReflectionWorkPurpose(ReflectionWork work) => work.Purpose switch
     {
@@ -100,15 +109,28 @@ internal sealed partial class MemoryStore
             && IsConversationRecord(t) && main.Basis?.Dependencies.Any(d => d.Kind == "utterance" && d.Id == id
                 && d.Fingerprint == SourceVersion("utterance", t).Fingerprint) == true));
 
-    private MemoryTurn? ReadExplicitRevisitNote(string id)
+    // One call under _experienceLock. No result or permission memo survives
+    // the current capture. Active and settled records follow distinct rules.
+    private Func<string, MemoryTurn?> CreateRevisitNoteReader(IEnumerable<string> ids)
     {
-        var matches = _reflectionNotes.Where(t => t.EventId == id).Take(2).ToArray();
-        if (matches.Length != 1 || matches[0].Kind != "reflection.note" || matches[0].Origin != "reflection") return null;
-        var note = matches[0];
-        var available = IsActiveLifecycle(note) ? SelectAvailableReflectionNotes(int.MaxValue, null, null)
-            : IsSettledLifecycle(note) ? SelectAvailableSettledNotes(int.MaxValue, null) : Array.Empty<MemoryTurn>();
-        return available.Any(t => t.EventId == id) && RecordPermitted(note) && IsNativeSupplyAllowed(note) ? note.Copy() : null;
+        var requested = ids.ToHashSet(StringComparer.Ordinal);
+        var unique = _reflectionNotes.Where(t => requested.Contains(t.EventId))
+            .GroupBy(t => t.EventId, StringComparer.Ordinal).Where(g => g.Count() == 1)
+            .Select(g => g.Single()).Where(t => t.Kind == "reflection.note" && t.Origin == "reflection")
+            .ToDictionary(t => t.EventId, StringComparer.Ordinal);
+        var active = unique.Values.Where(IsActiveLifecycle).Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
+        var settled = unique.Values.Where(IsSettledLifecycle).Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
+        if (active.Count > 0)
+            active.IntersectWith(SelectBoundReflectionNotes(int.MaxValue, null, null, active).Select(t => t.EventId));
+        if (settled.Count > 0)
+            settled.IntersectWith(SelectBoundSettledNotes(int.MaxValue, null, settled).Select(t => t.EventId));
+        Func<MemoryTurn, bool>? permitted = null;
+        return id => unique.TryGetValue(id, out var note) && (active.Contains(id) || settled.Contains(id))
+            && (permitted ??= CreateRecordPermissionEvaluator())(note) && IsNativeSupplyAllowed(note)
+            ? note.Copy() : null;
     }
+
+    private MemoryTurn? ReadExplicitRevisitNote(string id) => CreateRevisitNoteReader(new[] { id })(id);
 
     // Read-only exact lookup for an explicit caller. No target search or ranking.
     internal DaySourceDependency? CaptureExplicitRevisitTarget(string id)
@@ -198,6 +220,7 @@ internal sealed partial class MemoryStore
             }, DialogueMaterialEnvelope.DataJson);
             var request = new ReflectionRequestSnapshot(operationId, source, evidence, notes,
                 Array.Empty<MemoryTurn>(), Array.Empty<MemoryTurn>(), days, settled) {
+                CapturedInSession = _sessionId,
                 RevisitContext = invocation, SelectionGeneration = generation,
                 Dependencies = CaptureReflectionVersions(evidence, new[] { target }, Array.Empty<MemoryTurn>(), Array.Empty<MemoryTurn>(), days),
                 NoteHistory = history.Notes, NoteHistoryPermissions = history.Permissions,
@@ -222,10 +245,10 @@ internal sealed partial class MemoryStore
         }
     }
 
-    private string[] RevisitResults(string operationId) => _reflectionNotes.Where(t => t.OperationId == operationId
+    private IEnumerable<MemoryTurn> RevisitResults(string operationId) => _reflectionNotes.Where(t => t.OperationId == operationId
             || t.ReflectionSettlementOperationId == operationId).Concat(_reflectionLessons.Where(t => t.OperationId == operationId
             || t.ReflectionSettlementOperationId == operationId))
-        .Concat(_relationshipReadings.Where(t => t.OperationId == operationId)).Select(t => t.EventId).Distinct(StringComparer.Ordinal).ToArray();
+        .Concat(_relationshipReadings.Where(t => t.OperationId == operationId)).DistinctBy(t => t.EventId);
 
     internal bool RecordBlockedExplicitRevisit(ReflectionWindowCursor cursor, string operationId,
         ReflectionRevisitInvocation invocation, string reason)
@@ -236,7 +259,7 @@ internal sealed partial class MemoryStore
                 || !ValidRevisitInvocation(invocation)) return false;
             var completed = new ReflectionRevisitCompletion(operationId, invocation, DateTimeOffset.UtcNow, "blocked", reason, Array.Empty<string>());
             if (!ValidRevisitCompletion(completed)) return false;
-            var next = cursor.DurableSnapshot with { LastRevisitCompletion = completed };
+            var next = RememberRevisit(cursor.DurableSnapshot, completed);
             if (!SaveReflectionWindow(next)) return false;
             cursor.Restore(next); return true;
         }
@@ -245,11 +268,13 @@ internal sealed partial class MemoryStore
     private bool FinishExplicitRevisit(ReflectionWindowCursor cursor, ReflectionWork work, string outcome, string reason)
     {
         if (cursor.PassActive || cursor.Snapshot.Work?.Request.RequestId != work.Request.RequestId) return false;
+        var results = RevisitResults(work.Request.RequestId).Select(t => DayDependency(B1Kind(t), t)).ToArray();
         var completed = new ReflectionRevisitCompletion(work.Request.RequestId, work.Request.RevisitContext!,
-            DateTimeOffset.UtcNow, outcome, reason, RevisitResults(work.Request.RequestId));
+            DateTimeOffset.UtcNow, outcome, reason, results.Select(d => d.EventId).ToArray())
+            { ResultVersions = results.Length > 0 ? results : null };
         if (!ValidRevisitCompletion(completed)) return false;
         // Use the live receipt, never work.Target: unrelated/later requests stay.
-        var next = cursor.DurableSnapshot with { Work = null, LastRevisitCompletion = completed };
+        var next = RememberRevisit(cursor.DurableSnapshot with { Work = null }, completed);
         if (!SaveReflectionWindow(next)) return false;
         cursor.Restore(next); return true;
     }
@@ -284,7 +309,7 @@ internal sealed partial class MemoryStore
             }
             string completion = ReflectionWindow.CompletionReason(reason, outcome);
             string status = ReflectionWindow.RetainsForRetry(completion) ? "rejected"
-                : RevisitResults(work.Request.RequestId).Length == 0 ? "completed_no_output" : "completed_with_output";
+                : RevisitResults(work.Request.RequestId).Any() ? "completed_with_output" : "completed_no_output";
             // Invalid proposals terminate this one call; only persistence retries
             // replay its accepted result. No implicit additional model attempt.
             return FinishExplicitRevisit(cursor, work, status, completion);
@@ -295,16 +320,29 @@ internal sealed partial class MemoryStore
         completion != null && (ids.Contains(completion.Invocation.Target.EventId) || ids.Contains(completion.Invocation.CauseId)
             || MainRevisitOriginReferences(completion.Invocation.Main, ids) || completion.ResultIds.Any(ids.Contains));
     internal static bool SnapshotRevisitCompletionReferences(ReflectionWindowSnapshot snapshot, HashSet<string> ids) =>
-        RevisitCompletionReferences(snapshot.LastRevisitCompletion, ids)
-            || RevisitCompletionReferences(snapshot.Work?.Target.LastRevisitCompletion, ids);
+        RevisitProofs(snapshot).Any(c => RevisitCompletionReferences(c, ids))
+            || snapshot.Work is {} w && RevisitProofs(w.Target).Any(c => RevisitCompletionReferences(c, ids));
 
     internal static ReflectionWindowSnapshot ForgetRevisitCompletion(ReflectionWindowSnapshot snapshot, HashSet<string> ids)
     {
-        if (RevisitCompletionReferences(snapshot.LastRevisitCompletion, ids)) snapshot = snapshot with { LastRevisitCompletion = null };
-        // A later ordinary pass may have captured this metadata in its recovery
-        // target. Clear that reference without cancelling its unrelated work.
-        if (snapshot.Work is {} work && RevisitCompletionReferences(work.Target.LastRevisitCompletion, ids))
-            snapshot = snapshot with { Work = work with { Target = work.Target with { LastRevisitCompletion = null } } };
-        return snapshot;
+        // Never promote an older receipt into the "last" annotation on deletion.
+        ReflectionWindowSnapshot CleanReceipt(ReflectionWindowSnapshot s)
+        {
+            if (RevisitCompletionReferences(s.LastRevisitCompletion, ids)) s = s with { LastRevisitCompletion = null };
+            if (s.EarlierRevisits is {} earlier && earlier.Any(c => RevisitCompletionReferences(c, ids)))
+            {
+                var keep = earlier.Where(c => !RevisitCompletionReferences(c, ids)).ToArray();
+                s = s with { EarlierRevisits = keep.Length == 0 ? null : keep };
+            }
+            if (s.ReferencedRevisits is {} referenced && referenced.Any(c => RevisitCompletionReferences(c, ids)))
+            {
+                var keep = referenced.Where(c => !RevisitCompletionReferences(c, ids)).ToArray();
+                s = s with { ReferencedRevisits = keep.Length == 0 ? null : keep };
+            }
+            return s;
+        }
+        snapshot = CleanReceipt(snapshot);
+        return snapshot.Work is {} work
+            ? snapshot with { Work = work with { Target = CleanReceipt(work.Target) } } : snapshot;
     }
 }

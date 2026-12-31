@@ -12,9 +12,8 @@ internal static class OpenAITaskPolicy
             ?new(config.OpenAIModel,config.OpenAIReasoningEffort,0,config.OpenAIRequestTimeoutSeconds)
             :new(config.OpenAIBackgroundModel,config.OpenAIBackgroundEffort,0,config.OpenAIBackgroundTimeoutSeconds);
         if(kind=="main")return new(config.OpenAIModel,config.OpenAIReasoningEffort,config.OpenAIMaxOutputTokens,config.OpenAIRequestTimeoutSeconds);
-        bool cheapMemory=kind=="natural_memory" && config.OpenAIBackgroundModel=="gpt-6.1-terra";
-        return new(config.OpenAIBackgroundModel,cheapMemory?"none":config.OpenAIBackgroundEffort,
-            cheapMemory?1024:config.OpenAIBackgroundMaxTokens,config.OpenAIBackgroundTimeoutSeconds);
+        return new(config.OpenAIBackgroundModel,config.OpenAIBackgroundEffort,
+            config.OpenAIBackgroundMaxTokens,config.OpenAIBackgroundTimeoutSeconds);
     }
 }
 

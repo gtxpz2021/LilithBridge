@@ -3,19 +3,27 @@ using System.Text.Json;
 namespace LilithBridge;
 
 internal sealed record RevisitReadItem(MemoryTurn Turn, B1Material Material, string Role,
-    int Offset, string Text, int? NextOffset, string NextCursor, string MessageRef);
+    int Offset, string Text, int? NextOffset, string NextCursor, string MessageRef)
+{
+    internal RevisitLink[] Revisits { get; init; } = Array.Empty<RevisitLink>();
+    internal bool RevisedTarget { get; init; }
+}
 internal sealed record RevisitReadPacket(string Status, string Reason, string Root, string Session,
     string PermissionQuery, ReflectionRevisitCompletion? Completion, ChatHistoryReadOptions Options,
     IReadOnlyList<RevisitReadItem> Items, IReadOnlyList<ChatHistoryMetadataSource> Roots,
-    IReadOnlyList<string> Omissions, string NextCursor, int DisplayChars, string DataVersion);
+    IReadOnlyList<string> Omissions, string NextCursor, int DisplayChars, string DataVersion)
+{
+    internal string CapturedState { get; init; } = "";
+    internal RevisitPurpose? Purpose { get; init; }
+}
 
 internal sealed partial class MemoryStore
 {
     private static string RevisitReadDigest(RevisitReadPacket p) => B1Hash(JsonSerializer.Serialize(new {
         p.Status, p.Reason, p.Root, p.Session, p.PermissionQuery, p.Completion, p.Options,
-        p.Roots, p.Omissions, p.NextCursor, p.DisplayChars,
+        p.Roots, p.Omissions, p.NextCursor, p.DisplayChars, p.CapturedState, p.Purpose,
         items = p.Items.Select(i => new { record = ChatHistoryRecordHash(i.Turn), i.Material,
-            i.Role, i.Offset, i.Text, i.NextOffset, i.NextCursor, i.MessageRef })
+            i.Role, i.Offset, i.Text, i.NextOffset, i.NextCursor, i.MessageRef, i.Revisits, i.RevisedTarget })
     }, DialogueMaterialEnvelope.DataJson));
     private static RevisitReadPacket SealRevisitRead(RevisitReadPacket p) => p with { DataVersion = RevisitReadDigest(p) };
 
@@ -43,12 +51,14 @@ internal sealed partial class MemoryStore
             if (File.Exists(ReflectionTransferLockPath) || _reflectionReceiptUnavailable)
                 return Empty("unavailable", "revisit_journal_unavailable");
             var saved = LoadReflectionWindow();
-            var completion = saved?.LastRevisitCompletion;
+            if (saved is {} journal && !ValidRevisitHistory(journal)) return Empty("unavailable", "invalid_revisit_record");
+            var completion = revisitId.Length == 0 ? saved?.LastRevisitCompletion
+                : saved == null ? null : RetainedRevisits(saved.Value).SingleOrDefault(c => c.OperationId == revisitId);
+            if (revisitId.Length > 0 && completion == null)
+                return Empty("unavailable", "revisit_record_no_longer_retained");
             if (completion == null) return Empty("not_found", "no_retained_revisit_record");
             if (!ValidRevisitCompletion(completion) || completion.Invocation.DataRoot != _root)
                 return Empty("unavailable", "invalid_revisit_record");
-            if (revisitId.Length > 0 && revisitId != completion.OperationId)
-                return Empty("unavailable", "revisit_record_no_longer_retained");
             if (RevisitCompletionReferences(completion, DeletedReflectionSources()))
                 return Empty("unavailable", "revisit_record_withdrawn");
             using var mention = BeginMentionRequest(permissionQuery, true);
@@ -61,13 +71,14 @@ internal sealed partial class MemoryStore
             var target = Qualify(targetKey);
             var roots = new Dictionary<string, ChatHistoryQualification>(StringComparer.Ordinal);
             var omissions = new List<string>();
-            if (target.Material != null && target.Turn != null) roots[targetKey] = target;
+            string captured = target.Turn == null ? "" : CapturedNoteState(target.Turn, completion.Invocation.Target);
+            if (target.Material != null && captured.Length > 0) roots[targetKey] = target;
             else omissions.Add("target_record_unavailable");
             foreach (string id in completion.ResultIds)
             {
                 var matches = new[] { "note", "lesson", "reading" }.Select(k => Qualify(k + ":" + id))
-                    .Where(q => q.Turn != null && q.Material != null && (q.Turn.OperationId == completion.OperationId
-                        || q.Turn.ReflectionSettlementOperationId == completion.OperationId)).ToArray();
+                    .Where(q => q.Turn != null && q.Material != null && MatchesRevisitResult(completion, q.Turn)
+                        && (q.Material.Ref.Key != targetKey || captured.Length > 0)).ToArray();
                 if (matches.Length != 1) { omissions.Add("result_record_unavailable"); continue; }
                 roots[matches[0].Material!.Ref.Key] = matches[0];
             }
@@ -96,6 +107,9 @@ internal sealed partial class MemoryStore
                 if (start + keys.Length < all.Length) nextCursor = ChatHistoryCursor("revisit_sources", signature, start + keys.Length);
             }
             var items = new List<RevisitReadItem>();
+            var purpose = options.Scope == "focus" && captured.Length > 0
+                ? ReadRevisitPurpose(completion, Qualify) : null;
+            var receipts = options.Scope == "focus" ? ReadableRevisits(saved) : Array.Empty<ReflectionRevisitCompletion>();
             var catalog = CurrentLogicalMessageCatalog();
             foreach (string key in keys)
             {
@@ -111,12 +125,18 @@ internal sealed partial class MemoryStore
                 string role = key == targetKey ? "target_current_record" : roots.ContainsKey(key) ? "result_current_record" : "declared_source";
                 items.Add(new(t.Copy(), m, role, offset, text, next,
                     next.HasValue ? ChatHistoryRecordCursor(m, t, next.Value) : "",
-                    m.Ref.Kind == "utterance" ? catalog.FindByEvent(t.EventId)?.Key ?? "" : ""));
+                    m.Ref.Kind == "utterance" ? catalog.FindByEvent(t.EventId)?.Key ?? "" : "") {
+                    Revisits = RevisitLinks(t, receipts, completion.OperationId),
+                    RevisedTarget = captured.Length > 0 && t.OperationId == completion.OperationId
+                        && t.SourceEventId == completion.Invocation.Target.EventId
+                        && ChatHistoryLineage(t, lookup, Permitted) == "declared_predecessor_identity_matched_at_read"
+                });
             }
             return SealRevisitRead(new("ok", "", _root, _sessionId, permissionQuery,
                 completion with { ResultIds = completion.ResultIds.ToArray() }, options, items.ToArray(),
                 roots.Values.Select(q => ChatHistoryMetadataIdentity(q.Turn!, q.Material!)).ToArray(),
-                omissions.Distinct(StringComparer.Ordinal).ToArray(), nextCursor, options.BodyChars, ""));
+                omissions.Distinct(StringComparer.Ordinal).ToArray(), nextCursor, options.BodyChars, "")
+                { CapturedState = captured, Purpose = purpose });
             }
             finally { _mentionReadPolicy.Value = priorMention; _nativeDialoguePolicy.Value = priorNative; }
         }

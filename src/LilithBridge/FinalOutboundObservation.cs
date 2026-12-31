@@ -80,7 +80,8 @@ internal static class FinalOutboundObservation
                 request_kind = Identity(kind), request_purpose = Identity(purpose), child_request = kind == "review",
                 continuation_hint = purpose.Contains(":tool", StringComparison.Ordinal),
                 provider = config.IsOpenAI ? "openai" : "deepseek", authentication_mode = config.UsesChatGPT ? "chatgpt" : "api_key",
-                adapters = config.IsOpenAI ? config.UsesChatGPT ? new[] { "openai_responses", "chatgpt_plan" } : new[] { "openai_responses" } : Array.Empty<string>(),
+                adapters = envelope.Response.WebSocket != null ? new[] { "openai_responses", "chatgpt_plan", "websocket_full" }
+                    : config.IsOpenAI ? config.UsesChatGPT ? new[] { "openai_responses", "chatgpt_plan" } : new[] { "openai_responses" } : Array.Empty<string>(),
                 selection_generation = envelope.SelectionSnapshot?.Generation,
                 wire = new { sha256 = ticket.WireHash, utf8_bytes = Utf8.GetByteCount(json), utf16_chars = json.Length,
                     body_file = bodySaved ? ticket.Stem + ".wire.json" : null, body_complete = bodySaved, redacted = false,
@@ -103,7 +104,7 @@ internal static class FinalOutboundObservation
                     body_sha256=source.BodyHash, body_chars=source.BodyText.Length, version=source.VersionFingerprint,
                     scope="captured_supply_plan;actual_body_or_refs_are_in_final_wire;not_a_player_read_receipt",
                     source.Completeness, source.EpistemicStatus,
-                    shown_records=source.DisplayRanges.Count, delivery_outcome=Identity(source.Metadata.DeliveryOutcome)
+                    shown_records=source.ReadMetadata.ShownRanges.Length, delivery_outcome=Identity(source.ReadMetadata.DeliveryOutcome)
                 }).ToArray(),
                 history_read_window = DescribeReadWindow(history),
                 structure,
@@ -159,7 +160,9 @@ internal static class FinalOutboundObservation
                 outcome = diagnostic == null ? null : Identity(diagnostic.Outcome),
                 http_status = diagnostic?.HttpStatus, headers_received = diagnostic?.HeadersReceived,
                 response_body_complete = diagnostic?.BodyComplete,
-                evidence_scope = stage == "dispatch_started" ? "synchronous_http_send_invocation_about_to_start; not_server_receipt" : "local_observation"
+                evidence_scope = stage != "dispatch_started" ? "local_observation" : ticket.Diagnostic.WebSocket != null
+                    ? "websocket_full_send_started_or_unknown; not_server_receipt"
+                    : "synchronous_http_send_invocation_about_to_start; not_server_receipt"
             });
             File.AppendAllText(Path.Combine(ticket.Directory, ticket.Stem + ".events.jsonl"), line + "\n", Utf8);
         }

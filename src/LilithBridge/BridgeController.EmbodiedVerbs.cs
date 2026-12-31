@@ -679,7 +679,8 @@ internal sealed partial class BridgeController
             room,
             args,
             allowsImages,
-            (path, title, w, h, ct) => HandleRoomStageToolCallAsync(room, path, title, w, h, present: true, ct, allowsImages, fromPage: args.FromPage),
+            // Preserve the difference between omitted sizes and an explicit default.
+            (path, title, _, _, ct) => HandleRoomStageToolCallAsync(room, path, title, args.Width, args.Height, present: true, ct, allowsImages, fromPage: args.FromPage),
             _craftQueue,
             hint,
             token,
@@ -738,6 +739,13 @@ internal sealed partial class BridgeController
     {
         SyncChoiceGateConfig();
         float now = RuntimeClock();
+        if (_choiceGate.AwaitingDisplay)
+            return ReviewContext.Serialize(new
+            {
+                status = "pending",
+                reason = "choice_waiting_for_display",
+                meaning = "已有选项正在等待显示，本次没有另行安排。"
+            });
         if (!_choiceGate.CanPresent(now))
         {
             return ReviewContext.Serialize(new
@@ -806,8 +814,8 @@ internal sealed partial class BridgeController
             IsOwnInquiry = _activeProactiveKind is "own_discovery" or "reflection_idea",
             ReturningToCraft = _activeProactiveKind == "craft_return",
             PersonalTime = ParticipationPrompt.IsOwnTime(_activeProactiveKind, config.EmbodiedIdleLifeEnabled),
-            IsUnpromptedQuiet = _activeProactiveKind is "quiet_presence" or "reflection_idea",
-            QuietExpressionTime = _activeProactiveKind is "quiet_presence" or "mid_session_linger",
+            IsUnpromptedQuiet = _activeProactiveKind is "quiet_presence" or "reflection_idea" or "open_time",
+            QuietExpressionTime = _activeProactiveKind is "quiet_presence" or "mid_session_linger" or "open_time",
             QuietStageBusy = RuntimeClock() - _lastStageInteractionAt < 120f
         };
         owner.ReviewStore = _memory;
@@ -848,9 +856,10 @@ internal sealed partial class BridgeController
         _midSessionLingerFiredSincePlayerActivity = false;
         if (isFormalSubmission)
         {
-            _choiceGate.ObservePlayerTurn(RuntimeClock());
             if (_choiceDirector.IsAiChoiceActive)
                 _choiceDirector.HandleDirectFreeInputOverride();
+            // An internal native wait may have ended since the last tick.
+            _choiceGate.ObservePlayerTurn(RuntimeClock());
         }
     }
 
@@ -1254,9 +1263,10 @@ internal sealed partial class BridgeController
             || !ReferenceEquals(ready, _craftWorker.AwaitingReturn()) || !ready.AwaitingReturn)
             return null;
         using var scope = _memory.BeginMentionRequest("", false);
-        if (_sessionState.CurrentLineSlot.Value is { When: "quiet", NotBeforeUtc: { } due } own
+        RestorePrivateLines(_config, _roomSandbox?.RootPath ?? Path.Combine(DataPaths.Root(), "LilithRoom"));
+        if (_sessionState.PrivateLines.Any(slot => slot.Value is { When: "quiet" } own
             && !string.IsNullOrEmpty(own.OriginRequest) && own.OriginRequest == ready.ReturnRequest
-            && due > new DateTimeOffset(LocalNow())) return null;
+            && !own.Due(new DateTimeOffset(LocalNow())))) return null;
         if (!_craftWorker.CanDescribe(ready)) return null;
         return new InitiativeCandidate("craft_return",
             "你交给后台时想过做好后自己回来看看。" + LilithCraftWorker.DescribeCompletion(ready, _config),
@@ -1318,14 +1328,16 @@ internal sealed partial class BridgeController
             ? ParticipationPrompt.OwnTimeContext(reason, _proactivePacing.ConsecutiveUnansweredSpeeches)
             : ParticipationPrompt.BuildContextWithPacing(reason,
                 kind == "shared_turn" ? 0 : _proactivePacing.ConsecutiveUnansweredSpeeches);
+        int sensorySeq = 0;
         if (_pendingSharedTurn is not { PlayTurn: true } && _config.SensoryEnabled && _sensoryClient.Latest is { Available: true } sensorySnap && sensorySnap.TailText.Length > 0)
         {
             proactiveExtra += Environment.NewLine + sensorySnap.TailText;
-            if (sensorySnap.MaxBufferSeq > 0)
-                _sensoryClient.AcknowledgeConsumed(_config, sensorySnap.MaxBufferSeq);
+            sensorySeq = sensorySnap.MaxBufferSeq;
         }
         SubmitRequest(_currentUserText, extraContext: proactiveExtra, userEventId: "", autonomousImpulse: true,
             suppliedDiscovery: suppliedDiscovery, suppliedCraftReveal: suppliedCraftReveal);
+        if (sensorySeq > 0)
+            WhenParticipationPrepared(() => _sensoryClient.AcknowledgeConsumed(_config, sensorySeq));
         return true;
     }
 
@@ -1345,7 +1357,7 @@ internal sealed partial class BridgeController
         if (NativeStateInspector.IsSleeping || _listening || _b1SelectionWindow.IsOpen)
             return false;
 
-        bool presented = _choiceDirector.Present(
+        return _choiceDirector.Present(
             plan,
             transform,
             _inputField.StyleText,
@@ -1353,11 +1365,8 @@ internal sealed partial class BridgeController
             waitForLineDone,
             now,
             OnAiChoiceResolved,
-            _config.ChoiceTimeoutSeconds);
-
-        if (presented)
-            _choiceGate.ConsumeOnShown(now);
-        return presented;
+            _config.ChoiceTimeoutSeconds,
+            _choiceGate);
     }
 
     [HideFromIl2Cpp]
@@ -1374,7 +1383,7 @@ internal sealed partial class BridgeController
                 if (LilithChoiceSession.BuildSceneEvent(resolution) is { } clickEv)
                     _sessionState.AddSceneEvent(clickEv);
                 SubmitPlayerText(resolution.PlayerSubmissionText, reviewAuthorized: false, attachment: null,
-                    skipProfileCapture: true, isStageChoiceClick: true);
+                    isStageChoiceClick: true);
                 break;
 
             case ChoiceOutcomeKind.TableFlipped:
@@ -1500,6 +1509,9 @@ internal sealed partial class BridgeController
             return (ReviewContext.Serialize(new { source = "lilith_room_airlock", action = "preview",
                 status = preRead.Status, path, reason = preRead.Error, window_shown = false }), null);
         string preSha = preRead.Ok ? preRead.Sha256 : "";
+        string sizeSource = "specified";
+        if (present)
+            (resolvedW, resolvedH, sizeSource) = room.PresentationSize(preRead, width, height, fromPage);
         bool paper = present && IsPaper(preSha);
         bool play = present && !paper && preRead.CallsPlay;
         bool sill=present && playerExample && OnWindowSill(preSha);
@@ -1563,8 +1575,14 @@ internal sealed partial class BridgeController
             _activePresentedStageVisible = true;
         }
 
+        bool measured = LilithRoomSandbox.ValidViewport(render.ViewportWidth, render.ViewportHeight);
+        int shownW = measured ? render.ViewportWidth : resolvedW;
+        int shownH = measured ? render.ViewportHeight : resolvedH;
+        bool adjusted = shownW != resolvedW || shownH != resolvedH;
+        string sizeHint = adjusted ? $"舞台把请求的 {resolvedW}×{resolvedH} 调整为可用大小，请核对边缘内容。"
+            : sizeSource == "default" ? "默认尺寸，若显示不全可拖动窗口边缘，或另指定宽高从头打开。" : "";
         NativeEventLog.Trace("room.present", "mod", playerExample ? "bridge_example" : "lilith",
-            path, $"status={render.Status};window_shown={windowShown};stale={staleCallback};disk_changed={diskChangedDuringRender};js_errors={render.JsErrors.Length};preview={render.PreviewCaptured};size={resolvedW}x{resolvedH}");
+            path, $"status={render.Status};window_shown={windowShown};stale={staleCallback};disk_changed={diskChangedDuringRender};js_errors={render.JsErrors.Length};preview={render.PreviewCaptured};size={shownW}x{shownH};requested={resolvedW}x{resolvedH};source={sizeSource};measured={measured}");
 
         string receipt = ReviewContext.Serialize(new
         {
@@ -1587,15 +1605,18 @@ internal sealed partial class BridgeController
             preview_only = false,
             window_shown = windowShown,
             player_interacted = false,
-            width = resolvedW,
-            height = resolvedH,
+            width = shownW,
+            height = shownH,
+            size_source = sizeSource,
+            viewport_reported = measured,
+            size_adjusted = adjusted,
             js_errors = render.JsErrors,
             preview_captured = render.PreviewCaptured,
             meaning = staleCallback ? "较早的展示回调晚到，未覆盖当前窗口状态。"
                 : !windowShown ? "未确认浮窗展示成功。"
                 : diskChangedDuringRender ? "已打开浮窗，但加载时文件变了，无法确认画面对应哪个版本。"
                 : render.JsErrors.Length > 0 ? "已打开浮窗，加载时报告了脚本错误。"
-                : $"已从磁盘初始状态重新打开桌角浮窗（{resolvedW}×{resolvedH}，不继承私下试用的内存状态）。本次展示结果不含对方的操作。"
+                : $"已从磁盘初始状态重新打开桌角浮窗（{shownW}×{shownH}，不继承私下试用的内存状态）。本次展示结果不含对方的操作。" + sizeHint
         });
         return (receipt, allowsImages && windowShown && !diskChangedDuringRender ? render.PreviewImage : null);
     }
@@ -1811,6 +1832,7 @@ internal sealed partial class BridgeController
             {
                 owner.HoldOpenedWork(postRead);
                 _sessionState.WorkingDesk.RecordTrialStart(postRead, tr, attach, brief);
+                room.RememberTrialViewport(postRead, tr);
             }
             owner.HasParkedTrial = false;
             if (attach && !token.IsCancellationRequested) owner.CreditTrialFrame("start");

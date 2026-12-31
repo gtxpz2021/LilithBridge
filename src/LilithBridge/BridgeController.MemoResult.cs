@@ -98,7 +98,6 @@ internal sealed partial class BridgeController
         result.MemoReplySettled = true;
         // Preserve the normal order: configured text fallback first, then the
         // original request's actual memory-operation outcome, before queueing.
-        result.EnforceMemoryOperationOutcome();
         // Only a new, final attempt is queued. End the unshown draft without
         // ending the logical user's delivery or running any display callbacks.
         NativeBubblePresenter.CancelUndispatched(draft, "superseded", "memo_result_continued");

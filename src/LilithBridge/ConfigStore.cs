@@ -20,6 +20,7 @@ internal sealed partial class BridgeConfig
     // are on by default. Explicit false in config.json still wins; the in-game
     // B1 switch controls the outer B1ContinuityEnabled gate.
     public bool B1ReflectionEnabled { get; set; } = true;
+    public bool PairedReadingForLater { get; set; }
     // DeepSeek only. The ordinary reflection and memory tasks keep their
     // own budgets when this one background read is allowed to reason.
     public string B1ReflectionThinkingMode { get; set; } = "off";
@@ -168,6 +169,8 @@ internal sealed partial class BridgeConfig
     public bool EmbodiedStageActEnabled { get; set; } = true;
     public bool EmbodiedRoomEnabled { get; set; } = true;
     public bool EmbodiedCodeEnabled { get; set; } = true;
+    public bool NearThingsEnabled { get; set; } = false;
+    public bool FoldDeskEnabled { get; set; } = false;
     public bool EmbodiedRoomTrialEnabled { get; set; } = true;
     public bool EmbodiedIdleLifeEnabled { get; set; } = true;
     public bool WorkbenchEnabled { get; set; } = false;
@@ -236,8 +239,6 @@ internal sealed partial class BridgeConfig
     public bool LongTermMemoryEnabled { get; set; } = true;
     public bool AutonomousMemoryEnabled { get; set; } = true;
     public bool MemoryUserWriteEnabled { get; set; } = true;
-    public bool AutonomousMemoryExtractEveryTurn { get; set; } = true;
-    public bool NaturalMemoryPreGateEnabled { get; set; } = true;
     public int AutonomousMemoryMaxEntries { get; set; } = 32;
     public int AutonomousMemoryMaxLength { get; set; } = 120;
     public bool MemoryLifecycleEnabled { get; set; } = true;
@@ -775,6 +776,7 @@ internal static partial class ConfigStore
                 config.B1SharedActivityReadOnlyEnabled = ReadBoolean(b1, "shared_activity_read_only_enabled", false);
                 config.B1ReflectionEnabled = ReadBoolean(b1, "reflection_reconsideration_enabled",
                     ReadBoolean(b1, "retrospective_development_enabled", config.B1ReflectionEnabled));
+                config.PairedReadingForLater = ReadBoolean(b1, "paired_reading_for_later", false);
                 config.B1ReflectionThinkingMode = ReadString(b1, "reflection_thinking_mode")?.Trim().ToLowerInvariant() switch
                 {
                     "low" => "low", "high" or "medium" => "high", _ => "off"
@@ -959,10 +961,6 @@ internal static partial class ConfigStore
                     ReadBoolean(memoryRoot, "autonomous_memory_enabled", config.AutonomousMemoryEnabled);
                 config.MemoryUserWriteEnabled =
                     ReadBoolean(memoryRoot, "user_write_enabled", config.MemoryUserWriteEnabled);
-                config.AutonomousMemoryExtractEveryTurn =
-                    ReadBoolean(memoryRoot, "extract_every_turn", config.AutonomousMemoryExtractEveryTurn);
-                config.NaturalMemoryPreGateEnabled =
-                    ReadBoolean(memoryRoot, "natural_memory_pre_gate_enabled", config.NaturalMemoryPreGateEnabled);
                 config.ResetShortTermOnStart =
                     ReadBoolean(memoryRoot, "reset_short_term_on_start", config.ResetShortTermOnStart);
                 config.HistoryGroupReplies =
@@ -1043,6 +1041,7 @@ internal static partial class ConfigStore
             if (root.TryGetProperty("model_tasks", out JsonElement modelTasks)
                 && modelTasks.ValueKind == JsonValueKind.Object)
             {
+                // Retain the old model_tasks.memory profile for optional touch-event repair.
                 if (modelTasks.TryGetProperty("memory", out JsonElement memoryTask)
                     && memoryTask.ValueKind == JsonValueKind.Object)
                 {
@@ -1502,6 +1501,8 @@ internal static partial class ConfigStore
         config.EmbodiedStageActEnabled = ReadBoolean(emb, "stage_act_enabled", config.EmbodiedStageActEnabled);
         config.EmbodiedRoomEnabled = ReadBoolean(emb, "room_enabled", config.EmbodiedRoomEnabled);
         config.EmbodiedCodeEnabled = ReadBoolean(emb, "code_enabled", config.EmbodiedCodeEnabled);
+        config.NearThingsEnabled = ReadBoolean(emb, "near_things", config.NearThingsEnabled);
+        config.FoldDeskEnabled = ReadBoolean(emb, "fold_desk", config.FoldDeskEnabled);
         config.CraftThinkingMode = ReadString(emb, "craft_thinking_mode")?.Trim().ToLowerInvariant() switch
         {
             "off" => "off", "low" => "low", "high" or "medium" => "high", _ => config.CraftThinkingMode

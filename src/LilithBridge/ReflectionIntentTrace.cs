@@ -122,7 +122,9 @@ internal static class ReflectionIntentTrace
             coverage = root.GetProperty("work_kind").GetString(),
             counts = new {
                 window_utterances = anchored ? window.GetArrayLength() : 0,
-                prior_judgments = anchored ? root.GetProperty("prior_b1_lineage").GetArrayLength() : 1,
+                // A paired reading carries two utterances and no prior_b1_lineage.
+                prior_judgments = !anchored ? 1 : root.TryGetProperty("prior_b1_lineage", out var lineage)
+                    && lineage.ValueKind == JsonValueKind.Array ? lineage.GetArrayLength() : 0,
                 prior_source_anchors = ObjectCount("prior_source_anchor"),
                 sparks = ObjectCount("latent_spark_candidate"),
                 unopened_papers = ObjectCount("unopened_paper")
@@ -140,7 +142,7 @@ internal static class ReflectionIntentTrace
         response_shape = work.Accepted == null ? "no_accepted_response"
             : !work.Accepted.ParsedChoice ? "invalid_response_shape"
             : work.Accepted.Choice == null ? "valid_explicit_null" : "choice_proposed",
-        committed.Saved, committed.Outcome, committed.Version,
+        committed.Saved, committed.Outcome, committed.Version, check_rejection = committed.ReadingRejection,
         coverage = "see_original_dispatch_for_supplied_material",
         qualification = Qualification
     };

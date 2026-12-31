@@ -5,7 +5,10 @@ namespace LilithBridge;
 // Full records stay internal for live qualification. Only Text is rendered;
 // directory excerpts and source locators never constitute a complete read.
 internal sealed record ThoughtReadItem(MemoryTurn Turn, B1Material Material, string Text, int Offset,
-    int? NextOffset, string NextCursor, string MessageRef);
+    int? NextOffset, string NextCursor, string MessageRef)
+{
+    internal RevisitLink[] Revisits { get; init; } = Array.Empty<RevisitLink>();
+}
 internal sealed record ThoughtReadPacket(string Status, string Reason, string Root, string Session,
     string PermissionQuery, string Query, string RequestedVersion, ChatHistoryReadOptions Options,
     IReadOnlyList<ThoughtReadItem> Items, ChatHistoryMetadataSource? Anchor, MemoryTurn? AnchorTurn,
@@ -19,7 +22,7 @@ internal sealed partial class MemoryStore
         p.Anchor, anchor = p.AnchorTurn == null ? "" : ChatHistoryRecordHash(p.AnchorTurn),
         p.ListSignature, p.Start, p.AvailableCount, p.NextCursor,
         items = p.Items.Select(i => new { record = ChatHistoryRecordHash(i.Turn), i.Material,
-            i.Text, i.Offset, i.NextOffset, i.NextCursor, i.MessageRef })
+            i.Text, i.Offset, i.NextOffset, i.NextCursor, i.MessageRef, i.Revisits })
     }, DialogueMaterialEnvelope.DataJson));
     private static ThoughtReadPacket SealThoughtRead(ThoughtReadPacket p) => p with { DataVersion = ThoughtReadDigest(p) };
     private static string ThoughtListScope(string scope) => scope == "sources" ? "thought_sources" : "thought_catalog";
@@ -85,6 +88,7 @@ internal sealed partial class MemoryStore
                         return Empty("unavailable", "thought_cursor_stale_or_invalid");
                 }
                 var items = new List<ThoughtReadItem>();
+                var receipts = ReadableRevisits();
                 var catalog = options.Scope == "sources" ? CurrentLogicalMessageCatalog() : null;
                 foreach (var q in ordered.Skip(start).Take(ChatHistoryMaxItems))
                 {
@@ -108,7 +112,8 @@ internal sealed partial class MemoryStore
                         text = ChatHistoryPrefix(t.Text[offset..], 120);
                     }
                     items.Add(new(t.Copy(), m, text, offset, next, cursor,
-                        m.Ref.Kind == "utterance" ? catalog?.FindByEvent(t.EventId)?.Key ?? "" : ""));
+                        m.Ref.Kind == "utterance" ? catalog?.FindByEvent(t.EventId)?.Key ?? "" : "")
+                        { Revisits = RevisitLinks(t, receipts) });
                 }
                 string nextPage = options.Scope != "record" && start + items.Count < ordered.Length
                     ? ChatHistoryCursor(ThoughtListScope(options.Scope), signature, start + items.Count) : "";
@@ -152,8 +157,10 @@ internal sealed partial class MemoryStore
                         || ChatHistoryMetadataIdentity(q.Turn, q.Material) != p.Anchor
                         || ChatHistoryRecordHash(q.Turn) != ChatHistoryRecordHash(p.AnchorTurn)) return false;
                 }
+                var receipts = p.Items.Any(i => i.Revisits.Length != 0) ? ReadableRevisits() : Array.Empty<ReflectionRevisitCompletion>();
                 foreach (var i in p.Items)
                     if (!Same(i.Turn, i.Material) || i.Offset < 0 || i.Offset > i.Turn.Text.Length
+                        || i.Revisits.Length != 0 && i.Revisits.Except(RevisitLinks(i.Turn, receipts)).Any()
                         || i.Text.Length > i.Turn.Text.Length - i.Offset
                         || i.Turn.Text.Substring(i.Offset, i.Text.Length) != i.Text) return false;
                 return use();

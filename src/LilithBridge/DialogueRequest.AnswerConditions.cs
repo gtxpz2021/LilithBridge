@@ -13,7 +13,26 @@ internal sealed record AnswerConditions(bool EverydayIncluded, bool SetAsideByCh
     public bool? OpenedMatchedPage { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? RecallComparisonIncluded { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? WordingReminderIncluded { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PersonaSource { get; init; }
+
+    // Only the cause of an actual replacement request. No unshown label or prose.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ControlOnlyRetry { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SuppliedLine[]? EarlierWords { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SuppliedThought[]? Thoughts { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AnswerLine[]? AnswerLines { get; init; }
 
     internal static AnswerConditions? Capture(ApiResult reply) =>
         !reply.IsLocalFallback && !reply.IsAfterbeat && reply.Error.Length == 0
@@ -37,7 +56,16 @@ internal sealed record AnswerConditions(bool EverydayIncluded, bool SetAsideByCh
             false => "没有对上主动翻开私页的回执。",
             _ => "私页回执情况不明。"
         };
-        return (PersonaSource == null ? "" : PersonaSource + "。") + style + page;
+        string comparison = RecallComparisonIncluded switch
+        {
+            true => "附有旧事核对提示。",
+            false => "未附旧事核对提示。",
+            _ => "是否附过旧事核对提示没有记录。"
+        };
+        return (ControlOnlyRetry == true
+            ? "上一份返回有控制内容，没有气泡文字。程序又请你答了一次，这里记录的是补答请求。"
+            : "") + (PersonaSource == null ? "" : PersonaSource + "。") + style + page + comparison
+            + (WordingReminderIncluded == true ? "附有代拟消息提示。" : "");
     }
 }
 
@@ -51,6 +79,7 @@ internal sealed partial class DialogueRequest
 
     internal void StageOpenedPage(string callId, ReviewToolOutcome outcome)
     {
+        StageAnswerReading(callId, outcome);
         if (!CanInspectInterventions || outcome.OpenedFuture == null || outcome.IsControlReceipt
             || outcome.InspectionBodiesOmitted || string.IsNullOrEmpty(callId)) return;
         // A repeat pointer or a shorter replacement is not the page.
@@ -87,15 +116,61 @@ internal sealed partial class DialogueRequest
         catch (InvalidOperationException) { return null; }
     }
 
+    // Only the prepared standalone system message counts. Host data can
+    // precede the carrier and tool receipts can follow the current input.
+    private bool? SentReminder(string wire, string reminder)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(wire);
+            if (!doc.RootElement.TryGetProperty("messages", out var messages)) return null;
+            bool afterAssistant = false, afterReminder = false;
+            foreach (var message in messages.EnumerateArray())
+            {
+                if (!message.TryGetProperty("role", out var role)) return null;
+                if (afterReminder)
+                    return role.ValueEquals("user") && message.TryGetProperty("content", out var input)
+                        && input.ValueEquals(ReviewCurrentText) ? true : null;
+                afterReminder = (afterAssistant || reminder == DeepSeekClient.WordingReminder)
+                    && role.ValueEquals("system")
+                    && message.TryGetProperty("content", out var text)
+                    && text.ValueEquals(reminder);
+                afterAssistant = role.ValueEquals("assistant");
+            }
+            return afterReminder ? null : false;
+        }
+        catch (JsonException) { return null; }
+        catch (InvalidOperationException) { return null; }
+    }
+
     internal AnswerConditions? AtAnswerDispatch(ApiResult envelope, string purpose, string wire)
     {
+        var conditions = CaptureAnswerConditions(envelope, purpose, wire);
+        ObserveVisitWire(wire, conditions);
+        return conditions;
+    }
+
+    private AnswerConditions? CaptureAnswerConditions(ApiResult envelope, string purpose, string wire)
+    {
+        var words = PreparedPresentation?.Words;
+        if (words != null) words.ReminderSent = null;
+        bool replacement = purpose is "dialogue:empty_visible" or "dialogue:empty_visible:tool";
         if (!CanInspectInterventions || SharedTurn != null || UserEventId.Length == 0
-            || purpose is not ("dialogue" or "dialogue:tool") || envelope.RequestId != Id
+            || (!replacement && purpose is not ("dialogue" or "dialogue:tool")) || envelope.RequestId != Id
             || envelope.SourceUserEventId != UserEventId || PreparedPresentation is not { } p) return null;
+        VoiceSheet?.Observe(wire);
         var sent = SentOpenedPage(wire);
+        if (words?.PreparedReminder is { } reminder)
+            words.ReminderSent = SentReminder(wire, reminder);
         return new(p.EverydayStyle, SetAsideEveryday, sent)
         {
-            PersonaSource = p.Words?.Persona,
+            EarlierWords = SentEarlierWords(wire),
+            AnswerLines = SentAnswerLines(wire),
+            Thoughts = SentAnswerThoughts(envelope,wire),
+            ControlOnlyRetry = replacement ? true : null,
+            RecallComparisonIncluded = words?.ComparisonSent,
+            WordingReminderIncluded = words?.WordingSent == true ? true : null,
+            PersonaSource = VoiceSheet?.Source ?? p.Words?.Persona,
             OpenedMatchedPage = sent == true ? _openedPageProof?.Matched : null
         };
     }

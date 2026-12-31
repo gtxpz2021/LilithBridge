@@ -32,9 +32,10 @@ internal sealed partial class MemoryStore
     // bound to the selected window's existing delivery owners are resolved.
     // Legacy receipts without a key remain unavailable, never guessed.
     private ReflectionGeneratedCapture CaptureReflectionGeneratedPublic(IReadOnlyList<MemoryTurn> window,
-        IReadOnlyList<MemoryTurn> evidence, ShortAliasTable? aliases = null)
+        IReadOnlyList<MemoryTurn> evidence, ShortAliasTable? aliases = null, ReflectionAssembly? assembly = null)
     {
-        lock (_experienceLock)
+        // Only called from CaptureReflectionRequestLocked. Do not acquire
+        // another monitor level across the hand-off between generated owners.
         {
             var owners = window.Select(t => t.Role == "user" ? t.EventId
                 : t.Role == "assistant" ? t.SourceEventId : "").Where(id => id.Length > 0)
@@ -43,7 +44,6 @@ internal sealed partial class MemoryStore
             var omitted = new List<object>();
             var dependencies = new List<ReflectionGeneratedDependency>();
             bool budgetLimited = false;
-            IReadOnlyList<MemoryTurn>? raw = null;
             const string contract = "Read-only received public answers for selected exchanges only, not a complete generation inventory. "
                 + "Not hidden reasoning, not player evidence, not a note source or revision pool. "
                 + "Body parts in order reconstruct the complete received public text; text_ref resolves the exact supplied utterances.text. "
@@ -58,6 +58,7 @@ internal sealed partial class MemoryStore
             // window. Do not expand it with identities from the entire archive.
             foreach (string owner in owners.Take(ReflectionGeneratedOwnerLimit))
             {
+                assembly?.Yield();
                 string ownerRef = aliases?.AliasOrId(owner) ?? owner;
                 if (!ReflectionDeliveries().TryGetValue(owner, out var receipt)
                     || string.IsNullOrEmpty(receipt.GeneratedPublicKey))
@@ -72,11 +73,9 @@ internal sealed partial class MemoryStore
                     omitted.Add(new { source_user_event_id = ownerRef, reason = "whole_public_answer_byte_budget" });
                     continue;
                 }
-                var m = source.Metadata;
-                raw ??= ReadExperiences(includeSuppressed: true);
-                var ids = m.ShownRanges.Select(r => r.EventId).Append(source.SourceUserId)
-                    .Concat(raw.Where(t => t.SessionId == source.SessionId && t.SourceEventId == owner && t.Origin == source.Origin
-                        && HistoryBoundary.TryReplyBubble(t, out string request, out _) && request == source.RequestId).Select(t => t.EventId))
+                var ids = source.ReadMetadata.ShownRanges.Select(r => r.EventId).Append(source.SourceUserId)
+                    .Concat(GetExperienceValidationView().GetOwnerReplyEvents(source.SessionId, owner, source.Origin, source.RequestId)
+                        .Select(t => t.EventId))
                     .Where(id => id.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
                 dependencies.Add(new(source.Key, source.VersionFingerprint, source.BodyHash, ids));
             }
@@ -95,8 +94,10 @@ internal sealed partial class MemoryStore
         var parts = new List<object>(); int at = 0;
         var exact = new List<object[]>();
         var other = new List<object[]>();
-        var metadata = source.Metadata;
-        foreach (var range in source.DisplayRanges.OrderBy(r => r.GeneratedStartChar ?? int.MaxValue).ThenBy(r => r.ChunkIndex))
+        // Only copy selected scalar fields into the projection. Reading
+        // Metadata would round-trip every dependency via JSON.
+        var metadata = source.ReadMetadata;
+        foreach (var range in metadata.ShownRanges.OrderBy(r => r.GeneratedStartChar ?? int.MaxValue).ThenBy(r => r.ChunkIndex))
         {
             var rows = evidence.Where(t => t.EventId == range.EventId && t.Role == "assistant"
                 && t.DeliveryState == "delivered" && t.SessionId == source.SessionId && t.SourceEventId == source.SourceUserId).ToArray();
@@ -138,7 +139,7 @@ internal sealed partial class MemoryStore
         // exact body and independent display evidence whichever one wins.
         object body = JsonSerializer.SerializeToUtf8Bytes(parts, DialogueMaterialEnvelope.DataJson).Length
             < JsonSerializer.SerializeToUtf8Bytes(inline, DialogueMaterialEnvelope.DataJson).Length ? parts : inline;
-        var m = source.Metadata;
+        var m = metadata;
         return new {
             generated_ref = source.Key, source.SessionId, source.RequestId, source.AttemptId,
             SourceUserId = aliases?.AliasOrId(source.SourceUserId) ?? source.SourceUserId,
@@ -207,12 +208,16 @@ internal sealed partial class MemoryStore
                 if (utterances[i].GetProperty("event_id").GetString() != expectedUtteranceId
                     || utterances[i].GetProperty("text").GetString() != request.Evidence[i].Text) return false;
             }
+            // Each generated record still binds its exact body and live
+            // permissions. Share common dependencies in this synchronous
+            // pass only, never across the dispatch/application boundary.
+            using var validation = BeginSourceValidation();
             foreach (var prior in sources)
             {
                 var current = GetExactGeneratedReply(prior.Key);
                 if (current == null || current.VersionFingerprint != prior.Version || current.BodyHash != prior.BodyHash
                     || !prior.SourceEventIds.Contains(current.SourceUserId, StringComparer.Ordinal)
-                    || current.DisplayRanges.Any(r => r.EventId.Length > 0 && !prior.SourceEventIds.Contains(r.EventId, StringComparer.Ordinal))) return false;
+                    || current.ReadMetadata.ShownRanges.Any(r => r.EventId.Length > 0 && !prior.SourceEventIds.Contains(r.EventId, StringComparer.Ordinal))) return false;
                 var supplied = records.EnumerateArray().Single(r => r.GetProperty("generated_ref").GetString() == prior.Key);
                 // Bind the persisted body/refs/state/times to the exact qualified
                 // snapshot, not merely to a separately stored dependency list.

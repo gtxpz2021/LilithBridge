@@ -49,7 +49,9 @@ internal sealed partial class MemoryStore
                 deferral = new(before.Request.RequestId, _sessionId, observed,
                     observed.AddSeconds(ReflectionOrdinaryDeferral.DelaySeconds));
         }
-        if (!SaveReflectionWindow(cursor.DurableSnapshot with { Work = accepted, OrdinaryDeferral = deferral })) return false;
+        bool written = SaveReflectionWindow(cursor.DurableSnapshot with { Work = accepted, OrdinaryDeferral = deferral });
+        VisitDiagnostics.Emit("reflection", written ? "response_journaled" : "response_journal_failed",before.Request.RequestId);
+        if (!written) return false;
         cursor.SetWork(accepted); cursor.SetOrdinaryDeferral(deferral);
         return true;
     }
@@ -125,7 +127,10 @@ internal sealed partial class MemoryStore
             // malformed unfinished chain may ask the model again at the normal
             // cadence; completed chains retain their identities and outcomes.
             var progress = work with { Progress = outcome, Result = saveFailed ? result : null };
-            if (SaveReflectionWindow(cursor.DurableSnapshot with { Work = progress })) cursor.SetWork(progress);
+            bool progressSaved = SaveReflectionWindow(cursor.DurableSnapshot with { Work = progress });
+            if (progressSaved) cursor.SetWork(progress);
+            if (result.Rejected != RejectedReflectionPart.None)
+                VisitDiagnostics.Emit("reflection", progressSaved ? "partial_journaled" : "partial_journal_failed", work.Request.RequestId);
             cursor.EndPass(null);
             ReflectionIntentTrace.Emit(() => ReflectionIntentTrace.Outcome(work.Request, result, outcome, completion, cursor.Snapshot.Work != null));
             return true;
@@ -134,11 +139,11 @@ internal sealed partial class MemoryStore
 
     private bool ChainFinished(ReflectionWork work, string chain) => chain switch
     {
-        "note" => CompletedChain(work.Progress?.NoteReason) != null || work.Result?.Note == null
+        "note" => CompletedChain(work.Progress?.NoteReason) != null || (work.Result?.Note == null && work.Result?.Failed(RejectedReflectionPart.Note) != true)
             || _reflectionNotes.Any(t => t.OperationId == work.Request.RequestId || t.ReflectionSettlementOperationId == work.Request.RequestId),
-        "lesson" => CompletedChain(work.Progress?.LessonReason) != null || work.Result?.Lesson == null
+        "lesson" => CompletedChain(work.Progress?.LessonReason) != null || (work.Result?.Lesson == null && work.Result?.Failed(RejectedReflectionPart.Lesson) != true)
             || _reflectionLessons.Any(t => t.OperationId == work.Request.RequestId || t.ReflectionSettlementOperationId == work.Request.RequestId),
-        _ => CompletedChain(work.Progress?.ReadingReason) != null || work.Result?.Relationship == null
+        _ => CompletedChain(work.Progress?.ReadingReason) != null || (work.Result?.Relationship == null && work.Result?.Failed(RejectedReflectionPart.Reading) != true)
             || _relationshipReadings.Any(t => t.OperationId == work.Request.RequestId)
     };
 

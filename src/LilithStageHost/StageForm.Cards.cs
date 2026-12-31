@@ -59,29 +59,39 @@ internal sealed partial class StageForm
         {
             if (_session.Length != 0 && _relay is { Play:true } && _windowVisiblyShown && !_renderInFlight
                 && GameCardBook.IsEdition(_lastPresentedBytesSha256)
-                && _playJson.DeserializeObject(raw.Substring(end+1)) is object[] row && row.Length==2
-                && row[0] is string op && row[1] is string value)
+                && json.DeserializeObject(raw.Substring(end+1)) is object[] row && row.Length is 2 or 3
+                && row[0] is string op && row[1] is string value && value.Length<=1024
+                && (row.Length==2 || op=="keep" && row[2] is string cells && SharedGameCard.SheetFits(cells)))
             {
                 string game = GameEdition();
                 var root = Directory.GetParent(Path.GetFullPath(_roomRoot).TrimEnd(Path.DirectorySeparatorChar))!.FullName;
                 var book = new GameCardBook(root);
                 bool ok = op=="cards";
-                if (op=="keep" && _lastGameAnswer is { } last && value.Length is >0 and <=1024)
+                if (op=="sheet")
                 {
-                    var card = new SharedGameCard {
-                        game=game, edition=_lastPresentedBytesSha256.ToLowerInvariant(), work=_presentedPath,
-                        id=Guid.NewGuid().ToString("N"), at=DateTimeOffset.UtcNow.ToString("o",CultureInfo.InvariantCulture),
-                        move=last.Move, line=last.Line, text=value, moment=last.Moment, track=last.Track, pull=last.Pull,
-                        picture=game=="hunt" ? _hunt?.Name : null, picture_hash=game=="hunt" ? _hunt?.Digest : null
-                    };
-                    ok = book.Store(card);
-                    if (ok) _lastGameAnswer = null;
+                    if(book.RestoreSheet(game,value) is { } sheet)
+                        result=new {ok=true,sheet};
                 }
-                else if (op=="discard") ok=book.Discard(game,value);
-                int start = op=="cards" && int.TryParse(value,out int offset) && offset>0 ? offset : 0;
-                var cards = book.Recent(game).Skip(start).Take(65).ToArray();
-                result = new { ok, cards=cards.Take(64).Select(c=>new { c.id, c.at, c.text, c.move, c.line }).ToArray(),
-                    next=cards.Length>64 ? start+64 : -1 };
+                else
+                {
+                    if (op=="keep" && _lastGameAnswer is { } last && value.Length is >0 and <=1024)
+                    {
+                        var card = new SharedGameCard {
+                            game=game, edition=_lastPresentedBytesSha256.ToLowerInvariant(), work=_presentedPath,
+                            id=Guid.NewGuid().ToString("N"), at=DateTimeOffset.UtcNow.ToString("o",CultureInfo.InvariantCulture),
+                            move=last.Move, line=last.Line, text=value, moment=last.Moment, track=last.Track, pull=last.Pull,
+                            sheet=row.Length==3?(string)row[2]:null,
+                            picture=game=="hunt" ? _hunt?.Name : null, picture_hash=game=="hunt" ? _hunt?.Digest : null
+                        };
+                        ok = book.Store(card);
+                        if (ok) _lastGameAnswer = null;
+                    }
+                    else if (op=="discard") ok=book.Discard(game,value);
+                    int start = op=="cards" && int.TryParse(value,out int offset) && offset>0 ? offset : 0;
+                    var cards = book.Recent(game).Skip(start).Take(65).ToArray();
+                    result = new { ok, cards=cards.Take(64).Select(c=>new { c.id, c.at, c.text, c.move, c.line,sheet=c.sheet!=null }).ToArray(),
+                        next=cards.Length>64 ? start+64 : -1 };
+                }
             }
         }
         catch { }

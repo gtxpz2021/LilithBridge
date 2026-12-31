@@ -3,10 +3,13 @@ using UnityEngine;
 using UnityEngine.UI;
 namespace LilithBridge;
 
-// Persistent failure, brief recovery. No controls, input ownership or raycaster.
+// Persistent failure, brief recovery and local management results. No input ownership.
 internal sealed class NativeSaveStatus
 {
     private readonly SaveFailurePresentation _presentation = new();
+    private readonly MemoryReceiptPresentation _receipts = new();
+    internal bool HasMemoryReceipt => _receipts.HasPending;
+    internal void ShowMemoryReceipt(UserMemoryOperationResult outcome) => _receipts.Enqueue(outcome);
     private GameObject? _root;
     private TMP_Text? _label;
     private RectTransform? _panel;
@@ -18,10 +21,11 @@ internal sealed class NativeSaveStatus
     {
         try
         {
-            string text = _presentation.Update(memory.PersonaSaveFailure, memory.LastSceneSaveFailure, Time.unscaledTime);
-            if (visible && text.Length > 0 && _label == null && Time.unscaledTime >= _nextFontProbe)
+            float now = Time.unscaledTime;
+            string text = _presentation.Update(memory.PersonaSaveFailure, memory.LastSceneSaveFailure, now);
+            if (visible && (text.Length > 0 || HasMemoryReceipt) && _label == null && now >= _nextFontProbe)
             {
-                _nextFontProbe = Time.unscaledTime + 1f;
+                _nextFontProbe = now + 1f;
                 TMP_FontAsset? font = style?.font;
                 if (font == null)
                     foreach (TMP_Text candidate in Resources.FindObjectsOfTypeAll<TMP_Text>())
@@ -29,6 +33,7 @@ internal sealed class NativeSaveStatus
                 font ??= TMP_Settings.defaultFontAsset;
                 if (font != null) Create(owner, font);
             }
+            text = _receipts.Update(text, visible && _label != null, now);
             if (_label != null)
             {
                 bool textChanged = !string.Equals(_lastText, text, System.StringComparison.Ordinal);

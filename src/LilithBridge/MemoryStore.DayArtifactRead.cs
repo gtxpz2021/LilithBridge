@@ -7,27 +7,41 @@ namespace LilithBridge;
 // Transient read domain; never raw evidence, B1 write refs, or a new stored thought.
 internal sealed record DayArtifactReadItem(MemoryTurn Turn,string SourceKind,string Version,
     string OwnerId,string Text,int Offset=0,int? NextOffset=null,string NextCursor="");
+internal sealed record DayClueResult(string Clue, int Count, string NewestId);
 internal sealed record DayArtifactReadPacket(string Status,string Reason,string RootVersion,
     string Query,ChatHistoryReadOptions Options,IReadOnlyList<MemoryTurn> Roots,
     IReadOnlyList<DayArtifactReadItem> Items,IReadOnlyList<ChatHistoryOmission> Omissions,
-    string NextCursor="",bool ScopeComplete=true,string DataVersion="");
+    string NextCursor="",bool ScopeComplete=true,string DataVersion="")
+{
+    internal DayClueResult[]? Clues { get; init; }
+}
 
 internal sealed partial class MemoryStore
 {
     private static string ArtifactDigest(string text)=>PortCompat.ToHexString(PortCompat.Sha256(Encoding.UTF8.GetBytes(text)));
     private string ArtifactVersion(string kind,MemoryTurn t)=>SourceVersion(kind,t).Fingerprint;
     private static string ArtifactPacketDigest(DayArtifactReadPacket p)=>ArtifactDigest(JsonSerializer.Serialize(new {
-        p.Status,p.Reason,p.RootVersion,p.Query,p.Options,p.NextCursor,p.ScopeComplete,
+        p.Status,p.Reason,p.RootVersion,p.Query,p.Options,p.NextCursor,p.ScopeComplete,p.Clues,
         roots=p.Roots.Select(t=>new{t.EventId,t.Text,t.Revision,t.Kind,t.SourceEventIds,t.SourceNoteIds,t.SourceDayIds,t.SourceDependencies,t.ContextDependencies}),
         items=p.Items.Select(i=>new{i.Turn.EventId,i.SourceKind,i.Version,i.OwnerId,i.Text,i.Offset,i.NextOffset,i.NextCursor}),p.Omissions
     }));
     private static DayArtifactReadPacket SealArtifacts(DayArtifactReadPacket p)=>p with{DataVersion=ArtifactPacketDigest(p)};
-    private Dictionary<string,MemoryTurn> ArtifactSourceLookup()
+    private Dictionary<string,MemoryTurn> ArtifactSourceLookup(DayArtifactReadPacket? discovery = null)
     {
         var result=new Dictionary<string,MemoryTurn>(StringComparer.Ordinal);
-        foreach(var t in ReadExperiences())result["utterance:"+t.EventId]=t;
-        foreach(var t in GetReflectionNotes(int.MaxValue).Concat(GetSettledNotes(int.MaxValue)))result["note:"+t.EventId]=t;
-        foreach(var t in GetDayArtifacts(int.MaxValue))result["day:"+t.EventId]=t;
+        // A discovery replay looks up only these keys. Build the permission
+        // graph from the full store, and recheck each page under its own lock.
+        HashSet<string>? requested = null;
+        if (discovery != null)
+            requested = new HashSet<string>(discovery.Roots.Select(t => t.EventId)
+                .Concat(discovery.Items.Select(i => i.Turn.EventId)), StringComparer.Ordinal);
+        else
+        {
+            foreach(var t in ReadExperiences())result["utterance:"+t.EventId]=t;
+            foreach(var t in GetReflectionNotes(int.MaxValue).Concat(GetSettledNotes(int.MaxValue)))result["note:"+t.EventId]=t;
+        }
+        foreach(var t in SelectAvailableDayArtifacts(int.MaxValue, null, requested))
+            result["day:"+t.EventId]=t;
         return result;
     }
     private static string[] ArtifactDeclaredRefs(MemoryTurn t)=>t.SourceEventIds.Select(id=>"utterance:"+id)
@@ -39,7 +53,10 @@ internal sealed partial class MemoryStore
             &&int.TryParse(parts[1],out offset)&&offset>=0;
     }
     internal DayArtifactReadPacket ReadDayArtifacts(string rootVersion,string query,ChatHistoryReadOptions options,
-        string requestText,BridgeConfig config)
+        string requestText,BridgeConfig config) => ReadDaySelection(rootVersion, query, options, requestText, config, null);
+
+    internal DayArtifactReadPacket ReadDaySelection(string rootVersion, string query, ChatHistoryReadOptions options,
+        string requestText, BridgeConfig config, string[]? clues)
     {
         lock(_experienceLock)
         {
@@ -55,7 +72,6 @@ internal sealed partial class MemoryStore
             using var mention=BeginMentionRequest(requestText,true);
             using var native=BeginNativeDialogueRequest(requestText,true,config);
             var all=GetDayArtifacts(int.MaxValue).OrderByDescending(t=>t.Timestamp).ThenBy(t=>t.EventId,StringComparer.Ordinal).ToArray();
-            var lookup=ArtifactSourceLookup();
             var roots=new List<MemoryTurn>();var items=new List<DayArtifactReadItem>();var omissions=new List<ChatHistoryOmission>();
             string next="";bool complete=true;
             void Add(MemoryTurn turn,string kind,string owner,int start=0,int chars=700)
@@ -70,6 +86,25 @@ internal sealed partial class MemoryStore
             if(rootVersion.Length==0)
             {
                 if(options.Scope!="focus")return Empty("unavailable","artifact_root_required");
+                if (clues != null)
+                {
+                    // One independent slot per explicit clue. Several clues may
+                    // point to one page, which only travels once.
+                    var matches = clues.Select(clue =>
+                    {
+                        var hits = all.Where(t => t.Text.Contains(clue, StringComparison.OrdinalIgnoreCase)).ToArray();
+                        var newest = hits.FirstOrDefault();
+                        if (newest != null && !roots.Any(t => t.EventId == newest.EventId))
+                        {
+                            roots.Add(newest.Copy());
+                            Add(newest, "day", newest.EventId, Math.Max(0, newest.Text.IndexOf(clue, StringComparison.OrdinalIgnoreCase) - 200));
+                        }
+                        return new DayClueResult(clue, hits.Length, newest?.EventId ?? "");
+                    }).ToArray();
+                    return SealArtifacts(new DayArtifactReadPacket(items.Count == 0 ? "not_found" : "ok",
+                        "independent_literal_search", rootVersion, query, options, roots, items, omissions,
+                        ScopeComplete: matches.All(m => m.Count <= 1)) { Clues = matches });
+                }
                 // Optional literal clue; no scoring, inferred interest or semantic exclusion.
                 var selected=all.Where(t=>query.Length==0||t.Text.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
                 string digest=ArtifactDigest(query+"|"+string.Join("|",selected.Select(t=>t.EventId+":"+ArtifactVersion("day",t))));
@@ -79,8 +114,10 @@ internal sealed partial class MemoryStore
             }
             else
             {
-                var root=all.SingleOrDefault(t=>t.EventId==rootVersion);
-                if(root==null)return Empty("unavailable","artifact_unavailable");
+                var candidates=all.Where(t=>t.EventId==rootVersion).Take(2).ToArray();
+                if(candidates.Length!=1)return Empty("unavailable","artifact_unavailable");
+                var root=candidates[0];
+                var lookup=ArtifactSourceLookup();
                 roots.Add(root.Copy());var refs=ArtifactDeclaredRefs(root);
                 if(options.Scope=="record")
                 {
@@ -133,7 +170,8 @@ internal sealed partial class MemoryStore
             if(packet.Items.Count==0||packet.DataVersion!=ArtifactPacketDigest(packet)||!_dreamsEnabled||!config.MemoryDreamsEnabled
                 ||!ChatHistoryReadAllowed(query,config,out _))return false;
             using var mention=BeginMentionRequest(query,true);using var native=BeginNativeDialogueRequest(query,true,config);
-            var lookup=ArtifactSourceLookup();
+            var lookup=ArtifactSourceLookup(packet.RootVersion == ""
+                && packet.Items.All(i => i.SourceKind == "day") ? packet : null);
             foreach(var root in packet.Roots)
                 if(!lookup.TryGetValue("day:"+root.EventId,out var now)||ArtifactVersion("day",now)!=ArtifactVersion("day",root))return false;
             foreach(var i in packet.Items)

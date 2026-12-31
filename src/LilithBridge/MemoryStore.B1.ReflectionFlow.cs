@@ -19,6 +19,14 @@ internal sealed record B1ReflectionWork(string Kind, string OperationId, string 
     public string? EarlierPlayer {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? LaterPlayer {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? FollowingInput {get;init;}
+    // Resolved identity of the optional slot, even when the response didn't cite it.
+    // Neither the source text nor the other semantic hits belong in this journal.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public B1Ref? Spark { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? MaterialHash { get; init; }
 }
 internal sealed record B1ReflectionJournal(int Version = 1, bool NormalTurnDue = false,
     string LastLogicalId = "", string LastOperationId = "", string LastOutcome = "",
@@ -125,6 +133,27 @@ internal sealed partial class MemoryStore
     internal string B1ReflectionInputStamp() => SemanticTextHash(string.Join("\n", ReadExperiences(includeSuppressed: true)
         .Where(t => t.Role == "user" && t.DeliveryState == "received").Select(t => t.EventId)));
 
+    // FindB1 caches source tokens for the entry list. At startup no earlier
+    // read may have populated B1Turn yet. Borrow only while indexing under
+    // _experienceLock. Selection still resolves each source with full checks.
+    private void IndexReflectionSources(B1Document doc)
+    {
+        if (doc.Entries.Count == 0 || ReferenceEquals(_b1IndexedEntries, doc.Entries)) return;
+        var previousTurns = _b1ReadTurns;
+        var previousArchive = _b1BorrowedArchive;
+        try
+        {
+            _b1ReadTurns = B1TurnMap(Enumerable.Empty<MemoryTurn>());
+            _b1BorrowedArchive = GetExperienceValidationView();
+            FindB1(doc, "");
+        }
+        finally
+        {
+            _b1ReadTurns = previousTurns;
+            _b1BorrowedArchive = previousArchive;
+        }
+    }
+
     internal B1ReconsiderationOwner? SelectB1Reflection(BridgeConfig config, ReflectionPreparation preparation,
         string lastLogicalId)
     {
@@ -165,7 +194,7 @@ internal sealed partial class MemoryStore
 
             // 2. Dual-lane association search (lexical + Conditions meaning + semantic)
             //    and mandatory resolution to each family's latest Current head (.43 R-01).
-            FindB1(doc, "");
+            IndexReflectionSources(doc);
             var userDiscoveryTerms = B1SearchTokens(userQuery).Where(B1DiscoveryContent).ToHashSet(StringComparer.Ordinal);
             bool allFiller = userTurns.All(t => MemorySemantics.IsLowInfoGreetingOrFiller(t.Text));
             var semantic = preparation.SemanticResult;
@@ -276,7 +305,7 @@ internal sealed partial class MemoryStore
                     NativeEventLog.Trace("b1.retrospective.selected", "mod", "system", "Experience-anchored B1 retrospective target selected",
                         "operation=" + preparation.Id + ";target=" + candidate.Head.Version + ";logical_id=" + candidate.Head.LogicalId
                         + ";channel=" + candidate.Channel + ";score=" + candidate.Score.ToString("F3", System.Globalization.CultureInfo.InvariantCulture));
-                    return captured;
+                    return WithFollowingLine(captured, preparation);
                 }
                 captured.Dispose();
             }
@@ -297,7 +326,7 @@ internal sealed partial class MemoryStore
                 {
                     NativeEventLog.Trace("b1.retrospective.selected", "mod", "system", "Experience-anchored B1 formation window selected",
                         "operation=" + preparation.Id + ";target=none;content_tokens=" + userDiscoveryTerms.Count);
-                    return formation;
+                    return WithFollowingLine(formation, preparation);
                 }
                 formation.Dispose();
             }
@@ -320,8 +349,9 @@ internal sealed partial class MemoryStore
         }
         var byKey = owner.Packet.ShortRefs.ToDictionary(kv => kv.Value.Key, kv => kv.Key, StringComparer.Ordinal);
         var targetMat = owner.TargetMaterial;
-        object Utterance(B1Material m)
+        object Utterance(IGrouping<string, B1Material> group)
         {
+            var m = group.First();
             bool isPlayer = m.Origin == "user" || m.Scope.Contains(";role=user;", StringComparison.Ordinal);
             return new
             {
@@ -335,16 +365,19 @@ internal sealed partial class MemoryStore
                     _ => isPlayer ? m.InputSource ?? "玩家" : "莉莉丝"
                 },
                 at = m.At,
-                text = m.Text
+                text = string.Concat(group.Select(p => p.Text))
             };
         }
-        var utterances = owner.Packet.Materials.Where(m => m.Ref.Kind == "utterance");
-        return JsonSerializer.Serialize(new
+        var utterances = owner.Packet.Materials.Where(m => m.Ref.Kind == "utterance")
+            .GroupBy(ReflectionUnitKey).ToArray();
+        foreach (var group in utterances)
+            foreach (var part in group) byKey[part.Ref.Key] = byKey[group.Key];
+        string rendered = JsonSerializer.Serialize(new
         {
             work_kind = "experience_anchored_b1_retrospective",
             target_source_ref = targetMat != null ? byKey.GetValueOrDefault(targetMat.Ref.Key) : null,
-            shared_origin = utterances.Where(m => m.DependencyRole == "shared_origin").Select(Utterance).FirstOrDefault(),
-            prior_source_anchor = utterances.Where(m => m.DependencyRole == "prior_source_anchor").Select(Utterance).FirstOrDefault(),
+            shared_origin = utterances.Where(g => g.First().DependencyRole == "shared_origin").Select(Utterance).FirstOrDefault(),
+            prior_source_anchor = utterances.Where(g => g.First().DependencyRole == "prior_source_anchor").Select(Utterance).FirstOrDefault(),
             shared_sources = B1SourceRelations.Describe(owner.Packet, byKey),
             prior_b1_lineage = owner.Packet.Materials.Where(m => m.Ref.Kind == "b1").Select(m => new
             {
@@ -361,9 +394,33 @@ internal sealed partial class MemoryStore
             }).ToArray(),
             // The window may be backlog. Neither an earlier judgment's source nor an
             // associative hit is part of that exchange just because it is readable.
-            latent_spark_candidate = utterances.Where(m => m.DependencyRole == "latent_spark_candidate").Select(Utterance).FirstOrDefault(),
-            recent_utterances = utterances.Where(m => m.DependencyRole is "trigger" or "context").Select(Utterance).ToArray()
+            latent_spark_candidate = utterances.Where(g => g.First().DependencyRole == "latent_spark_candidate").Select(Utterance).FirstOrDefault(),
+            recent_utterances = utterances.Where(g => g.First().DependencyRole is "trigger" or "context" or FollowingRole).Select(Utterance).ToArray()
         }, DialogueMaterialEnvelope.DataJson);
+        var following = B1Following(owner.Packet);
+        if (owner.BeforeReply == null && following == null && owner.Overlap == null) return rendered;
+        var root = System.Text.Json.Nodes.JsonNode.Parse(rendered)!.AsObject();
+        if (following != null)
+        {
+            var reply = utterances.Last(g => g.First().DependencyRole == "context");
+            root["after_window"] = JsonSerializer.SerializeToNode(new {
+                after_reply_ref = byKey[reply.Key], input_ref = byKey[following.Ref.Key],
+                record = "这段交谈只接到紧随的那句来话，可能已换题。"
+            },DialogueMaterialEnvelope.DataJson);
+        }
+        if (owner.Overlap is {} earlier)
+            root["same_input"] = JsonSerializer.SerializeToNode(new {
+                thought_ref = byKey[earlier.ThoughtKey], input_ref = byKey[earlier.InputKey],
+                record = "当时那段交谈的材料止于本页这同一次来话。" + (earlier.Cited ? "旧想法也直接引了它。" : "旧想法未直接引它。")
+            },DialogueMaterialEnvelope.DataJson);
+        if (owner.BeforeReply is not {} proof) return root.ToJsonString(DialogueMaterialEnvelope.DataJson);
+        root["before_reply"] = JsonSerializer.SerializeToNode(new {
+            reply_ref = byKey[proof.ReplyRef],
+            说明 = "这条旧话随生成该答话的请求送到。" + SuppliedLine.Note,
+            old_utterance = Utterance(utterances.Single(g => g.First().DependencyRole == "answer_supply"))
+        }, DialogueMaterialEnvelope.DataJson);
+        if (proof.Old.LabelDay is {} day) root["before_reply"]!["当时长期记录上的日期"] = day;
+        return root.ToJsonString(DialogueMaterialEnvelope.DataJson);
     }
     internal bool B1ReflectionSourceCurrent(B1ReconsiderationOwner owner)
         => owner.Boundary(() =>
@@ -372,6 +429,7 @@ internal sealed partial class MemoryStore
             lock (_experienceLock)
             {
                 return owner.ControlGeneration == CurrentB1SelectionGeneration()
+                    && AnswerProofCurrent(owner)
                     && B1ReadOnlyPacketPermitted(owner.Packet, "", owner.Config);
             }
         });
@@ -390,6 +448,25 @@ internal sealed partial class MemoryStore
         }
         return ids.OrderBy(v => v, StringComparer.Ordinal).ToArray();
     }
+    // PacketFingerprint alone does not cover the rendered roles, source_ref
+    // bindings or optional paper. Also bind the readable state at dispatch:
+    // a later correction can change it without changing the original prose.
+    private static string ReflectionMaterialHash(B1ReconsiderationOwner owner)
+        => B1Hash(JsonSerializer.Serialize(new
+        {
+            owner.OpportunityId, owner.ControlGeneration,
+            material = B1Hash(B1ReflectionMaterial(owner)),
+            paper = owner.PaperOffer?.Target,
+            rows = owner.Packet.Materials.Select(m => new
+            {
+                m.Ref, m.VersionFingerprint, m.DependencyRole, m.Origin, m.State, m.Scope, m.InputSource
+            }),
+            bindings = owner.Packet.ShortRefs.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+        }));
+
+    private static B1Ref? ReflectionSpark(B1ReconsiderationOwner owner)
+        => owner.Packet.Materials.FirstOrDefault(m => m.DependencyRole == "latent_spark_candidate")?.Ref;
+
     internal bool BeginB1ReflectionWork(ReflectionPreparation preparation, B1ReconsiderationOwner owner, ReflectionWindowCursor cursor)
     {
         return owner.Boundary(() =>
@@ -397,7 +474,8 @@ internal sealed partial class MemoryStore
           lock (_experienceLock)
           {
             var state = ReadB1ReflectionJournal();
-            if (state == null || state.NormalTurnDue || state.Work != null || !ReflectionPreparationCurrent(preparation)
+            if (state == null || state.NormalTurnDue || state.Work != null || preparation.Id != owner.OpportunityId
+                || !ReflectionPreparationCurrent(preparation)
                 || !B1ReflectionSourceCurrent(owner)) return false;
             var pointed=owner.ReadingCue ?? owner.TargetMaterial;
             var targetRef = pointed?.Ref ?? new B1Ref("b1", "", "", "history");
@@ -406,6 +484,8 @@ internal sealed partial class MemoryStore
                 preparation.Generation, B1ReflectionInputStamp(), preparation.Window.Select(t => t.EventId).ToArray(),
                 targetRef, owner.PacketFingerprint, B1ReflectionPermissionIds(owner), targetLogicalId,
                 ControlGeneration: owner.ControlGeneration) { OfferedPaper = owner.PaperOffer?.Target,
+                    FollowingInput = B1Following(owner.Packet)?.Ref.Version,
+                    Spark = ReflectionSpark(owner), MaterialHash = ReflectionMaterialHash(owner),
                     EarlierPlayer=owner.OriginalWordsOnly?owner.Packet.Materials[0].Ref.Version:null,
                     LaterPlayer=owner.OriginalWordsOnly?owner.Packet.Materials[1].Ref.Version:null };
             return WriteB1ReflectionJournal(state with { NormalTurnDue = true, Work = work,
@@ -426,6 +506,7 @@ internal sealed partial class MemoryStore
                 ReflectionIntentTrace.Emit(() => ReflectionIntentTrace.B1Dispatch(preparation,
                     targetRef, owner.PacketFingerprint,
                     B1ReflectionMaterial(owner)));
+                VisitDiagnostics.Emit("reflection","b1_dispatch",preparation.Id,offered:owner.Packet.Materials.Count);
                 return send();
             }
         });
@@ -437,7 +518,10 @@ internal sealed partial class MemoryStore
             if (state?.Work is not {} work || work.OperationId != operationId || work.Accepted != null
                 || work.ControlGeneration != CurrentB1SelectionGeneration()
                 || accepted.SelectionGeneration != work.ControlGeneration) return false;
-            return WriteB1ReflectionJournal(state with { Work = work with { Accepted = accepted } });
+            bool written = WriteB1ReflectionJournal(state with { Work = work with { Accepted = accepted } });
+            VisitDiagnostics.Emit("reflection", !written ? "b1_journal_failed" : !accepted.ParsedChoice
+                ? "b1_journal_invalid" : accepted.Choice == null ? "b1_journal_no_choice" : "b1_journal_choice",operationId);
+            return written;
         }
     }
     internal bool EndB1ReflectionWork(string operationId, string outcome)
@@ -466,18 +550,24 @@ internal sealed partial class MemoryStore
         {
             if (work.DataRoot != _root || work.InputStamp != B1ReflectionInputStamp()) return Array.Empty<MemoryTurn>();
             var byId = ReadExperiences().ToDictionary(t => t.EventId, StringComparer.Ordinal);
-            return work.WindowIds.All(byId.ContainsKey) ? work.WindowIds.Select(id => byId[id].Copy()).ToArray() : Array.Empty<MemoryTurn>();
+            return work.WindowIds.All(id => !string.IsNullOrEmpty(id) && byId.ContainsKey(id))
+                ? work.WindowIds.Select(id => byId[id].Copy()).ToArray() : Array.Empty<MemoryTurn>();
         }
     }
     internal B1ReconsiderationOwner? RecaptureB1Reflection(BridgeConfig config,
         ReflectionPreparation preparation, B1ReflectionWork work)
     {
-        if (B1ReflectionWasInvalidated(work.OperationId) || !ReflectionPreparationCurrent(preparation) || work.InputStamp != B1ReflectionInputStamp()
+        if (work.Accepted is not {} accepted || accepted.SelectionGeneration != work.ControlGeneration
+            || !B1CapabilityOwner.ReflectionEnabled(config) || config.B1CapabilityOwner?.ReflectionPermits(config.B1ReflectionCapabilityGeneration) != true
+            || B1ReflectionWasInvalidated(work.OperationId) || !ReflectionPreparationCurrent(preparation) || work.InputStamp != B1ReflectionInputStamp()
+            || !work.WindowIds.SequenceEqual(preparation.Window.Select(t => t.EventId))
             || work.ControlGeneration != CurrentB1SelectionGeneration()) return null;
         var window = B1ReflectionRecoveryWindow(work);
+        if (window.Count == 0 || work.Target.Version == null || work.Target.Sha256 == null
+            || (work.Spark != null && (work.MaterialHash == null || work.EarlierPlayer != null))) return null;
         B1Ref? targetRef = work.Target.Version.Length > 0 ? work.Target : null;
-        var captured = CaptureB1Reconsideration(config, work.OperationId, targetRef, preparation.Token,
-            window.Count > 0 ? window : null);
+        var captured = CaptureB1ReconsiderationCore(config, work.OperationId, targetRef, preparation.Token,
+            window, null, work.Spark);
         if(work.EarlierPlayer is {} original)
         {
             // Recovery binds the exact pair that was sent, without trying to
@@ -490,12 +580,13 @@ internal sealed partial class MemoryStore
                 var now=captured.Packet.Materials.Where(m=>m.Ref.Kind=="utterance" && m.DependencyRole=="trigger"
                     && m.Ref.Version==work.LaterPlayer).ToArray();
                 var pair=FromOriginalWords(captured,then,now,preparation.Token);
-                if(pair!=null && pair.PacketFingerprint==work.TargetFingerprint)return pair;
-                pair?.Dispose();
-                return null;
+                return CheckRecoveredReflection(pair, work);
             }
         }
-        if (captured != null && captured.PacketFingerprint == work.TargetFingerprint) return captured;
+        if (work.FollowingInput != null && captured != null)
+            captured = WithFollowingLine(captured, preparation, work);
+        if (work.MaterialHash != null || captured?.PacketFingerprint == work.TargetFingerprint)
+            return CheckRecoveredReflection(captured, work);
         // Fallback for legacy single-B1 work items that stored only the single target fingerprint
         if (captured != null) captured.Dispose();
         if (targetRef != null)
@@ -506,9 +597,33 @@ internal sealed partial class MemoryStore
         }
         return null;
     }
+
+    private B1ReconsiderationOwner? CheckRecoveredReflection(B1ReconsiderationOwner? owner, B1ReflectionWork work)
+    {
+        if (owner == null) return null;
+        if (owner.PacketFingerprint == work.TargetFingerprint && ReflectionSpark(owner) == work.Spark
+            && B1Following(owner.Packet)?.Ref.Version == work.FollowingInput)
+        {
+            // Older work has only the ordered packet fingerprint. Never guess
+            // a missing spark from its unordered, transitive permission IDs.
+            if (work.MaterialHash == null) return owner;
+            if (work.OfferedPaper is {} expected && owner.Config.NoteSupplementEnabled
+                && new PaperTraceStore(_root).FindRevisionPaper(this, expected) is {} paper)
+                owner.OfferPaperForRevision(paper);
+            if (owner.PaperOffer?.Target == work.OfferedPaper && ReflectionMaterialHash(owner) == work.MaterialHash
+                && B1ReflectionSourceCurrent(owner))
+            {
+                lock (_experienceLock)
+                    if (B1ReflectionPermissionIds(owner).SequenceEqual(work.PermissionIds)) return owner;
+            }
+        }
+        owner.Dispose();
+        return null;
+    }
+
     internal B1Commit ApplyB1ReflectionAccepted(B1ReconsiderationOwner owner, B1ReflectionWork work, ReflectionPreparation preparation)
     {
-        return owner.Boundary(() =>
+        var commit = owner.Boundary(() =>
         {
           lock (_experienceLock)
           {
@@ -520,12 +635,18 @@ internal sealed partial class MemoryStore
         if (work.Accepted is not {} accepted || work.OperationId != owner.OpportunityId
             || accepted.SelectionGeneration != work.ControlGeneration)
             return new(false, "accepted_journal_required");
+        if (owner.PacketFingerprint != work.TargetFingerprint || ReflectionSpark(owner) != work.Spark
+            || (work.Spark != null && work.MaterialHash == null)
+            || (work.MaterialHash != null && ReflectionMaterialHash(owner) != work.MaterialHash))
+            return new(false, "source_permission_or_version_changed");
         if (!accepted.ParsedChoice) return new(false, "invalid_response_shape");
         if (!owner.Accept(accepted.Choice, accepted.Outcome, false, accepted.AttemptId, accepted.HttpAttempts))
             return new(false, "accepted_owner_invalidated");
         return CommitB1Reconsideration(owner);
           }
         });
+        VisitReflectionTrace.Applied(work.OperationId, work.Accepted, commit);
+        return commit;
     }
     // Physical deletion removes response copies too, even if this feature is
     // disabled. Permission IDs are body-free graph indices, not supplied text.
@@ -538,7 +659,8 @@ internal sealed partial class MemoryStore
             {
                 var state = JsonSerializer.Deserialize<B1ReflectionJournal>(File.ReadAllText(path));
                 if (state == null || state.Version != 1) return false;
-                if (state.Work is {} work && (work.PermissionIds.Any(ids.Contains) || work.WindowIds.Any(ids.Contains)))
+                if (state.Work is {} work && (work.PermissionIds.Any(ids.Contains) || work.WindowIds.Any(ids.Contains)
+                    || work.Spark is {} spark && ids.Contains(spark.Version)))
                 {
                     if (path.EndsWith(".tmp", StringComparison.Ordinal)) File.Delete(path);
                     else if (!WriteB1ReflectionJournal(state with { Work = null, NormalTurnDue = true,

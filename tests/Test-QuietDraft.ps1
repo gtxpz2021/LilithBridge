@@ -2,12 +2,14 @@
 <#
 Run each assembly in a fresh process. No game, model, or existing data directory is needed.
 pwsh -NoProfile -File tests/Test-QuietDraft.ps1 -AssemblyPath artifacts/mono/LilithBridge.dll
+For an isolated build outside the project, add -ReferenceRoot <Mono build references>.
 For a daily-162 comparison, point -AssemblyPath at that copy and add -Baseline.
 #>
 param(
     [Parameter(Mandatory)][string] $AssemblyPath,
     [string] $ScratchRoot = [IO.Path]::GetTempPath(),
-    [switch] $Baseline
+    [switch] $Baseline,
+    [string] $ReferenceRoot
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -30,6 +32,10 @@ function New-Turn($Workspace, $Line = $null, [switch] $Quiet) {
     }
     Assert-Case (Get-BridgeProperty $turn CanUseEncounterText) 'Encounter tool missing from fixture'
     return $turn
+}
+function Read-PageNotice($Workspace) {
+    if ($Baseline) { return Invoke-BridgeMethod $Workspace BuildUnexpandedNoticeLine }
+    Invoke-BridgeMethod $Workspace BuildUnexpandedNoticeLine @((New-Turn $Workspace))
 }
 function Read-ToolArguments($Fields) {
     Invoke-BridgeMethod EncounterTextTool TryParse @(($Fields | ConvertTo-Json -Compress), $null)
@@ -69,9 +75,9 @@ try {
         $ws = New-BridgeObject SealedEncounterWorkspace @($folder)
         $saved = Invoke-BridgeMethod $ws WriteDraft @($title, $body, $stamp, 'own_draft', $null)
         Assert-Case $saved.Item1 'Could not create private edition'
-        $first = Invoke-BridgeMethod $ws BuildUnexpandedNoticeLine
+        $first = Read-PageNotice $ws
         $ws = New-BridgeObject SealedEncounterWorkspace @($folder)
-        $again = Invoke-BridgeMethod $ws BuildUnexpandedNoticeLine
+        $again = Read-PageNotice $ws
         Assert-Case ($first -ceq $again -and !$first.Contains($body)) 'Notice unstable or disclosed body'
         Assert-Case ($first.Contains($title) -eq $Baseline.IsPresent) 'Unexpected title in repeated ordinary notice'
         if (!$Baseline) { Assert-Case ($first -ceq '') 'Saving alone generated an ordinary notice' }
@@ -84,10 +90,10 @@ try {
     $public = Invoke-BridgeMethod $ws WriteDraft @('SharedPage', 'shared body', $stamp, 'dialogue', $null)
     $shared = Invoke-BridgeMethod $ws Publish @($public.Item4)
     Assert-Case (Invoke-BridgeMethod $ws NotePageOpened @($shared)) 'Could not mark shared page opened'
-    $opened = Invoke-BridgeMethod $ws BuildUnexpandedNoticeLine
+    $opened = Read-PageNotice $ws
     Assert-Case ($opened.Contains('SharedPage') -and !$opened.Contains('shared body')) 'Lost opened page fact'
     $null = Invoke-BridgeMethod $ws StageSealedText @('Incoming', 'unopened body', $stamp)
-    $combined = Invoke-BridgeMethod $ws BuildUnexpandedNoticeLine
+    $combined = Read-PageNotice $ws
     Assert-Case ($combined.Contains('Incoming') -and !$combined.Contains('unopened body')) 'Invalid incoming notice'
     Assert-Case ($combined.Contains($title) -eq $Baseline.IsPresent) 'Incoming notice changed private visibility'
     Write-Output "PASS ordinary notice (two titles, repeated, baseline=$Baseline), explicit directory and read, incoming and opened facts"
@@ -261,36 +267,43 @@ try {
     $third = Invoke-Encounter $other @{action='write_draft'; target=$title; content='replacement'}
     Assert-Case ($third.revision -eq 3 -and (Invoke-Encounter $later $open).status -eq 'unavailable') 'Discarded selection returned replacement'
     Write-Output 'PASS read-based selection, next_exchange rejection, discarded edition stays unavailable after replacement'
-    # A scheduled revisit can make progress without attaching its saved edition to the next reminder.
+    # Renewals consume time, not evidence of producing something new.
     $again = New-Turn $ws $staged -Quiet
     $nextTimer = Read-LineArguments $again @{when='quiet'; text='same'; after_minutes=1}
     Assert-Case ($null -ne $nextTimer) 'Missing follow-up timer'
-    Assert-Case (!(Invoke-BridgeMethod $again HasNewWorkForTimer @($staged,$nextTimer))) 'Timer alone counted as progress'
     $savedText = @{action='write_draft'; target='Clock'; content='a new line on a separate page'}
     Set-BridgeProperty $ws SimulateWriteFailureForTests $true
     $failed = Invoke-Encounter $again $savedText
     Set-BridgeProperty $ws SimulateWriteFailureForTests $false
-    Assert-Case ($failed.status -eq 'failed' -and !(Get-BridgeProperty $again HasNewDraftText)) 'Failed write counted'
+    Assert-Case ($failed.status -eq 'failed') 'Failed write reported saved'
     $fresh = Invoke-Encounter $again $savedText
-    Assert-Case ($fresh.status -eq 'saved' -and (Invoke-BridgeMethod $again HasNewWorkForTimer @($staged,$nextTimer))) 'Unattached new text missed'
+    Assert-Case ($fresh.status -eq 'saved' -and $fresh.revision -eq 1) 'New draft missed'
     $copy = New-Turn $ws $staged -Quiet
     $duplicate = Invoke-Encounter $copy $savedText
-    Assert-Case ($duplicate.revision -eq 2 -and !(Invoke-BridgeMethod $copy HasNewWorkForTimer @($staged,$nextTimer))) 'Duplicate text earned another visit'
-    $proof = New-BridgeObject PrivateLineDependency @('encounter_draft','test-edition',('d' * 64))
-    $sources = [Array]::CreateInstance($proof.GetType(), 1)
-    $sources.SetValue($proof,0)
-    Set-BridgeProperty $nextTimer Dependencies $sources
-    Assert-Case (!(Invoke-BridgeMethod $copy HasNewWorkForTimer @($staged,$nextTimer))) 'Passive source match counted'
-    Set-BridgeProperty $nextTimer ChosenDraft $proof
-    Assert-Case (Invoke-BridgeMethod $copy HasNewWorkForTimer @($staged,$nextTimer)) 'New selected material missed'
-    $oldTimer = Read-LineArguments $copy @{when='quiet'; text='prior'; after_minutes=5}
-    $sources = $sources.Clone()
-    $sources.SetValue((New-BridgeObject PrivateLineDependency @('encounter_draft','earlier-id',('d' * 64))),0)
-    Set-BridgeProperty $oldTimer Dependencies $sources
-    Assert-Case (!(Invoke-BridgeMethod $copy HasNewWorkForTimer @($oldTimer,$nextTimer))) 'New ID with identical content counted'
-    Set-BridgeProperty $copy LeftCraftToReturnTo $true
-    Assert-Case (Invoke-BridgeMethod $copy HasNewWorkForTimer @($oldTimer,$nextTimer)) 'Actual craft lost its return'
-    Write-Output 'PASS timed renewal, failed write, new unlinked draft, identical revision and queued craft'
+    Assert-Case ($duplicate.revision -eq 2) 'Duplicate text did not keep its own edition'
+    # The static pacing check resolves the controller's base type and game
+    # fields. Load the same build references as Test-MemoryReceipt, no game.
+    if (!$ReferenceRoot) {
+        $plugin = Get-Item -LiteralPath $AssemblyPath
+        $ReferenceRoot = $plugin.DirectoryName
+        if (!(Test-Path -LiteralPath "$ReferenceRoot/UnityEngine.CoreModule.dll")) {
+            for ($p = $plugin.Directory; $p; $p = $p.Parent) {
+                $candidate = Join-Path $p.FullName '.temp/publicizer/refs'
+                if (Test-Path -LiteralPath "$candidate/UnityEngine.CoreModule.dll") {
+                    $ReferenceRoot = $candidate
+                    break
+                }
+            }
+        }
+    }
+    foreach ($file in 'UnityEngine.CoreModule.dll','Assembly-CSharp.dll') {
+        $ref = Join-Path $ReferenceRoot $file
+        Assert-Case (Test-Path -LiteralPath $ref -PathType Leaf) "Provide -ReferenceRoot with the Mono build references ($file)"
+        $null = [Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $ref).Path)
+    }
+    $delays = foreach ($n in 0..6) { Invoke-BridgeMethod BridgeController RenewalDelaySeconds @($n) }
+    Assert-Case (($delays -join ',') -eq '0,0,1800,3600,7200,14400,14400') 'Expected one freely timed renewal then capped backoff'
+    Write-Output 'PASS timed renewal independent of saved editions, failed writes, bounded pacing'
 
     $pace = New-BridgeObject ProactivePacingState
     $localTime = [datetime]::Today.AddHours(9)

@@ -4,6 +4,15 @@ using UnityEngine;
 
 namespace LilithBridge;
 
+internal sealed partial class ApiResult
+{
+    // Retain no unshown text in the archive. This token lives only while staged.
+    internal AfterbeatAnchor? StagedFrom { get; set; }
+}
+
+internal sealed record AfterbeatAnchor(string Request, string Input, string Attempt, int Count,
+    string MainDisplay, string PlannedText);
+
 /// <summary>
 /// Adaptive Token Bucket for Staged Afterbeat:
 /// - Starts with 1 available token so early-session banter can spark naturally without cold-start lockout;
@@ -101,7 +110,7 @@ internal sealed partial class BridgeController
     {
         if (shownMainChunks <= 0 || string.IsNullOrWhiteSpace(plan.Text)
             || parentReply.IsAfterbeat || parentReply.IsProactiveTurn
-            || parentReply.IsLocalFallback || parentReply.IsMemoryOperation)
+            || parentReply.IsLocalFallback)
             return false;
         float now = AfterbeatClock();
         if (!_afterbeatGate.CanStage(now, _config))
@@ -128,6 +137,11 @@ internal sealed partial class BridgeController
         };
         string ownRequestId = prepared.RequestId;
         prepared.CopyRequestFrom(parentReply);
+        if (parentReply.Delivery is { IsFullyDelivered: true } main && main.RequestId == parentReply.RequestId
+            && main.UserEventId == parentReply.SourceUserEventId && main.AttemptId == parentReply.Response.AttemptId
+            && main.ShownChunks.Count == shownMainChunks && parentReply.Afterbeat == plan)
+            prepared.StagedFrom = new(main.RequestId, main.UserEventId, main.AttemptId, shownMainChunks,
+                main.DeliveredText, plan.Text);
         prepared.RequestId = ownRequestId;
         prepared.DialogueRequest = null;
         prepared.ConversationGeneration = parentReply.ConversationGeneration;

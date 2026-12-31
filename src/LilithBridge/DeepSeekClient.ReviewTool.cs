@@ -87,8 +87,21 @@ internal sealed class ReviewSourceSnapshot
         }
     }
     internal bool HasExactB1=>_exactB1!=null||_nextTransfer?.HasExactB1==true;
+    // Preserve the actual wording used to open the directory. It remains
+    // part of the permission check and is never turned into a new query.
+    internal string ThoughtDirectoryQuestion => _thoughtRead?.Options.Scope == "focus" ? _text : "";
+    // Formatting a page may allocate handles before clipping it to the request
+    // budget. Only a row on the final, registered page is a follow-up target.
+    internal ThoughtReadItem? ListedThought(ReviewCandidateHandle handle)
+    {
+        var row = _thoughtRead?.Items.FirstOrDefault(i => i.Material.Ref.Key == handle.HistoryRef
+            && i.Material.VersionFingerprint == handle.VersionFingerprint);
+        // Logical messages resolve by key. Revalidate their versioned source
+        // before crossing into that reader. Thought reads check the version directly.
+        return row is { MessageRef.Length: > 0 } && !IsPermitted() ? null : row;
+    }
     internal bool HasDayArtifacts=>_dayArtifacts!=null||_nextTransfer?.HasDayArtifacts==true;
-    internal bool HasChatHistory => _chatHistory != null || _legacyArchive != null || _dayArtifacts != null || _revisit != null || _thoughtRead != null || _b1Directory != null || _trail != null || _paperRead != null || _nextTransfer?.HasChatHistory == true;
+    internal bool HasChatHistory => _chatHistory != null || _legacyArchive != null || _dayArtifacts != null || _revisit != null || _thoughtRead != null || _b1Directory != null || _trail != null || _experienceTraversal?.PersonalReading != null || _paperRead != null || _nextTransfer?.HasChatHistory == true;
     internal ReviewSourceSnapshot(BridgeConfig config,DialogueRequest request,MemoryStore store,
         string text,IReadOnlyList<MemoryTurn> records,MethodSource[] derived,MethodOffer? offer,ChatHistoryPacket? chatHistory=null,LegacyArchivePacket? legacyArchive=null,DayArtifactReadPacket? dayArtifacts=null,B1ExactReviewPage? exactB1=null,LogicalMessageReadPacket? logicalMessage=null,ContextDiscoverySnapshot? contextDiscovery=null,ExperienceTraversalPage? experienceTraversal=null,RevisitReadPacket? revisit=null,ThoughtReadPacket? thoughtRead=null,B1DirectoryPacket? b1Directory=null,PaperReadPacket? paperRead=null,Func<bool>? checkPage=null,ThoughtTrail? trail=null)
     {
@@ -158,7 +171,14 @@ internal sealed class ReviewSourceSnapshot
         // transfer step's live config before entering any source/capability lock.
         var checks=new List<(ReviewSourceSnapshot Snapshot,BridgeConfig Config,bool WorkAllowed)>();
         foreach(var step in Flatten(snapshots))
-            checks.Add((step,step._configuration(),step.WorkPermitted()));
+        {
+            var config = step._configuration();
+            // Do not acquire B1 under the source lock. The method generation
+            // also binds B1 revocations and is checked again at dispatch.
+            bool allowed = step._experienceTraversal?.PersonalReading == null
+                || config.B1CapabilityOwner?.Permits(config.B1CapabilityGeneration) == true;
+            checks.Add((step,config,allowed && step.WorkPermitted()));
+        }
         return use=> {
             bool Apply(int index)=>index==checks.Count?use()
                 :checks[index].Snapshot.TryUsePrepared(checks[index].Config,checks[index].WorkAllowed,()=>Apply(index+1));
@@ -175,8 +195,15 @@ internal sealed class ReviewSourceSnapshot
         // Operation stop/deadline/scope remain local. No parent IsCancelled gate.
         bool ScopePermitted()=>workAllowed&&_root==DataPaths.Root()&&_session==_store.ReviewSessionIdentity
             &&_configRoot==config.DataDirectory
+            && (_experienceTraversal?.PersonalReading is not {} personal ||
+                _historyOwner is { CanReadTrail: true, IsAutonomousImpulse: false }
+                && _historyOwner.UserEventId == personal.ExcludedEventId
+                && _capability?.Permits(_generation) == true)
             &&(_logicalMessage?.Pointed == null || _historyOwner is { IsAutonomousImpulse: false, CanUseEncounterText: true })
+            &&(_logicalMessage?.EditionRead is not {} edition || _historyOwner is { CanUseEncounterText: true }
+                && _historyOwner.Id == edition.Owner && _historyOwner.IsAutonomousImpulse == _logicalMessage.ProgramRead)
             &&(_chatHistory==null&&_legacyArchive==null&&_dayArtifacts==null&&_revisit==null&&_thoughtRead==null&&_b1Directory==null&&_trail==null&&_paperRead==null||_capability?.Permits(_generation)==true)
+            && (_logicalMessage?.PendingRead?.Permitted(_historyOwner, config) != false)
             &&(_logicalMessage?.DraftRead is not {} draft || _historyOwner != null
                 && _historyOwner.Id == draft.RequestId && ReferenceEquals(_historyOwner.DraftAtHand, draft.Line))
             &&(_historyOwner==null || !_historyOwner.IsCancelled
@@ -193,10 +220,15 @@ internal sealed class ReviewSourceSnapshot
         {
             // Source lock -> existing short capability boundary; neither waits for
             // the returned HTTP task. Publication cannot cross check/start here.
-            bool QualifiedUse()=>_trail!=null?_store.TryUseThoughtTrail(_trail,_query,config,use):_paperRead!=null?_store.TryUsePaperRead(_paperStore,_paperRead,_query,config,use):_b1Directory!=null?_store.TryUseB1Directory(_b1Directory,_query,config,use):_thoughtRead!=null?_store.TryUseThoughtRead(_thoughtRead,_query,config,use):_revisit!=null?_store.TryUseRevisitRead(_revisit,_query,config,use):_experienceTraversal!=null?_store.TryUseExperienceTraversal(_experienceTraversal,_query,config,use):_contextDiscovery!=null?_store.TryUseContextDiscovery(_contextDiscovery,_query,config,use):_exactB1!=null?_store.TryUseExactB1(_exactB1,_query,config,use):_dayArtifacts!=null?_store.TryUseDayArtifacts(_dayArtifacts,_query,config,use):_legacyArchive!=null?_store.TryUseLegacyArchive(_legacyArchive,_query,config,use):_chatHistory==null?use():_store.TryUseChatRelationshipHistory(_chatHistory,_query,config,use);
+            bool UseTraversal()
+            {
+                bool Check(Func<bool> next)=>_store.TryUseExperienceTraversal(_experienceTraversal!,_query,config,next);
+                return _historyOwner?.MeasureTraversalCheck(Check,use) ?? Check(use);
+            }
+            bool QualifiedUse()=>_trail!=null?_store.TryUseThoughtTrail(_trail,_query,config,use):_paperRead!=null?_store.TryUsePaperRead(_paperStore,_paperRead,_query,config,use):_b1Directory!=null?_store.TryUseB1Directory(_b1Directory,_query,config,use):_thoughtRead!=null?_store.TryUseThoughtRead(_thoughtRead,_query,config,use):_revisit!=null?_store.TryUseRevisitRead(_revisit,_query,config,use):_experienceTraversal!=null?UseTraversal():_contextDiscovery!=null?_store.TryUseContextDiscovery(_contextDiscovery,_query,config,use):_exactB1!=null?_store.TryUseExactB1(_exactB1,_query,config,use):_dayArtifacts!=null?_store.TryUseDayArtifacts(_dayArtifacts,_query,config,use):_legacyArchive!=null?_store.TryUseLegacyArchive(_legacyArchive,_query,config,use):_chatHistory==null?use():_store.TryUseChatRelationshipHistory(_chatHistory,_query,config,use);
             bool Apply()=>ScopePermitted()&&(_logicalMessage==null?QualifiedUse():
                 _store.TryUseLogicalMessageRead(_logicalMessage,_query,config,QualifiedUse));
-            return (_methodTracked||_chatHistory!=null||_legacyArchive!=null||_dayArtifacts!=null||_revisit!=null||_thoughtRead!=null||_b1Directory!=null||_trail!=null||_paperRead!=null)&&_capability!=null?_capability.WithBoundary(Apply):Apply();
+            return (_methodTracked||_chatHistory!=null||_legacyArchive!=null||_dayArtifacts!=null||_revisit!=null||_thoughtRead!=null||_b1Directory!=null||_trail!=null||_paperRead!=null||_experienceTraversal?.PersonalReading!=null)&&_capability!=null?_capability.WithBoundary(Apply):Apply();
         });
     }
 }
@@ -212,6 +244,8 @@ internal sealed partial class DeepSeekClient
         || value.Equals("before_window", StringComparison.OrdinalIgnoreCase)
         || value.Equals("#older", StringComparison.OrdinalIgnoreCase)
         || value.Equals("draft_context", StringComparison.OrdinalIgnoreCase)
+        || PendingNoteReview.IsHandle(value)
+        || value.StartsWith("#edition-", StringComparison.Ordinal)
         || value.Equals("my_pages", StringComparison.OrdinalIgnoreCase)
         || value.Equals("my_replies", StringComparison.OrdinalIgnoreCase)
         || value.Equals("my_trail", StringComparison.OrdinalIgnoreCase)
@@ -231,9 +265,16 @@ internal sealed partial class DeepSeekClient
             || request.ReviewDataRoot != DataPaths.Root() || request.ReviewConfigRoot != config.DataDirectory)
             return ReviewProcess.Empty("unavailable", "continuity_owner_mismatch");
         var locator = args.SourceRefs[0];
-        if (locator.Equals("my_trail", StringComparison.OrdinalIgnoreCase))
+        bool before = locator.StartsWith("#prev-", StringComparison.Ordinal);
+        if (before || locator.Equals("my_trail", StringComparison.OrdinalIgnoreCase))
         {
-            if (!request.CanReadTrail || owner.ReadThoughtTrail(request, args.Query, args.Question) is not { } trail)
+            if (!request.CanReadTrail || before && args.Query.Length != 0)
+                return ReviewProcess.Empty("unavailable", "no_matching_retained_trail");
+            var trail = before ? owner.ReadBeforeTrailInput(request, locator)
+                : args.ThoughtDomain == "personal_links" ? owner.ReadCitationTrail(request, args.ThoughtVersion)
+                : args.ThoughtDomain == "trail_history" ? owner.ReadTrailHistory(request, args.ThoughtVersion)
+                : owner.ReadThoughtTrail(request, args.Query, args.Question);
+            if (trail == null)
                 return ReviewProcess.Empty("unavailable", "no_matching_retained_trail");
             var trailSnapshot = new ReviewSourceSnapshot(config, request, owner, args.Question, Array.Empty<MemoryTurn>(),
                 derived, offer, trail: trail);
@@ -265,8 +306,8 @@ internal sealed partial class DeepSeekClient
                        ? "想接着写在这页上，用 leave_for_later。text 留给自己，when 写下次想试的场合，照旧就填 revise。"
                        : "")
                     : selected.Via=="try_open" ? "你曾想找个机会试一次。现在自己翻到这页，以后碰上仍会提醒。"
-                    : selected.Via=="after_talk" ? "先是后来收到的话，下面才是你事前写的。当时没有把这页递给你。想看后来那次交谈，可翻 draft_context。"
-                    : selected.Via=="unfold_now" ? "这是对方这次开口以前你写下的。draft_context 能回到当时。"
+                    : selected.Via=="after_talk" ? "先列后来收到的输入，下面是你事前写的。想看那次交谈，可翻 draft_context。"
+                    : selected.Via=="unfold_now" ? "这是你在这次输入前写下的。draft_context 能回到当时。"
                     : selected.Via=="after_card" ? "你刚翻过这张信笺。这页是它收下之前写的，draft_context 能看留稿那次交谈。"
                     : "你当时私下留给自己的想法。想看那时的交谈，可以翻 draft_context。"
             });
@@ -285,7 +326,20 @@ internal sealed partial class DeepSeekClient
         }
         bool moreDraft = locator.Equals("#draft_more", StringComparison.OrdinalIgnoreCase);
         if (locator.Equals("my_replies", StringComparison.OrdinalIgnoreCase))
-            packet = owner.ReadOwnReplies(request, config, args.Query, token);
+            packet = args.ReplyPlace is { } place
+                ? owner.ReadReplySequence(request, config, place, args.Query, token)
+                : owner.ReadOwnRepliesRegarding(request, config, args.Query, args.Question, token);
+        else if (PendingNoteReview.IsHandle(locator))
+            packet = args.Query.Length == 0 ? owner.OpenPendingConversation(request, config, locator) : null;
+        else if (locator.StartsWith("#edition-", StringComparison.Ordinal))
+        {
+            if (request.ResolveEditionRead(locator) is not {} edition)
+                return ReviewProcess.Empty("unavailable", "edition_not_in_this_request");
+            packet = owner.ReadEditionConversation(request.ReviewCurrentText, config, request.IsAutonomousImpulse, edition);
+            if (packet is { DraftMaterialOmitted: true } && request.CanStartReviewRead)
+                packet = packet with { NextEditionRead = request.RegisterEditionRead(
+                    edition with { Offset = edition.Offset + packet.Units.Count }) };
+        }
         else if (moreDraft || locator.Equals("draft_context", StringComparison.OrdinalIgnoreCase))
         {
             if (!request.CanReadDraftConversation || request.DraftAtHand is not {} line)
@@ -387,6 +441,11 @@ internal sealed partial class DeepSeekClient
         DialogueRequest request,PendingNativeCall call,MemoryStore owner,CancellationToken token,
         HistoryProjectionSummary historyProjection)
     {
+        // The sender no longer owns the scopes used to compose the first packet.
+        // Select only what an autonomous continuation can actually carry. Never
+        // use the model's search text to grant a player-directed exception.
+        using var mention = request.IsAutonomousImpulse ? owner.ForWorkIn(request) : null;
+        using var native = request.IsAutonomousImpulse ? owner.BeginAutonomousReviewNativeScope(request) : null;
         var offer=call.MethodSnapshot??request.MethodHttpOffer;
         var derived=(offer?.Sources??Array.Empty<MethodSource>()).Concat(request.MethodProtocolSources)
             .Concat(request.ReviewDerivedMethodSources).Distinct().ToArray();
@@ -410,7 +469,7 @@ internal sealed partial class DeepSeekClient
         HistoryProjectionSummary historyProjection,MethodSource[] derived,MethodOffer? offer)
     {
         ReviewToolArgs args = call.Review!;
-        if (args.SourceRefs.Any(IsContinuityReference))
+        if (args.SourceRefs.Any(r => IsContinuityReference(r) || r.StartsWith("#prev-", StringComparison.Ordinal)))
         {
             token.ThrowIfCancellationRequested();
             return ExecuteContinuityRead(config, request, args, owner, derived, offer, token);
@@ -528,9 +587,14 @@ internal sealed partial class DeepSeekClient
             if (logicalMessages != null)
             {
                 materialViews.AddRange(logicalMessages.ActualSourceViews);
-                views.AddRange(logicalMessages.Pages.Select(page => LogicalMessageProjection.Message(page.Unit,
+                bool compact = request.IsAutonomousImpulse && request.RequestConfig.ReviewContextSlimSchema
+                    && args.Mode == "read" && !args.IncludePriorThought;
+                var revisions = logicalMessages.SourceContexts.Where(p => p.Value.Length > 0).Select(p => p.Key).ToArray();
+                views.AddRange(logicalMessages.Pages.Select(page =>
+                    (compact ? LogicalMessageProjection.CompactRecent(page, logicalMessages) : null)
+                    ?? LogicalMessageProjection.Message(page.Unit,
                     page.Offset, page.Text, page.BodyIncluded, page.NextOffset, page.NextCursor, page.SourceViews,
-                    writable: true, revisionAssociations: logicalMessages.SourceContexts.Where(p => p.Value.Length > 0).Select(p => p.Key).ToArray(),
+                    writable: true, revisionAssociations: revisions,
                     includeOpportunities: logicalMessages.IncludeOpportunities,
                     offerPointed: args.Mode == "read" && CanReviewPointed(request, config),
                     slimSchema: request.RequestConfig.ReviewContextSlimSchema)));
@@ -697,6 +761,7 @@ internal sealed partial class DeepSeekClient
                 remaining_calls = Math.Max(0, request.ReadLimit - request.ReviewCalls),
                 remaining_reconsider = Math.Max(0, ReviewContext.MaxReconsiderPerTurn - request.ReconsiderCalls)
             });
+            if (status == "not_found") json = request.WithRecentReadScope(json, args);
             NativeEventLog.Trace("review.tool", "mod", "system", "review tool executed",
                 "mode=" + args.Mode + ";status=" + status + ";records=" + records.Count
                 + ";count_unit=" + (logicalMessages == null ? "raw_record" : "logical_message")
@@ -759,3 +824,48 @@ internal sealed partial class DeepSeekClient
     }
 }
 ;
+
+// Cumulative on this request only. End each measurement before its consumer
+// runs, even for nested gates. A rejected traversal is a completed check too.
+internal sealed partial class DialogueRequest
+{
+    private readonly object _traversalTimingLock = new();
+    private int _traversalChecks;
+    private long _traversalTicks;
+
+    internal bool MeasureTraversalCheck(Func<Func<bool>,bool> check,Func<bool> use)
+    {
+        if (!RequestConfig.TraceEnabled) return check(use);
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool recorded = false;
+        void Record()
+        {
+            if (recorded) return;
+            recorded = true;
+            long elapsed = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            lock (_traversalTimingLock)
+            {
+                ++_traversalChecks;
+                _traversalTicks += elapsed;
+            }
+        }
+        try { return check(() => { Record(); return use(); }); }
+        finally { Record(); }
+    }
+
+    internal string WithTraversalTiming(string details)
+    {
+        try
+        {
+            int count;
+            long ticks;
+            lock (_traversalTimingLock) { count = _traversalChecks; ticks = _traversalTicks; }
+            if (count > 0)
+                return details.Insert(details.Length - 1,",\"traversal_validation_total\":" + JsonSerializer.Serialize(new {
+                    checks = count, ms = ticks * 1000 / System.Diagnostics.Stopwatch.Frequency
+                }));
+        }
+        catch { /* Optional telemetry must not disturb a delivery receipt. */ }
+        return details;
+    }
+}

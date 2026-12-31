@@ -1,14 +1,14 @@
 {
-  "product_version": "0.5.3-beta",
-  "product_sha256": "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334",
+  "product_version": "0.5.4-beta",
+  "product_sha256": "3f8c282c83c071dab2f641228b8291a385a343e7cf3af7889367e3577a6ea6ea",
   "product_artifacts": {
     "LilithBridge.dll": {
-      "bytes": 7283200,
-      "sha256": "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334"
+      "bytes": 8316928,
+      "sha256": "3f8c282c83c071dab2f641228b8291a385a343e7cf3af7889367e3577a6ea6ea"
     },
     "LilithBridge.pdb": {
-      "bytes": 1205112,
-      "sha256": "fa602fd039d08e3a9e1ac5eced9c09c009e4ddae1c757d64e313c011408a2569"
+      "bytes": 1377296,
+      "sha256": "51c7e059923566cc24ce9d0fe6b69df3e605b16f1e0c65007356aadc64a34aa6"
     },
     "Microsoft.Bcl.AsyncInterfaces.dll": {
       "bytes": 22144,
@@ -62,8 +62,8 @@
   "stage_runtime_net48": [
     {
       "name": "LilithStageHost.exe",
-      "bytes": 667136,
-      "sha256": "0fc6d76c7729329c920f05376a49567c64f5a1a05921b02f4069b5802028a848"
+      "bytes": 670208,
+      "sha256": "8a6c4b5ef928de82aa7507be0e27d094920fa4556af9c1fdef2eef5da5c980b4"
     },
     {
       "name": "LilithStageHost.exe.config",
@@ -86,31 +86,31 @@
       "sha256": "462b36fd1be6ca9f7563466a89e57c41ef4a4def3e0a84fa885d203aea4a3aaf"
     }
   ],
-  "product_source_files": 473,
-  "product_source_tree_sha256": "139bf55e9b1f3b92b0d9559659aaf9e368a9a49971c644c4433e149cf5b36589",
-  "installer_build": "0.1.5.36-v0.5.3-beta.1",
-  "installer_sha256": "090523a13f0c0499b21bfac2516c1b1cf02ed1d5eb14a44e7308318fcecf41d2",
-  "handoff_sha256": "c72a11c9e61dd81018d2b7386461481001d01dd289df97ecab30484d3bef4606",
+  "product_source_files": 536,
+  "product_source_tree_sha256": "3caabaae625a73b08355df41752cab7435754dee89ae3714ec69a054521ec645",
+  "installer_build": "0.1.5.37-v0.5.4-beta.1",
+  "installer_sha256": "f42564c5204c3087100a5a19a824d0f9ce561b4a4c2eadeb7c7e715fabf49a99",
+  "handoff_sha256": "45d4740e8d64fe2e0c4ffb27ce84ee6c00c7f3af1576ef9e8e0f7dbc42bb54e2",
   "installer_binary_note": "Single isolated build. Same installer and handoff binaries used in the full and update packages.",
-  "manifest_sha256": "5052596f2de1526ca91f62b37d7c7dce2438f4d0ccf8a03504687a9959764c63",
-  "profile_sha256": "d7a4cffc1257b34fab4246b320139c553697f462e2604ae4f08403b199dfca10",
-  "installer_schema": 21,
+  "manifest_sha256": "e7a49048b2514a94da8c631c9d83e506b8fb891c04d631930f94a45e80d757b7",
+  "profile_sha256": "9eeabd272a7690f7145eac564fc9a563baf967088cc5ec07193725041a83fa76",
+  "installer_schema": 22,
   "config_schema": 1,
   "supported_config_schema": 1,
-  "min_installer_schema": 21,
+  "min_installer_schema": 22,
   "handoff_protocol": 1,
   "runtime": "mono",
   "loader_profile": "mono-5-5.4.23.6",
   "mono_loader": {
     "profile": "mono-5-5.4.23.6",
     "catalog": "tools/setup/loader-files-mono5.json",
-    "catalog_sha256": "67da3709bfd79420f80b892b47cc9a600d4106e043528de8d0afbb1dd38f9d6a",
+    "catalog_sha256": "815f22525c85cda0cb4c936aae5e1a9e5620309c0b93a9715b4c0b059f155963",
     "payload_root": "tools/setup/payload/mono",
     "file_count": 36,
     "old_il2cpp_pins": 227,
-    "old_plugin_pins": 39,
+    "old_plugin_pins": 40,
     "plugin_payload": "payload/LilithBridge.dll",
-    "plugin_sha256": "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334",
+    "plugin_sha256": "3f8c282c83c071dab2f641228b8291a385a343e7cf3af7889367e3577a6ea6ea",
     "companion_count": 9,
     "bcl_overlay_provenance": "Unchanged v0.5.2-beta overlay DLLs. See LICENSE-STATUS.md for unresolved provenance and redistribution questions."
   },
@@ -122,10 +122,10 @@
     "note": "legacy pins retained in loader-files-mono5.json old_il2cpp; not downloaded or installed by the Mono flow"
   },
   "installer_signed": false,
-  "validation_scope": "Build-time identities only. No inherited test receipt.",
+  "validation_scope": "Build identities and isolated checks on the pinned binaries. See CANDIDATE-VALIDATION.md.",
   "original_corpus_license_status": "not_established; non-MIT",
   "mono_loader_license_status": "See LICENSE-STATUS.md and THIRD-PARTY-NOTICES.md. Same components as v0.5.2-beta.",
-  "release_notes_sha256": "f099ebf17b20ffa54fba4e5d970054538a909c55b591e60aa3d2e53a86dbc60e",
-  "candidate_validation_sha256": "4eab8cae571557d750b06e76dfd9767d3bd34f12a514c1efd53d6f5977951292",
-  "compat_doc_sha256": "952419c8c7984f206d385e9a12ead7b28be543b444a7955574b61a70afb997d4"
+  "release_notes_sha256": "bc1d6d6981d35df0abb50d78413d474bf6ff06d1fe0a7b05d83eb3843894316d",
+  "candidate_validation_sha256": "e749e7dd2f7efc99add0d9ad91b63ae6a565f11741ef4adb70667c5cb0ddeb31",
+  "compat_doc_sha256": "69a355744ddaa7a8760e7bc5021cc989e4951881132e3b337b56f064afd0a10b"
 }

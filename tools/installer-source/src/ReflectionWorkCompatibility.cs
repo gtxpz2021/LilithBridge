@@ -77,9 +77,12 @@ namespace LilithSetup
         // policy. Preserve its bytes; only the product can settle a pending pass.
         // This pin is intentionally independent of the build profile.
         internal const string CurrentWorkReader = "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334";
+        // v0.5.4-beta reads the v6 pacing envelope, saved grids and revisit history.
+        internal const string HistoryReader = "3f8c282c83c071dab2f641228b8291a385a343e7cf3af7889367e3577a6ea6ea";
         internal static bool IsCurrentWorkReader(string imageHash)
         {
-            return imageHash == CurrentWorkReader
+            return imageHash == HistoryReader || imageHash == PersistentStateCompatibility.FirstUnion || imageHash == PersistentStateCompatibility.Daily166
+                || imageHash == CurrentWorkReader
                 || imageHash == "5703512a6a89261848e79d31253c39dc9e2b2ba81f2ccc7b1f829e1ad5056491"
                 || imageHash == "3cc476c9cde5f5b8c7cdf108177eed84dcde7d670706842e8c57b0bc61c1170a"
                 || imageHash == "3e71a93de2dcea688fca6fbd8e0ba61067f8106d724f636ad167679a9d0fe5fa";
@@ -188,10 +191,30 @@ namespace LilithSetup
             SetupCore.Require(serial.Count == 2 && Integer(DataJson.Get(serial, "value"))
                 && DataJson.Get(serial, "reader") is string, "LBINSTALL_WORK_STATE_UNKNOWN");
             string reader = (string)serial["reader"];
+            if (reader == "reflection-revisit-history-v1")
+            {
+                SetupCore.Require(imageHash == HistoryReader || imageHash == PersistentStateCompatibility.FirstUnion, "LBINSTALL_NEW_DATA_TARGET_UNVERIFIED");
+                return;
+            }
             SetupCore.Require(reader == "reflection-purpose-journal-v1"
                 || reader == "reflection-purpose-expression-journal-v1"
                 || SupportsRevisitReceipt(imageHash) && (reader == "reflection-explicit-revisit-journal-v1"
                     || reader == "reflection-main-revisit-origin-v1"), "LBINSTALL_RECEIPT_READER_UNSUPPORTED");
+        }
+        // Inspect reader requirements before the v0.5.3 fast path. A pending
+        // pass can hold the only earlier receipt in its recovery target.
+        internal static void CheckReaders(Dictionary<string, object> snapshot, string imageHash)
+        {
+            while (snapshot != null)
+            {
+                object serial = DataJson.Get(snapshot, "ModelRequestSerial");
+                if (serial != null) Serial(serial, imageHash);
+                if (DataJson.Get(snapshot, "EarlierRevisits") != null || DataJson.Get(snapshot, "ReferencedRevisits") != null)
+                    SetupCore.Require(imageHash == HistoryReader || imageHash == PersistentStateCompatibility.FirstUnion, "LBINSTALL_NEW_DATA_TARGET_UNVERIFIED");
+                if (DataJson.Get(snapshot, "Work") == null) return;
+                var work = DataJson.Map(snapshot, "Work", false);
+                snapshot = DataJson.Get(work, "Target") == null ? null : DataJson.Map(work, "Target", false);
+            }
         }
         static void Origin(object value)
         {
@@ -382,11 +405,11 @@ namespace LilithSetup
                     SetupCore.Require(f.Length > 0 && f.Length <= 4194304, "LBINSTALL_WORK_STATE_UNKNOWN");
                     using (var copy = new MemoryStream()) { f.CopyTo(copy); bytes = copy.ToArray(); }
                 }
-                // A reflection journal is not an install dependency for this image.
-                // Unreadable or unfinished contents stay on disk; the product pauses
-                // or closes that one pass after launch. Nothing here is rewritten.
+                var doc = DataJson.Read(new UTF8Encoding(false, true).GetString(bytes));
+                CheckReaders(doc, imageHash);
+                // Settlement and recovery still belong to the product.
                 if (IsCurrentWorkReader(imageHash)) return SetupCore.Hash(bytes);
-                var doc = DataJson.Read(new UTF8Encoding(false, true).GetString(bytes)); Receipt(doc, false, imageHash);
+                Receipt(doc, false, imageHash);
                 object value = DataJson.Get(doc, "Work");
                 if (value != null)
                 {
@@ -398,7 +421,7 @@ namespace LilithSetup
             }
             catch (SetupException e)
             {
-                if (new[] { "LBINSTALL_UNFINISHED_WORK_TARGET_UNVERIFIED", "LBINSTALL_RECEIPT_TARGET_UNVERIFIED",
+                if (new[] { "LBINSTALL_NEW_DATA_TARGET_UNVERIFIED", "LBINSTALL_UNFINISHED_WORK_TARGET_UNVERIFIED", "LBINSTALL_RECEIPT_TARGET_UNVERIFIED",
                     "LBINSTALL_RECEIPT_READER_UNSUPPORTED", "LBINSTALL_PENDING_INTENTS_REQUIRE_REVIEW",
                     "LBINSTALL_IMPORTED_TRANSFERS_REQUIRE_REVIEW" }.Contains(e.Message)) throw;
                 throw new SetupException("LBINSTALL_WORK_STATE_UNKNOWN");

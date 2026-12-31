@@ -147,7 +147,8 @@ internal sealed partial class BridgeController
         return _systemReady
             && !_listening
             && !NativeStateInspector.IsSleeping
-            && (_requestPending || _storyRecallInProgress || _queuedReply != null || _config.ReplyWindowSeconds <= 0
+            && (_requestPending || _storyRecallInProgress || _queuedReply != null || _saveStatus.HasMemoryReceipt
+                || _config.ReplyWindowSeconds <= 0
                 || (_replyWindowUntil > 0f && Time.unscaledTime <= _replyWindowUntil))
             && LilithChoiceDirector.AllowsEnterWhenOptionsShowing(_sessionState.PlayerOptionsShowing, _choiceDirector.IsAiChoiceActive)
             && (_aiSpeechActive
@@ -178,7 +179,7 @@ internal sealed partial class BridgeController
         SubmitPlayerText(text, reviewAuthorized, attachment);
     }
     [Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp]
-    internal void SubmitPlayerText(string text, bool reviewAuthorized = false, PendingChatAttachment? attachment = null, bool skipProfileCapture = false, bool isStageChoiceClick = false)
+    internal void SubmitPlayerText(string text, bool reviewAuthorized = false, PendingChatAttachment? attachment = null, bool isStageChoiceClick = false)
     {
         // Settings UI changes must apply to the very next submission, not a later reload tick.
         _config = ConfigStore.Load();
@@ -307,31 +308,37 @@ internal sealed partial class BridgeController
         ValidPlayerSubmission();
         CancelAiSpeech("input_submit");
         _proactiveRequest=false;_activeProactiveKind="";_pendingProactiveReason=null;
-        if (!skipProfileCapture && !isStageChoiceClick && !gestureOnly)
-            _memory.CaptureProfile(text);
         MemoryTurn? userTurn;
         using (PreparationTiming.Measure("input.archive"))
             userTurn = delivery != null ? _memory.AddDeliveryGesture(text, gestureOnly, delivery) : submittedPage != null
                 ? _memory.AddPageSubmission(text, submittedPage.Position, gestureOnly)
                 : gestureOnly ? _memory.AddAttachmentGesture(text)
                 : _memory.AddPlayerInput(text, isStageChoiceClick ? ChoiceOutcomeKind.Clicked : _lastTurnChoiceKind);
+        _client?.IdleSocket.Submitted(userTurn?.EventId);
         PreparationTiming.Current?.Mark("input.archived");
         _reviewHandoff.Trim(_memory,_config);
-        UserMemoryOperationResult? memoryOutcome = null;
-        if (!isStageChoiceClick && !gestureOnly && TryHandleMemoryCommand(userTurn, out memoryOutcome)) return;
+        if (attachment == null && !isStageChoiceClick && !gestureOnly && TryHandleMemoryCommand(userTurn)) return;
         bool reusedUserTurn = _sessionState.LastUserEventId.Length > 0 && userTurn != null && _sessionState.LastUserEventId == userTurn.EventId;
         _sessionState.LastUserText=text;_sessionState.LastUserEventId=userTurn?.EventId??"";
         if (!reusedUserTurn)
         {
             string cleanInteractionSummary = StructuredInputHygiene.SummarizeForInteractionLog(text);
-            _sessionState.AddSceneEvent(new LilithSceneEvent{EventId=userTurn?.EventId??Guid.NewGuid().ToString("N"),Kind=SceneEventKind.UserInput,Actor="player",Details=cleanInteractionSummary});
+            _sessionState.AddSceneEvent(new LilithSceneEvent
+            {
+                EventId = userTurn?.EventId ?? Guid.NewGuid().ToString("N"),
+                Kind = SceneEventKind.UserInput, Actor = "player", Details = cleanInteractionSummary,
+                FromChoiceClick = isStageChoiceClick
+            });
             if (!isStageChoiceClick && !gestureOnly && !StructuredInputHygiene.IsSyntheticAttachmentPlaceholder(text))
                 _memory.AddInteractionMemory("玩家说："+cleanInteractionSummary,"","user_input");
         }
+        // A resubmitted draft can reuse its old archive timestamp and event id.
+        // Measure this submission at chat.send, independently of telemetry I/O.
+        var submission = _config.InterventionInquiryEnabled ? PlayerSubmission.Start(_memory, userTurn) : null;
         NativeEventLog.Trace("chat.send","mod","player",text);
         SubmitRequest(text, extraContext: extraContext, userEventId: userTurn?.EventId ?? "",
-            memoryOperation: memoryOutcome, reviewAuthorized: reviewAuthorized, attachedImage: attachedImage,
-            skipNaturalMemory: isStageChoiceClick || gestureOnly, submittedPage: submittedPage,
+            reviewAuthorized: reviewAuthorized, attachedImage: attachedImage,
+            submittedPage: submittedPage, submission: submission,
             submittedFile: attachment == null || isStageChoiceClick ? null : attachment.Kind switch
             {
                 ChatAttachmentKind.Delivered => delivery,

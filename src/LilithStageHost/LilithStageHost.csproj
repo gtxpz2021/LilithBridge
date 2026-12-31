@@ -10,7 +10,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>LilithStageHost</AssemblyName>
     <RootNamespace>LilithStageHost</RootNamespace>
-    <Version>0.5.0</Version>
+    <Version>0.5.4</Version>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
     <AllowedReferenceRelatedFileExtensions>.none</AllowedReferenceRelatedFileExtensions>

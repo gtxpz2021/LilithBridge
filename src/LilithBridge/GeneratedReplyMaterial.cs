@@ -43,7 +43,7 @@ internal sealed partial class MemoryStore
         var owners = historyUnits.Where(u => u.IsMessage).Select(u => u.Key).ToHashSet(StringComparer.Ordinal);
         bool searchAnswers = SemanticResultMatches(query, semantic, SemanticDomain.Events)
             && QueriesHistoricalDraftOrAssistantSpeech(query);
-        var available = relevanceActive || searchAnswers
+        var available = relevanceActive
             ? GetQualifiedGeneratedReplies(query, config)
             : GetWindowedGeneratedReplies(query, config, ids,
                 historyUnits.Where(u => u.IsMessage).Select(u => u.RequestId).ToHashSet(StringComparer.Ordinal));
@@ -68,12 +68,30 @@ internal sealed partial class MemoryStore
         }
         else if (searchAnswers)
         {
+            // The recent window retains its group winners. Look up other hits
+            // by exact key, in worker order. For streamed final checkpoints
+            // the latest permitted revision (including the canonical record)
+            // must still win the entire group before we compare versions.
+            Dictionary<string, GeneratedReplySnapshot>? winners = null;
+            GeneratedReplySnapshot? Lookup(string wire)
+            {
+                if (!wire.StartsWith("generated/", StringComparison.Ordinal)) return null;
+                string key = wire["generated/".Length..];
+                if (winners != null) return winners.GetValueOrDefault(key);
+                var source = available.FirstOrDefault(s => s.Key == key);
+                if (source != null) return source;
+                source = GetExactGeneratedReply(key, query, config);
+                if (source?.ReadMetadata.PublicExpression?.FinalProgress == null
+                    && source?.ReadMetadata.FinalPublicCanonical == null) return source;
+                winners = GetQualifiedGeneratedReplies(query, config).ToDictionary(s => s.Key, StringComparer.Ordinal);
+                return winners.GetValueOrDefault(key);
+            }
             int semanticAdded = 0;
             foreach (var candidate in semantic!.Candidates.Where(c => c.Kind == "generated_reply" && c.Score >= 0.48).OrderByDescending(c => c.Score))
             {
-                var source = available.FirstOrDefault(s => "generated/" + s.Key == candidate.EventId
-                    && SemanticTextHash(s.BodyText) == candidate.TextHash && s.VersionFingerprint == candidate.Version);
-                if (source != null)
+                var source = Lookup(candidate.EventId);
+                if (source != null && source.VersionFingerprint == candidate.Version
+                    && SemanticTextHash(source.BodyText) == candidate.TextHash)
                 {
                     explicitSelectedKeys.Add(source.Key);
                     if (selected.All(s => s.Key != source.Key))
@@ -93,8 +111,6 @@ internal sealed partial class MemoryStore
                 && carriedExpressions.Any(c => c.Key == s.Key && c.VersionFingerprint == s.VersionFingerprint
                     && c.Body == s.Body));
         if (selected.Count == 0) return new("", Array.Empty<GeneratedReplySnapshot>(), Array.Empty<RequestSourceBody>());
-        var originals = selected.SelectMany(GeneratedMappedOriginals).DistinctBy(t=>t.EventId).ToArray();
-        var references = new List<RequestSourceBody>();
         var projected = HistoryProjection.BuildForRequest(history, config.ConversationMaxMessages,
             config.HistoryGroupReplies, config.HistoryWindowInMessages);
         static bool IsFullyDisplayedArchive(GeneratedReplySnapshot s)
@@ -149,7 +165,12 @@ internal sealed partial class MemoryStore
                 || recentUserIds.Contains(s.SourceUserId);
         }).ToList();
         if (selected.Count == 0)
-            return new("", Array.Empty<GeneratedReplySnapshot>(), Array.Empty<RequestSourceBody>(), null, originals);
+            return new("", Array.Empty<GeneratedReplySnapshot>(), Array.Empty<RequestSourceBody>());
+        // Only the carriers that survived projection can cover old speech.
+        // In particular, a completed answer belongs to the displayed archive.
+        // Reserving its IDs here would hide it from both recall and the host.
+        var originals = selected.SelectMany(GeneratedMappedOriginals).DistinctBy(t => t.EventId).ToArray();
+        var references = new List<RequestSourceBody>();
         MemoryTurn? current = history.FirstOrDefault(t => t.EventId == currentUserId && t.Role == "user");
         var host = allowHistoryReferences ? DeepSeekClient.SourceEnvelopeBodies(projected.Turns, current,
             currentUserText, true) : Array.Empty<RequestSourceBody>();
@@ -474,7 +495,7 @@ internal sealed partial class BridgeController
     // RawText or provider reasoning to reconstruct unavailable public text.
     private void CaptureReceivedPublicReply(ApiResult? result)
     {
-        if (result == null || result.IsLocalFallback || result.IsMemoryOperation || result.Text.Length == 0
+        if (result == null || result.IsLocalFallback || result.Text.Length == 0
             || result.Response.AttemptId.Length == 0) return;
         try {
             _memory.CaptureGeneratedReply(result);

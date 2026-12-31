@@ -17,7 +17,21 @@ internal sealed partial class BridgeController
         using var stream = typeof(BridgeController).Assembly.GetManifestResourceStream("LilithBridge." + name + ".html");
         if (stream == null) return "";
         using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
+        string text = reader.ReadToEnd();
+        // Compose only our own templates at creation, never rewrite an
+        // existing room file or change an already opened edition.
+        if (name is not ("SunProof" or "TwoBars")) return text;
+        // These static templates contain no multiline literals. Trim only
+        // before any real data is inserted; the 26 frames use 234 kB.
+        string source = EmbeddedPage("Interaction") + "\n" + EmbeddedPage("JointSheet");
+        var page = new System.Text.StringBuilder();
+        using var lines = new StringReader(text.Replace("/*JOINT_SHEET*/", source));
+        while (lines.ReadLine() is { } line)
+        {
+            line = line.Trim();
+            if (line.Length > 0 && !line.StartsWith("//", StringComparison.Ordinal)) page.Append(line).Append('\n');
+        }
+        return page.ToString();
     }
 
     private static readonly Lazy<string> PaperHash = new(() => RequestSourceBody.Hash(EmbeddedPage("SharedAtelier")));

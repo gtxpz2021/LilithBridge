@@ -250,7 +250,7 @@ internal static partial class MemorySemantics
     // A request to leave a subject out of conversation should not send
     // related memories automatically. A refusal to look also closes reads.
     // Neither changes the archive, a standing mention limit or access settings.
-    private const string NegativePrefix = @"(?:^|[，,。！？!?；;\r\n])\s*(?:今天|这次|本轮|现在)?(?:我们|我|你|请)?(?:也|还)?(?:先|暂时)?(?:不用|不要|不许|不准|别|无需|不)(?:现在)?(?:再)?(?:去)?";
+    private const string NegativePrefix = @"(?:^|[，,。！？!?；;\r\n])\s*(?:今天|这(?:一)?(?:次|轮|回)|本轮|现在)?(?:请)?(?:我们|我|你)?(?:也|还)?(?:先|暂时)?(?:不用|不要|不许|不准|别|无需|不必|不)(?:现在)?(?:再)?(?:去)?";
     private const string NegativeEnd = @"(?:了|吧)?(?=[，,。！？!?；;\s]|$)";
 
     internal static bool SkipAutomaticRecall(string? query)
@@ -263,7 +263,9 @@ internal static partial class MemorySemantics
     public static bool DeclinesArchiveRecall(string? query) => DeclinesRead(MaskRecallQuotes(query ?? ""));
 
     private static bool DeclinesRead(string value) => Regex.IsMatch(value, NegativePrefix
-        + @"(?:翻|查|找|看|读|检索|回顾|回看|偷看)(?:阅|看|找)?(?:以前的|过去的|之前的|上次的|旧|历史)?(?:聊天|对话)?(?:记录|纪录|档案|对话|聊天|旧账|旧事|历史消息)" + NegativeEnd);
+        + @"(?:查|查阅|(?:翻|查|找|看|读|检索|回顾|回看|偷看)(?:阅|看|找)?"
+        + @"(?:(?:我[和跟]你|你[和跟]我|你我|我们|咱们|我|你)的?)?"
+        + @"(?:以前的|过去的|之前的|上次的|旧的?|历史)?(?:聊天|对话)?(?:记录|纪录|档案?|对话|聊天|旧账|旧事|历史(?:消息)?))" + NegativeEnd);
 
     internal static string MaskRecallQuotes(string text) => Regex.Replace(text,
         "“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|《[^》]*》|\\\"[^\\\"]*\\\"|'[^']*'", m => new string(' ',m.Length));
@@ -278,7 +280,7 @@ internal static partial class MemorySemantics
     public static bool ContainsRecallIdentifier(string text, string term) => Regex.IsMatch(text,
         @"(?<![A-Za-z0-9_-])" + Regex.Escape(term) + @"(?![A-Za-z0-9_-])");
 
-    private static string CleanRecallSubject(string text)
+    internal static string CleanRecallSubject(string text)
     {
         string value = text.Trim();
         value = Regex.Replace(value, @"^(?:莉莉丝[，,\s]*)?(?:(?:我|你)(?:" + RecallPast + @")(?:" + RecallSpeechVerb + @")?(?:关于|对)?|(?:还记得|记得|请回忆|回忆)(?:" + RecallPast + @")?|(?:" + RecallPast + @")(?:说反后|我对|我|你|对)?(?:关于)?|关于|对)", "").Trim();

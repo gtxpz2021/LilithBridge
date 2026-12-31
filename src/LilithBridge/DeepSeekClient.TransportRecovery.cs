@@ -33,6 +33,14 @@ internal sealed partial class DeepSeekClient
             return RejectCompletion(envelope,"authorization_revoked",RequestSendPermissions.Notice(denied.Reason));
         if(config.SendPermission==null&&!_injectedTransport)
             return RejectCompletion(envelope,"authorization_revoked","请求没有当前有效的发送授权");
+        if (envelope.PlanTurn is { } turn)
+        {
+            // A changed account, owner or provider must not accidentally
+            // take the non-plan arm below during a native continuation.
+            try { turn.Check(envelope); }
+            catch (OpenAIProtocolException e) { return RejectCompletion(envelope, e.Code, e.Message); }
+            catch (SemanticMaterialException e) { return RejectCompletion(envelope, e.Outcome, "本轮来话已变更，未继续发送。"); }
+        }
         // Replaced for each actual main payload, including native tool rounds;
         // remains attached to the response source-use checks.
         if(kind=="main")
@@ -93,11 +101,32 @@ internal sealed partial class DeepSeekClient
                     return null;
                 }
             }
-            try { json = OpenAIProtocol.BuildRequest(config, json, kind); if(config.UsesChatGPT)json=ChatGPTProtocol.Adapt(json); }
+            try
+            {
+                json = OpenAIProtocol.BuildRequest(config, json, kind);
+                // Select the wire before ALL final byte checks, history charges,
+                // manifest capture and dispatch. Never project a cached old body.
+                if (config.UsesChatGPT) json = ChatGPTProtocol.AdaptTurn(json, envelope.PlanTurn, envelope.Response);
+                if (envelope.Response.WebSocket != null) envelope.PlanTurn!.BindInput(envelope);
+                if (kind == "main" && envelope.ChooseExchangeHint is {} choose)
+                {
+                    envelope.ChooseExchangeHint = null;
+                    json = choose(json);
+                }
+            }
+            catch (OpenAIProtocolException e) { return RejectCompletion(envelope, e.Code, e.Message); }
             catch (Exception) { return RejectCompletion(envelope, "openai_configuration", "OpenAI 模型或思考强度配置无效"); }
             url = OpenAISettings.ResponsesUrl;
         }
         long finalWireBytes=System.Text.Encoding.UTF8.GetByteCount(json);
+        // Ordinary first API-key send only. Keep this synchronous preflight
+        // separate from dispatch. A mutation, a retry or a different provider
+        // must re-enter the full attempt gate as well.
+        long? synchronousPreflight = kind=="main" && purpose=="dialogue"
+            && config.IsOpenAI && !config.UsesChatGPT && !config.IsLocal && envelope.Response.WebSocket==null
+            && envelope.DialogueRequest is { HttpAttempts:0, HasReviewSupply:false, HasChatHistorySupply:false, ReviewBudget:null }
+            && envelope.SharedSupply==null && envelope.SharedDispatch==null
+            ? SourcePermissionScope.MutationGeneration : null;
         string sourceRejection=!envelope.SelectionCurrent()?"selection_changed":!envelope.RequestSourcesPermitted()?"recall_source_changed":"";
         if(sourceRejection.Length>0)
         {
@@ -146,8 +175,9 @@ internal sealed partial class DeepSeekClient
         {
             string? text = await SendCompletionAttemptAsync(config, model, json, kind, purpose,
                 envelope, cancellationToken, linked.Token, url, apiKey, seconds,
-                runtimeBlocks, history, historyProjection,reviewSources,outboundObservation).ConfigureAwait(false);
+                runtimeBlocks, history, historyProjection,reviewSources,outboundObservation,synchronousPreflight).ConfigureAwait(false);
             if(kind=="main")owner?.SemanticMaterial?.ObserveHttp(envelope.Response.AttemptId,envelope.Response.Outcome);
+            if (kind == "main" && IsB1Dialogue(purpose)) owner?.ObserveRecentReflections(envelope.Response.Outcome, json);
             cancellationToken.ThrowIfCancellationRequested();
             if(text!=null&&config.SendPermission is {Allowed:false} revoked)
                 return RejectCompletion(envelope,"authorization_revoked",RequestSendPermissions.Notice(revoked.Reason));
@@ -194,6 +224,7 @@ internal sealed partial class DeepSeekClient
                 envelope, cancellationToken, linked.Token, url, apiKey, seconds,
                 runtimeBlocks, history, historyProjection,reviewSources,retryObservation).ConfigureAwait(false);
             if(kind=="main")owner?.SemanticMaterial?.ObserveHttp(envelope.Response.AttemptId,envelope.Response.Outcome);
+            if (kind == "main" && IsB1Dialogue(purpose)) owner?.ObserveRecentReflections(envelope.Response.Outcome, json);
             return retried;
         }
         catch (OperationCanceledException)

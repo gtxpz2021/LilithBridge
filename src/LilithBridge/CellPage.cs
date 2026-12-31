@@ -43,6 +43,25 @@ internal sealed partial class CellSession
             return finish > start && finish-start <= 4800 ? body.Substring(start,finish-start).TrimEnd() : null;
         }
         string? setup = null, rules = null, guide = null;
+        if (body.Contains("function jointSheet(o)") && Part("refresh=jointSheet({", "})();") is { } music
+            && body.Contains("cells:notes,cols:16,rows:8"))
+            return new {
+                status="read", id=key, characters=body.Length, source=music,
+                guide="两人合写一份谱。16 列，每列半拍，8 行 C5 至 C4。同列可叠音。jointSheet 管接笔和回看。音高、节拍、开头都可以改。",
+                use="用 run 把 id 放进 inputs，return files[0].text 就能照样取出。也能先改。as_page 私存，没打开。"
+            };
+        if (body.Contains("<script id=\"sun-film\" type=\"application/json\">") &&
+            Part("const moves=[", "function tell(") is { } brushes)
+        {
+            return new {
+                status = "read", id = key, characters = body.Length,
+                guide = "晒印的试片。每格可停在 A 或 B 的某一秒。"
+                    + (body.Contains("function jointSheet(o)") ? "共玩可自己列坐标改整张纸。下列是同桌局部笔法。":"递笔只作用于最后一笔。")
+                    + "页内保存的是推算的颜色，没带原纸、隐藏剂量或画过的笔迹。",
+                source = brushes,
+                use = "run 把 id 放进 inputs。const film=JSON.parse(files[0].text.split('<script id=\"sun-film\" type=\"application/json\">')[1].split('</script>')[0]); 每一张 film.frames[i] 有 s 秒、a 和 b 两串 120×75 个 0～9。可逐格计算或另画。"
+            };
+        }
         if (Part("const SETS=[", "const ST=") is { } stops &&
             Part("const OTHER_WINDOWS=[","const ticket=") is { } windows)
         {
@@ -190,7 +209,10 @@ internal sealed partial class CellSession
         // verified program kept with this edition can travel with the copy.
         bool draft = _owner.HasHeldEdition(id);
         var chosen = draft ? null : _runs.TryGetValue(id, out var local) ? local : FromShelf(id);
-        string? body = draft ? _owner.BindCraftEdition(id)?.Read()?.Text : chosen?.Result.Body;
+        // Only the rendered colour samples travel with this edition. No
+        // executable cut-out, material state, visitor metadata or file paths.
+        string? body = _films.TryGetValue(id,out var film) ? (CanUseFilm(film) ? film.Page() : null)
+            : draft ? _owner.BindCraftEdition(id)?.Read()?.Text : chosen?.Result.Body;
         if (body == null || PageKind(chosen?.Result.Kind ?? "text", body) is not {} ext)
             return Fail("page_unavailable");
         if (System.Text.Encoding.UTF8.GetByteCount(body) > LilithRoomSandbox.MaxFileBytes) return Fail("page_exceeds_256KiB");

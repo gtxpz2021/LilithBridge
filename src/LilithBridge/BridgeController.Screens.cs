@@ -41,6 +41,7 @@ internal sealed partial class BridgeController
         _reviewHandoff.BeginWorkReferenceTurn(owner);
         AttachEmbodiedVerbs(owner, allowAmbush: true);
         _activeDialogue = owner;
+        PreparePendingNotes(owner);
         BeginTemporaryWork(owner, config);
         _memory.BeginReflectionDelivery(userEventId, owner.Id);
         return owner;
@@ -101,6 +102,7 @@ internal sealed partial class BridgeController
         bool wasActiveOrUnfinished = _activeDialogue != null && (_requestPending || _queuedReply != null
             || _aiSpeechActive || NativeBubblePresenter.HasPendingReply
             || _reviewHandoff.HasRunning || !(_activeDialogue.DeliveryCompleted || _activeDialogue.SettledWithoutReply));
+        if (!preserveReview || wasActiveOrUnfinished) _client?.IdleSocket.Reset();
         if(!preserveReview)_reviewHandoff.Stop();
         _activeDialogue?.PreparationTrace?.Finish("cancelled");
         CloseActiveTrialSessionBestEffort("dialogue_cancelled_" + reason);

@@ -42,6 +42,11 @@ internal sealed partial class MemoryStore
             var raw = GetExperienceValidationTurns();
             var artifacts = raw.Concat(_autonomous).Concat(_reflectionNotes).Concat(_reflectionLessons)
                 .Concat(_relationshipReadings).Concat(_dreams).Concat(_summaries).Concat(_profile).ToList();
+            // Topic boundaries apply to speech, including words straddling
+            // display fragments. Read the unscoped owners only to deny.
+            // Never match invented text across missing parts of a reply.
+            var splitReplies = GetExperienceLogicalCatalog(scoped: false).Units
+                .Where(u => u.IsMessage && u.SourceSpans.Count > 1).ToArray();
             var rules = new List<MentionRule>();
             foreach (MemoryTurn boundary in boundaries)
             {
@@ -49,6 +54,9 @@ internal sealed partial class MemoryStore
                 foreach (MemoryTurn t in artifacts.Where(t => MentionsTopic(t.Text, boundary.Text)
                              || MentionsTopic(t.Evidence, boundary.Text)))
                     if (t.EventId.Length > 0) ids.Add(t.EventId);
+                foreach (var reply in splitReplies)
+                    if (reply.Runs.Any(run => MentionsTopic(run.Text, boundary.Text)))
+                        foreach (var span in reply.SourceSpans) ids.Add(span.EventId);
                 bool changed;
                 do
                 {
@@ -56,7 +64,7 @@ internal sealed partial class MemoryStore
                     foreach (MemoryTurn t in artifacts.Where(t => ReferencesMentionSources(t, ids)))
                         if (t.EventId.Length > 0) changed |= ids.Add(t.EventId);
                 } while (changed);
-                rules.Add(new(boundary.Text, ids, playerDirected && ExplicitTopicQuestion(userText, boundary.Text)));
+                rules.Add(new(boundary.Text, ids, playerDirected && ExplicitTopicRequest(userText, boundary.Text)));
             }
             _mentionReadPolicy.Value = new(rules, playerDirected, Clean(userText));
         }
@@ -73,12 +81,15 @@ internal sealed partial class MemoryStore
     private static bool MentionsTopic(string? text, string topic) =>
         NormalizeForCommandMatch(text ?? "").Contains(NormalizeForCommandMatch(topic), StringComparison.OrdinalIgnoreCase);
 
-    private static bool ExplicitTopicQuestion(string? text, string topic)
+    // A question mark or a quotation cannot grant access. Only a direct
+    // request for this exact topic can open it within the current turn.
+    private bool ExplicitTopicRequest(string? text, string topic)
     {
-        string query = Clean(text);
-        if (!MentionsTopic(query, topic) || Regex.IsMatch(query, @"(?:别|不要|不用|不想|先不).{0,8}(?:提|聊|谈|说)"))
-            return false;
-        return Regex.IsMatch(query, @"[？?]|(?:吗|么)[。！!]*$|怎么|怎样|如何|哪里|哪儿|什么|还记得|回顾|讲讲|说说|告诉我|聊聊");
+        if (text == null || !SingleLine(text)) return false;
+        string query = text.Trim();
+        return (query == "本次回顾：" + topic || query == "本次回顾:" + topic)
+            && _history.LastOrDefault(t => t.Role == "user") is { } input
+            && IsManagementInput(input) && input.SessionId == _sessionId && input.Text.Trim() == query;
     }
 
     // Repeated for every artifact on each pass of the native/mention closure.
@@ -112,9 +123,7 @@ internal sealed partial class MemoryStore
     internal IReadOnlyList<MemoryTurn> FilterMentionSupply(IEnumerable<MemoryTurn> turns) =>
         turns.Where(t => IsMentionAllowed(t) && IsNativeSupplyAllowed(t)).ToList();
 
-    // The user explicitly named this stored topic; its recorded identities can
-    // bridge a short natural question that the general lexical gate misses.
-    // This is not fuzzy topic resolution and does not lower the general gate.
+    // A scoped, explicit read keeps the topic restricted in other turns.
     private bool IsExplicitMentionRecall(MemoryTurn turn) => IsMentionAllowed(turn)
         && (_mentionReadPolicy.Value?.Rules.Any(rule => rule.RecallAllowed
             && ReferencesMentionSources(turn, rule.Sources)) ?? false);
@@ -139,43 +148,21 @@ internal sealed partial class MemoryStore
         if (context.Length > 0) builder.AppendLine(context);
     }
 
-    private static UserMemoryCommand? ParseMentionBoundaryCommand(string command)
-    {
-        // Bounded natural forms with an explicit topic. A bare "那件事/先不聊"
-        // never binds a hidden last topic or becomes a permanent preference.
-        const string limit = @"(?:别|不要|不用)(?:再)?(?:主动)?(?:提及|提起|提)";
-        const string reopen = @"(?:可以|允许)(?:再)?主动(?:提及|提起|提)";
-        const string tail = @"(?:了)?(?:[，,；;]\s*(?:我|等我)(?:明确)?(?:问起来|问起|追问|问)(?:时|的时候)?再(?:说|聊|提))?[。！!]*$";
-        Match about = Regex.Match(command, @"^(?:请)?关于(?<topic>.+?)[，,：:]\s*(?:以后)?(?<verb>" + limit + "|" + reopen + @")(?:了)?" + tail);
-        Match direct = Regex.Match(command, @"^(?:请)?(?:以后)?(?<verb>" + limit + "|" + reopen + @")(?<topic>.+?)" + tail);
-        Match suffix = Regex.Match(command, @"^(?:请)?(?<topic>.+?)[，,]?\s*(?:以后)?(?<verb>" + limit + "|" + reopen + @")(?:了)?" + tail);
-        Match match = about.Success ? about : direct.Success ? direct : suffix;
-        if (!match.Success) return null;
-        string verb = match.Groups["verb"].Value;
-        // Preserve shipped withdrawal semantics for plain "别提X". New meaning
-        // is explicit "主动", "不用再提", or a stated retrospective exception.
-        if (!verb.Contains("主动") && !verb.Contains("不用") && !Regex.IsMatch(command, @"(?:我|等我).{0,8}问")) return null;
-        string topic = TrimQuoted(match.Groups["topic"].Value);
-        topic = Regex.Replace(topic, @"(?:的事|那件事|这件事|的事情)$", "").Trim();
-        bool allow = Regex.IsMatch(verb, @"^(?:可以|允许)");
-        return new(allow ? "mention_allow" : "mention_limit", topic, "", Natural: true);
-    }
-
     private UserMemoryOperationResult ApplyMentionBoundary(MemoryTurn input, UserMemoryCommand parsed)
     {
         lock (_experienceLock)
         {
             UserMemoryCommand? verified = ParseUserMemoryCommand(input.Text);
             if (verified != parsed || parsed.Kind is not ("mention_limit" or "mention_allow"))
-                return new(false, "not_explicit", "我还不能确定你想调整哪个话题。");
+                return new(false, "not_explicit", "无法确定话题，未改动。");
             string topic = parsed.Target;
             if (NormalizeForCommandMatch(topic).Length < 2 || topic.Length > 80
                 || Regex.IsMatch(topic, @"^(?:那件事|这件事|这|那|全部|所有|它|他们|那个|这个|了)$"))
                 return new(false, "target_required", "还没有改变提及偏好。请说明是哪个人、事或话题。");
             if (!_longTermEnabled || !VerifyUserEvidence(input.EventId, input.Text))
-                return new(false, "source_unavailable", "这次没能可靠保存你的要求，提及偏好还没有改变。");
+                return new(false, "source_unavailable", "操作来源未保存，提及偏好未改动。");
             MemoryTurn? previous = _autonomous.LastOrDefault(t => t.Kind == MentionBoundaryKind
-                && IsActiveLifecycle(t) && NormalizeForCommandMatch(t.Text) == NormalizeForCommandMatch(topic));
+                && IsActiveLifecycle(t) && string.Equals(t.Text, topic, StringComparison.Ordinal));
             if (parsed.Kind == "mention_allow" && previous == null)
                 return new(false, "target_not_found", "没有找到这个话题的提及限制，还没有改动。");
             var backup = _autonomous.Select(t => t.Copy()).ToList();
@@ -206,8 +193,8 @@ internal sealed partial class MemoryStore
                 return new(false, "persistence_failed", "这次没有保存成功，提及偏好还没有改变。");
             }
             return new(true, "applied", parsed.Kind == "mention_limit"
-                ? "好，关于「" + topic + "」我会留着这些经历，不主动提起；你问起来时，我们仍可以回顾。"
-                : "好，关于「" + topic + "」以后可以自然提起了，原来的经历仍然保留。",
+                ? "已限制主动提及。单次回顾可输入「本次回顾：主题」。"
+                : "已解除该话题的主动提及限制。",
                 boundary.RecallId, boundary.Revision, Match: "explicit_topic", Candidates: 1);
         }
     }

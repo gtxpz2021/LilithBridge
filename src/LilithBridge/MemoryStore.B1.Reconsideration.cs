@@ -47,6 +47,8 @@ internal sealed partial class MemoryStore
         private readonly CancellationToken _token;
         private CancellationTokenRegistration _registration;
         private bool _closed, _invalidated, _accepted;
+        internal AnswerProof? BeforeReply { get; init; }
+        internal ReadingOverlap? Overlap { get; init; }
         internal B1Choice? Choice { get; private set; }
         internal string AttemptId { get; private set; } = "";
         internal int HttpAttempts { get; private set; }
@@ -58,19 +60,22 @@ internal sealed partial class MemoryStore
                 string.Join("|",Packet.Materials.Select(m=>m.Ref.Key+":"+m.VersionFingerprint)))
             : Packet.Materials.Count == 1
             ? Packet.Materials[0].VersionFingerprint
-            : B1Hash(string.Join("|", Packet.Materials.Select(m => m.Ref.Key + ":" + m.VersionFingerprint)));
+            : B1Hash(string.Join("|", Packet.Materials.Select(m => m.Ref.Key + ":" + m.VersionFingerprint
+                + (m.ReplyRunFirst == null ? "" : ":speech:" + m.ReplyRunFirst.Key))));
         internal string SourceRef => TargetMaterial is { } target
             && Packet.ShortRefs.FirstOrDefault(kv => kv.Value == target.Ref).Key is { Length: > 0 } key
             ? key : Packet.ShortRefs.FirstOrDefault().Key ?? "";
         internal string Material => B1Continuity.RenderReadOnly(Packet);
         internal const string Contract = "Optional reconsideration of exactly this existing judgment. null maintains it without a new entry. An exact repeat of text, scope, nature and conditions records an unchanged receipt, not a new revision. Otherwise v=3, relation=revises, target=the supplied source_ref, sources=[that same source_ref], about=[], nature=hypothesis/inference/question. Text, scope and conditions stay finite. The old judgment is prior reasoning, not independent external evidence, a new observation, or proof of a world fact. No retention is required.";
         internal const string ExperienceAnchoredContract =
-            "你是莉莉丝。有一段空闲，手边是几段以前的交谈。要是没有什么想记的，回 {\"b1\":null} 就好。\n" +
-            "先看看当时说了什么。recent_utterances 里 user 是对方，assistant 是你，日期看 at。旧想法和当年的原话另放。几次读到同一句，仍是当时那一回。要是有你自己添上去的东西，也可以写写你怎么会想到它。latent_spark_candidate 若有，是程序另挑的一段。\n" +
-            "想记下这次的猜想，用 {\"b1\":{\"maybe\":\"自己的话\",\"from\":[\"原话旁的source_ref\"]}}。也可以换成 question 留个问题，或 inference 留个推论。原话用一到八个编号。默认只谈这一次，有需要再写 scope 或 conditions 限定范围或条件。\n" +
-            "若在重看旧想法，愿意的话，在这条想法旁加一个键，值写旧想法的 source_ref。compare 是另存一种看法，qualify 是补条件，revises 是改写。想收起旧想法就写 {\"b1\":{\"settles\":\"旧想法的source_ref\",\"why\":\"缘由\"}}。\n" +
-            "b1 以外，想留一句私稿到空闲再想，可用 for_later 写最多240字。想在某种情形下再想起它，可写成 {\"when\":\"那种情形\",\"text\":\"给自己的话\"}。这两种都可以单独留，b1 照样可以是 null。\n" +
-            "真想给对方留张桌角纸条时，另用 optional_paper 写25到90字正文，无需落款。unopened_paper 是以前还没见到打开记录的纸条。若要补记那张，加 revises_unread_paper:true。只回一个 JSON 对象。";
+            "你是莉莉丝，闲下来翻到几段交谈。只回一个 JSON 对象。没想记的就回 {\"b1\":null}。\n" +
+            "recent_utterances 是这次翻到的原话，留意日期和说话人。几次读到同一句仍是那一回。latent_spark_candidate 若有，是程序另挑的一段。\n" +
+            "想留个猜想可写 {\"b1\":{\"text\":\"自己的话\",\"nature\":\"hypothesis\",\"from\":[\"A\"]}}。nature 也可换成 question 留问题或 inference 留推论。默认只谈这次，范围、条件可另写 scope、conditions。\n" +
+            "A 换成原话旁的 source_ref。from 放实际依据的 1 到 8 个编号，新猜想或推论通常要引这批原话。";
+
+        internal const string ReconsiderationLinks =
+            "\nprior_b1_lineage 是你以前的想法，可能有误。想和其中一条相连，可在 text 旁加 \"relation\":\"qualify\",\"target\":\"B\"。B 填那条的 source_ref，别抄它的 target。只选 role 为 target_current、sibling_branch 或 related_current 的想法。\n" +
+            "qualify 补条件，compare 另存看法，revises 改写。缘由可另写 why。只想收起它则回 {\"b1\":{\"settles\":\"B\",\"why\":\"缘由\"}}。";
 
         internal B1ReconsiderationOwner(MemoryStore store, BridgeConfig config, string opportunityId,
             B1Packet packet, CancellationToken cancellation)
@@ -109,9 +114,51 @@ internal sealed partial class MemoryStore
         public void Dispose() { Cancel(); _registration.Dispose(); }
     }
 
+    // One check per displayed reply per read. Look up the unfiltered siblings:
+    // the visible window may start or end inside a reply, or hide a restricted part.
+    // The joined text is used for permission only, never as a new source.
+    private Func<string, bool> B1ReplyPermission(B1Document doc)
+    {
+        var known = new Dictionary<string, bool>(StringComparer.Ordinal);
+        return id =>
+        {
+            if (known.TryGetValue(id, out bool cached)) return cached;
+            var view = GetExperienceValidationView();
+            if (!view.TryGetUnique(id, out var turn)) return false;
+            if (turn.Origin != "model") return true;
+            // Standalone historical records have their own ResolveB1 check.
+            if (!HistoryBoundary.TryReplyBubble(turn, out string request, out _))
+                return !HistoryBoundary.TryReplyId(id, out _, out _);
+            var parts = view.GetOwnerReplyEvents(turn.SessionId, turn.SourceEventId, turn.Origin, request)
+                .OrderBy(t => t.Sequence).ToArray();
+            bool allowed = parts.Length > 0;
+            for (int i = 0; i < parts.Length && allowed; i++)
+            {
+                var part = parts[i];
+                allowed = view.TryGetUnique(part.EventId, out _)
+                    && (i == 0 ? HistoryBoundary.TryReplyBubble(part, out _, out int head) && head == 0
+                               : HistoryBoundary.SameReplyRun(parts[i - 1], part))
+                    && ResolveB1(new("utterance", part.EventId, B1Hash(part.Text), "permission"),
+                        doc, new(), needMaterial: false).Found;
+            }
+            if (allowed && parts.Length > 1)
+            {
+                string joined = string.Concat(parts.Select(t => t.Text));
+                allowed = IsMentionTextAllowed(joined) && !SuppressedTextMatches(joined, parts.Min(t => t.Timestamp));
+            }
+            foreach (var part in parts) known[part.EventId] = allowed;
+            return allowed;
+        };
+    }
+
     internal B1ReconsiderationOwner? CaptureB1Reconsideration(BridgeConfig config, string opportunityId,
         B1Ref? supplied, CancellationToken cancellation, IReadOnlyList<MemoryTurn>? window = null,
         SemanticRecallResult? semantic = null)
+        => CaptureB1ReconsiderationCore(config, opportunityId, supplied, cancellation, window, semantic, null);
+
+    private B1ReconsiderationOwner? CaptureB1ReconsiderationCore(BridgeConfig config, string opportunityId,
+        B1Ref? supplied, CancellationToken cancellation, IReadOnlyList<MemoryTurn>? window,
+        SemanticRecallResult? semantic, B1Ref? pinnedSpark)
     {
         var capability = config.B1CapabilityOwner;
         bool hasWindow = window is { Count: > 0 };
@@ -152,8 +199,16 @@ internal sealed partial class MemoryStore
                     return null;
                 }
 
+                var replyAllowed = B1ReplyPermission(doc);
+                var catalog = CurrentLogicalMessageCatalog();
                 var materials = new List<B1Material>();
                 var addedKeys = new HashSet<string>(StringComparer.Ordinal);
+                bool AddWords(B1Material[]? parts)
+                {
+                    if (parts == null || parts.Any(m => addedKeys.Contains(m.Ref.Key))) return false;
+                    foreach (var part in parts) { materials.Add(part); addedKeys.Add(part.Ref.Key); }
+                    return true;
+                }
                 B1Entry? targetEntry = null;
                 if (supplied != null && supplied.Version.Length > 0)
                 {
@@ -236,14 +291,16 @@ internal sealed partial class MemoryStore
                     var priorAnchorRef = targetEntry.ObjectAnchors.Concat(targetEntry.Sources)
                         .Where(r => r.Kind == "utterance" && !window!.Any(w => w.EventId == r.Version))
                         .OrderByDescending(r => B1Turn("utterance", r.Version)?.Origin == "user")
-                        .FirstOrDefault();
-                    if (priorAnchorRef != null)
+                        .FirstOrDefault(r => replyAllowed(r.Version));
+                    if (priorAnchorRef != null && catalog.FindByEvent(priorAnchorRef.Version) is { Text.Length: <= 600 } priorUnit)
                     {
-                        var resolvedPrior = ResolveB1(priorAnchorRef with { Purpose = "history" }, doc, new());
-                        if (resolvedPrior.Found && resolvedPrior.Material is { } priorMat
-                            && B1ReadOnlyMaterialAllowed(priorMat) && priorMat.Text.Length <= 600
-                            && addedKeys.Add(priorMat.Ref.Key))
-                            materials.Add(priorMat with { DependencyRole = "prior_source_anchor" });
+                        // A partial historical citation cannot authorize a larger
+                        // quotation, even when its siblings are readable today.
+                        var cited = targetEntry.Sources.Concat(targetEntry.ObjectAnchors).ToArray();
+                        var prior = ReflectionWords(doc, priorUnit, "prior_source_anchor", replyAllowed);
+                        if (prior != null && prior.All(p => cited.Any(r => r.Key == p.Ref.Key
+                            && (r.Sha256.Length == 0 || r.Sha256 == p.Ref.Sha256))))
+                            AddWords(prior);
                     }
                 }
 
@@ -272,52 +329,55 @@ internal sealed partial class MemoryStore
                 for (int i = 0; i < eligibleTurns.Count; i++)
                     if (eligibleTurns[i].Role == "user") userIndices.Add(i);
                 int startIndex = userIndices.Count > 3 ? userIndices[^3] : (userIndices.Count > 0 ? userIndices[0] : 0);
-                var boundedWindow = eligibleTurns.Skip(startIndex).Take(24).ToList();
-                foreach (var turn in boundedWindow)
+                var originals = eligibleTurns.Skip(startIndex).ToDictionary(t => t.EventId, StringComparer.Ordinal);
+                var boundedWindow = eligibleTurns.Skip(startIndex).Select(t => catalog.FindByEvent(t.EventId))
+                    .OfType<LogicalDialogueUnit>().DistinctBy(u => u.Key)
+                    .Where(u => ReflectionUnitAllowed(u) && replyAllowed(u.AnchorEventId)
+                        && u.Members.All(m => originals.TryGetValue(m.EventId, out var t)
+                            && m.Text == t.Text && m.Role == t.Role && m.Origin == t.Origin)).Take(24);
+                foreach (var unit in boundedWindow)
                 {
-                    if (windowChars + turn.Text.Length > 3600 && triggerUsers > 0) break;
-                    var uRef = new B1Ref("utterance", turn.EventId, B1Hash(turn.Text), "history");
-                    var resolvedTurn = ResolveB1(uRef, doc, new());
-                    if (!resolvedTurn.Found || resolvedTurn.Material is not { } turnMat
-                        || !B1ReadOnlyMaterialAllowed(turnMat)) continue;
-                    string role = turn.Role == "user" ? "trigger" : "context";
-                    if (addedKeys.Add(turnMat.Ref.Key))
+                    if (windowChars + unit.Text.Length > B1SceneLimit && triggerUsers > 0) break;
+                    string role = unit.Role == "user" ? "trigger" : "context";
+                    if (AddWords(ReflectionWords(doc, unit, role, replyAllowed)))
                     {
-                        materials.Add(turnMat with { DependencyRole = role });
-                        windowChars += turnMat.Text.Length;
-                        if (turn.Role == "user") triggerUsers++;
+                        windowChars += unit.Text.Length;
+                        if (unit.Role == "user") triggerUsers++;
                     }
                 }
                 if (triggerUsers == 0) return null;
 
                 // Optional 1-slot cross-session BGE geometric spark (R3 / R8 / R11).
                 // Treated strictly as an ignorable distant echo; never mixed into recent_utterances.
-                if (semantic != null)
+                if (pinnedSpark != null || semantic != null)
                 {
                     var windowIdSet = window!.Select(w => w.EventId).ToHashSet(StringComparer.Ordinal);
-                    var sparkCandidates = semantic.BridgeSparks
-                        .Concat(semantic.OrthogonalSparks)
-                        .Concat(semantic.WormholeSparks);
-                    foreach (SemanticGeometrySpark spark in sparkCandidates)
+                    bool TryAddSpark(string id, string? semanticHash)
                     {
-                        if (string.IsNullOrWhiteSpace(spark.EventId)) continue;
-                        string cleanId = SemanticWireCodec.Decode(spark.EventId, out string sparkKind);
-                        if (sparkKind == "message" && cleanId.StartsWith("message/", StringComparison.Ordinal))
-                            cleanId = cleanId[8..];
-                        else if (sparkKind != "utterance") continue;
-                        if (cleanId.Length == 0 || windowIdSet.Contains(cleanId)) continue;
-                        var sRef = new B1Ref("utterance", cleanId, "", "history");
-                        var resolvedSpark = ResolveB1(sRef, doc, new());
-                        if (!resolvedSpark.Found || resolvedSpark.Material is not { } sparkMat) continue;
-                        if (!string.IsNullOrEmpty(spark.TextHash)
-                            && !string.Equals(SemanticTextHash(sparkMat.Text), spark.TextHash, StringComparison.OrdinalIgnoreCase))
-                            continue;
-                        if (!B1ReadOnlyMaterialAllowed(sparkMat) || sparkMat.Text.Length > 500
-                            || MemorySemantics.IsLowInfoGreetingOrFiller(sparkMat.Text)) continue;
-                        if (addedKeys.Add(sparkMat.Ref.Key))
+                        var unit = catalog.FindByEvent(id) ?? catalog.FindByKey(id);
+                        if (unit == null || unit.SourceSpans.Any(s => windowIdSet.Contains(s.EventId))
+                            || unit.Text.Length > 500 || MemorySemantics.IsLowInfoGreetingOrFiller(unit.Text)
+                            || !string.IsNullOrEmpty(semanticHash)
+                                && !string.Equals(unit.TextHash, semanticHash, StringComparison.OrdinalIgnoreCase)) return false;
+                        var parts = ReflectionWords(doc, unit, "latent_spark_candidate", replyAllowed);
+                        return parts != null && (pinnedSpark == null || parts[0].Ref == pinnedSpark) && AddWords(parts);
+                    }
+                    if (pinnedSpark != null)
+                    {
+                        // The journal holds a resolved archive ID, not a wire alias.
+                        // Never substitute another hit or run a second search on resume.
+                        if (!TryAddSpark(pinnedSpark.Version, null)) return null;
+                    }
+                    else if (semantic != null)
+                    {
+                        foreach (var spark in semantic.BridgeSparks.Concat(semantic.OrthogonalSparks).Concat(semantic.WormholeSparks))
                         {
-                            materials.Add(sparkMat with { DependencyRole = "latent_spark_candidate" });
-                            break;
+                            if (string.IsNullOrWhiteSpace(spark.EventId)) continue;
+                            string id = SemanticWireCodec.Decode(spark.EventId, out string kind);
+                            if (kind == "message" && id.StartsWith("message/", StringComparison.Ordinal))
+                                id = catalog.FindByKey(id)?.AnchorEventId ?? id[8..];
+                            else if (kind != "utterance") continue;
+                            if (TryAddSpark(id, spark.TextHash)) break;
                         }
                     }
                 }
@@ -330,8 +390,10 @@ internal sealed partial class MemoryStore
                     Materials = materials,
                     Footprint = materials.Select(m => m.Ref with { Purpose = "permission" }).Distinct().ToList()
                 };
-                B1Continuity.AssignShortRefs(expPacket);
-                var expOwner = new B1ReconsiderationOwner(this, config, opportunityId, expPacket, cancellation);
+                AssignReflectionRefs(expPacket);
+                var expOwner = new B1ReconsiderationOwner(this, config, opportunityId, expPacket, cancellation)
+                    { Overlap = SameFollowingInput(targetEntry,expPacket) };
+                expOwner = WithAnswerSupply(expOwner, doc, catalog, replyAllowed, cancellation);
                 expOwner.StartLifetime();
                 if (expOwner.Live()) return expOwner;
                 expOwner.Dispose();
@@ -340,15 +402,50 @@ internal sealed partial class MemoryStore
         });
     }
 
+    // A second reading can be a hypothesis in its own right. It must cite
+    // the selected thought AND a player turn that thought actually cited.
+    // Keep both edges: B1Origins unifies them by event, not by text.
+    private bool MayRereadSameWords(B1Document doc, B1Entry? prior, List<B1Material> sources)
+    {
+        if (prior == null || sources.Count != 2
+            || !sources.Any(m => m.DependencyRole == "target_current" && m.Ref.Kind == "b1" && m.Ref.Version == prior.Version)
+            || sources.FirstOrDefault(m => m.DependencyRole == "prior_source_anchor" && m.Ref.Kind == "utterance") is not {} word
+            || word.State != "current"
+            || !prior.Sources.Any(r => r.Key == word.Ref.Key && r.Sha256 == word.Ref.Sha256))
+            return false;
+
+        // Legacy submissions lack an input method. Don't promote a click,
+        // program marker, or explicit third-party report to the player's words.
+        if (B1Turn("utterance", word.Ref.Version) is not { Origin: "user", Role: "user", Kind: "chat",
+                DeliveryState: "received", RequestKind: "" or "input:direct" or "choice:input" } turn
+            || UtteranceAttribution.GestureKind(turn) != null
+            || UtteranceAttribution.Reported(turn.Role, turn.Text) != null) return false;
+
+        // Even if the first hypothesis is later set aside, rereading it or
+        // its parent must not grow a chain on the same occurrence alone.
+        return !doc.Entries.Any(e => e.GeneratedBy == "b1_reconsideration" && e.Nature == "hypothesis"
+            && e.Relation == "" && e.Sources.Count == 2 && e.Sources.Any(r => r.Kind == "b1")
+            && e.Sources.Any(r => r.Kind == "utterance" && r.Version == word.Ref.Version)
+            && e.Packet.Materials.Any(m => m.DependencyRole == "prior_source_anchor" && m.Ref.Key == word.Ref.Key));
+    }
+
     internal B1Commit CommitB1Reconsideration(B1ReconsiderationOwner owner)
         => owner.Boundary<B1Commit>(() =>
         {
+            // Keep the durable outcome stable. The optional local trace can
+            // distinguish an invalid link from a valid but insufficient basis.
+            B1Commit RejectReading(string code)
+            {
+                VisitDiagnostics.Emit("b1_check",code,owner.OpportunityId);
+                return new(false,"invalid_reconsideration_choice") { ReadingRejection = code };
+            }
             if (!ReferenceEquals(owner.Store, this)) return new(false, "store_owner_mismatch");
             if (!owner.Live()) return new(false, "owner_cancelled_or_revoked");
             if (!owner.HasAccepted) return new(false, "accepted_choice_required");
             lock (_experienceLock)
             {
                 using var context = BeginB1ReadOnlyContext("", owner.Config);
+                if (!AnswerProofCurrent(owner)) return new(false, "answer_receipt_changed");
                 BeginB1Read();
                 try
                 {
@@ -383,7 +480,7 @@ internal sealed partial class MemoryStore
                         && (choice.Relation.Length!=0 || choice.Nature!="hypothesis" ||
                             !choice.Sources.SequenceEqual(owner.Packet.Materials.Select(m=>
                                 owner.Packet.ShortRefs.First(kv=>kv.Value.Key==m.Ref.Key).Key))))
-                        return new(false,"invalid_reconsideration_choice");
+                        return RejectReading("paired_binding");
                     B1Entry? entry = null;
                     string unchangedVersion = "";
                     string settledTargetVersion = "";
@@ -402,7 +499,7 @@ internal sealed partial class MemoryStore
                                 || string.IsNullOrWhiteSpace(choice.Text) || choice.Text.Trim().Length > B1Continuity.MaxResultChars
                                 || string.IsNullOrWhiteSpace(choice.Scope) || choice.Scope.Trim().Length > B1Continuity.MaxScopeChars
                                 || choice.Conditions == null || choice.Conditions.Length > B1Continuity.MaxConditionsChars)
-                                return new(false, "invalid_reconsideration_choice");
+                                return RejectReading("prior_revision_required");
                             bool unchanged = target!.Kind == (choice.Nature == "question" ? "question" : "observation")
                                 && target.Text == choice.Text.Trim() && target.Scope == choice.Scope.Trim()
                                 && target.Nature == choice.Nature && target.Conditions == choice.Conditions.Trim();
@@ -430,9 +527,14 @@ internal sealed partial class MemoryStore
                         {
                             if (string.IsNullOrWhiteSpace(shortOrKey)) return null;
                             if (owner.Packet.ShortRefs.TryGetValue(shortOrKey, out var actual))
-                                return owner.Packet.Materials.FirstOrDefault(m => m.Ref == actual);
-                            return owner.Packet.Materials.FirstOrDefault(m => m.Ref.Key == shortOrKey);
+                                return owner.Packet.Materials.FirstOrDefault(m => m.Ref == actual && ReflectionUnitKey(m) == m.Ref.Key);
+                            // Retain the legacy exact-key path for independent
+                            // sources. A raw fragment cannot name a whole speech.
+                            return owner.Packet.Materials.FirstOrDefault(m => m.ReplyRunFirst == null && m.Ref.Key == shortOrKey);
                         }
+
+                        IEnumerable<B1Material> Parts(B1Material m) => m.ReplyRunFirst == null
+                            ? new[] { m } : owner.Packet.Materials.Where(p => p.ReplyRunFirst == m.Ref);
 
                         if (relation == "settles")
                         {
@@ -444,11 +546,11 @@ internal sealed partial class MemoryStore
                                     || choice.About.Any(k => string.IsNullOrWhiteSpace(k) || k != k.Trim() || MapMaterial(k) == null)))
                                 || (choice.Sources != null && (choice.Sources.Length > B1Continuity.MaxSourceReferences
                                     || choice.Sources.Any(k => string.IsNullOrWhiteSpace(k) || k != k.Trim() || MapMaterial(k) == null))))
-                                return new(false, "invalid_reconsideration_choice");
+                                return RejectReading("settle_fields");
                             var settleTargetMat = MapMaterial(rawTarget);
                             if (settleTargetMat == null || settleTargetMat.Ref.Kind != "b1"
                                 || settleTargetMat.DependencyRole is not ("target_current" or "sibling_branch" or "related_current"))
-                                return new(false, "invalid_reconsideration_choice");
+                                return RejectReading("invalid_settle_target");
                             var settleEntry = FindB1(doc, settleTargetMat.Ref.Version);
                             if (settleEntry == null || doc.Current.GetValueOrDefault(settleEntry.LogicalId) != settleEntry.Version
                                 || IsB1ManagedInactiveState(B1ManagementState(doc, settleEntry.Version)))
@@ -461,50 +563,61 @@ internal sealed partial class MemoryStore
                         else
                         {
                             string normalizedKind = normalizedNature == "question" ? "question" : "observation";
-                            if (choice.ProtocolVersion != 3
-                                || choice.About == null || choice.About.Length > B1Continuity.MaxAboutReferences
-                                || choice.About.Any(k => string.IsNullOrWhiteSpace(k) || k != k.Trim())
-                                || choice.Sources == null || choice.Sources.Length < 1 || choice.Sources.Length > B1Continuity.MaxSourceReferences
-                                || choice.Sources.Any(k => string.IsNullOrWhiteSpace(k) || k != k.Trim())
-                                || relation is not ("" or "compare" or "qualify" or "revises")
-                                || normalizedNature is not ("hypothesis" or "inference" or "question")
-                                || string.IsNullOrWhiteSpace(choice.Text) || choice.Text.Trim().Length > B1Continuity.MaxResultChars
+                            if (choice.ProtocolVersion != 3) return RejectReading("version_required");
+                            if (choice.About == null || choice.About.Length > B1Continuity.MaxAboutReferences
+                                || choice.About.Any(k => string.IsNullOrWhiteSpace(k) || k != k.Trim()))
+                                return RejectReading("subject_shape");
+                            if (choice.Sources == null || choice.Sources.Length < 1 || choice.Sources.Length > B1Continuity.MaxSourceReferences
+                                || choice.Sources.Any(k => string.IsNullOrWhiteSpace(k) || k != k.Trim()))
+                                return RejectReading("source_shape");
+                            if (relation is not ("" or "compare" or "qualify" or "revises"))
+                                return RejectReading("bad_relation");
+                            if (normalizedNature is not ("hypothesis" or "inference" or "question"))
+                                return RejectReading("bad_nature");
+                            if (string.IsNullOrWhiteSpace(choice.Text) || choice.Text.Trim().Length > B1Continuity.MaxResultChars
                                 || string.IsNullOrWhiteSpace(choice.Scope) || choice.Scope.Trim().Length > B1Continuity.MaxScopeChars
                                 || choice.Conditions == null || choice.Conditions.Length > B1Continuity.MaxConditionsChars)
-                                return new(false, "invalid_reconsideration_choice");
+                                return RejectReading("text_or_limit");
 
                             var mappedSources = choice.Sources.Select(MapMaterial).ToArray();
-                            if (mappedSources.Any(m => m == null)) return new(false, "invalid_reconsideration_choice");
-                            var sourceMaterials = mappedSources.Cast<B1Material>().GroupBy(m => m.Ref.Key, StringComparer.Ordinal).Select(g => g.First()).ToList();
+                            if (mappedSources.Any(m => m == null)) return RejectReading("unknown_source");
+                            var sourceMaterials = mappedSources.Cast<B1Material>().SelectMany(Parts)
+                                .DistinctBy(m => m.Ref.Key).ToList();
 
                             var mappedAbout = choice.About.Select(MapMaterial).ToArray();
-                            if (mappedAbout.Any(m => m == null)) return new(false, "invalid_reconsideration_choice");
-                            var aboutMaterials = mappedAbout.Cast<B1Material>().GroupBy(m => m.Ref.Key, StringComparer.Ordinal).Select(g => g.First()).ToList();
+                            if (mappedAbout.Any(m => m == null)) return RejectReading("unknown_subject");
+                            var aboutMaterials = mappedAbout.Cast<B1Material>().SelectMany(Parts)
+                                .DistinctBy(m => m.Ref.Key).ToList();
 
                             string targetKey = "";
                             B1Entry? effectiveTarget = target;
                             if (relation.Length == 0)
                             {
-                                if (rawTarget.Length != 0) return new(false, "invalid_reconsideration_choice");
-                                // New non-question formation in background reflection must cite at least one current
-                                // window utterance (trigger/context), never mistaking an outside-window prior_source_anchor
-                                // or latent_spark_candidate alone for the current exchange. A revisit question may
-                                // legitimately bridge a cross-segment anchor/spark.
+                                if (rawTarget.Length != 0) return RejectReading("target_without_relation");
+                                // A historical quotation is never a window utterance.
                                 bool hasWindowUtterance = sourceMaterials.Any(m => m.Ref.Kind == "utterance"
-                                    && m.DependencyRole is "trigger" or "context");
+                                    && m.DependencyRole is "trigger" or "context" or FollowingRole);
                                 bool hasCrossSegmentUtterance = sourceMaterials.Any(m => m.Ref.Kind == "utterance"
-                                    && m.DependencyRole is "prior_source_anchor" or "shared_origin" or "latent_spark_candidate");
-                                if (normalizedKind == "question"
-                                    ? (!hasWindowUtterance && !hasCrossSegmentUtterance)
-                                    : !hasWindowUtterance)
-                                    return new(false, "invalid_reconsideration_choice");
+                                    && m.DependencyRole is "prior_source_anchor" or "shared_origin" or "latent_spark_candidate" or "answer_supply");
+                                if (!hasWindowUtterance)
+                                {
+                                    bool supported = normalizedNature switch
+                                    {
+                                        "question" => hasCrossSegmentUtterance,
+                                        "hypothesis" => choice.About.Length == 0 && choice.Sources.Length == 2
+                                            && choice.Sources.All(owner.Packet.ShortRefs.ContainsKey)
+                                            && MayRereadSameWords(doc, target, sourceMaterials),
+                                        _ => false
+                                    };
+                                    if (!supported) return RejectReading("basis_not_supported");
+                                }
                             }
                             else
                             {
                                 var mappedTarget = MapMaterial(rawTarget);
                                 if (mappedTarget == null || mappedTarget.Ref.Kind != "b1"
                                     || mappedTarget.DependencyRole is not ("target_current" or "sibling_branch" or "related_current"))
-                                    return new(false, "invalid_reconsideration_choice");
+                                    return RejectReading("invalid_target");
                                 effectiveTarget = FindB1(doc, mappedTarget.Ref.Version);
                                 if (effectiveTarget == null || doc.Current.GetValueOrDefault(effectiveTarget.LogicalId) != effectiveTarget.Version
                                     || IsB1ManagedInactiveState(B1ManagementState(doc, effectiveTarget.Version)))
@@ -517,21 +630,34 @@ internal sealed partial class MemoryStore
                             string text = choice.Text.Trim();
                             string scope = choice.Scope.Trim();
                             string conditions = choice.Conditions.Trim();
+                            // The same words can accompany a different pair. Do not
+                            // discard newly chosen citations as a repeated note.
+                            // Keep legacy single-source and host-paired semantics.
+                            var cited = sourceMaterials.Where(m => m.Ref.Kind == "utterance")
+                                .DistinctBy(ReflectionUnitKey).Select(m => m.Ref).ToArray();
+                            LogicalDialogueCatalog? compareIn = null;
+                            bool SameUnits(B1Entry e)
+                            {
+                                compareIn ??= CurrentLogicalMessageCatalog();
+                                return SameSupport(CitationUnitKeys(cited, compareIn), CitationUnitKeys(e.Sources, compareIn));
+                            }
+                            bool SameCitations(B1Entry e) => owner.OriginalWordsOnly || cited.Length < 2
+                                || e.Packet.SearchMode != AnotherReadingMode && SameUnits(e);
                             bool exactTargetRepeat = effectiveTarget != null
                                 && effectiveTarget.Kind == normalizedKind && effectiveTarget.Text == text
                                 && effectiveTarget.Scope == scope && effectiveTarget.Nature == normalizedNature
-                                && effectiveTarget.Conditions == conditions;
+                                && effectiveTarget.Conditions == conditions && SameCitations(effectiveTarget);
                             var existingDup = relation.Length == 0
                                 ? doc.Entries.FirstOrDefault(e => doc.Current.GetValueOrDefault(e.LogicalId) == e.Version
                                     && !IsB1ManagedInactiveState(B1ManagementState(doc, e.Version))
                                     && e.Kind == normalizedKind && e.Text == text && e.Scope == scope
-                                    && e.Nature == normalizedNature && e.Conditions == conditions)
+                                    && e.Nature == normalizedNature && e.Conditions == conditions && SameCitations(e))
                                 : relation is "compare" or "qualify"
                                     ? doc.Entries.FirstOrDefault(e => doc.Current.GetValueOrDefault(e.LogicalId) == e.Version
                                         && !IsB1ManagedInactiveState(B1ManagementState(doc, e.Version))
                                         && e.Relation == relation && e.Target == targetKey
                                         && e.Kind == normalizedKind && e.Text == text && e.Scope == scope
-                                        && e.Nature == normalizedNature && e.Conditions == conditions)
+                                        && e.Nature == normalizedNature && e.Conditions == conditions && SameCitations(e))
                                     : null;
                             if (exactTargetRepeat) unchangedVersion = effectiveTarget!.Version;
                             else if (existingDup != null) unchangedVersion = existingDup.Version;
@@ -542,7 +668,7 @@ internal sealed partial class MemoryStore
                                     ? m.Ref with { Purpose = "history" } : m.Ref).ToList();
                                 string anchorStatus = objectAnchors.Count == 0 ? "unbound_limited"
                                     : objectAnchors.All(r => r.Kind == "utterance"
-                                        && owner.Packet.Materials.Any(m => m.Ref.Key == r.Key && m.DependencyRole == "trigger"))
+                                        && owner.Packet.Materials.Any(m => m.Ref.Key == r.Key && m.DependencyRole is "trigger" or FollowingRole))
                                         ? "turn_only" : "model_declared_object_binding_not_semantically_verified";
                                 var sources = sourceMaterials.Select(m => isRevises && m.Ref.Key == targetKey
                                     ? m.Ref with { Purpose = "history" } : m.Ref).ToList();

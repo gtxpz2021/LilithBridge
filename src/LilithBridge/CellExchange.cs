@@ -11,6 +11,7 @@ internal sealed partial class DialogueRequest
     private ProjectedHistoryTurn[] _visibleWords = Array.Empty<ProjectedHistoryTurn>();
     private MemoryTurn? _currentWords;
     private int _windowNumber;
+    private bool _latestPairVisible;
     internal string? ExchangeKey => _visibleWords.Length == 0 ? null : "#chat" + _windowNumber;
     internal bool HasCurrentWords => _currentWords != null && !IsAutonomousImpulse;
     internal bool IsWordInput(string key) => key == ExchangeKey || key == "#input" && HasCurrentWords;
@@ -34,6 +35,26 @@ internal sealed partial class DialogueRequest
         if (!_visibleWords.SelectMany(t => t.Records).Select(t => (t.EventId, t.Text))
             .SequenceEqual(next.SelectMany(t => t.Records).Select(t => (t.EventId, t.Text)))) _windowNumber++;
         _visibleWords = next;
+        _latestPairVisible = next.Length >= 2 && ReferenceEquals(sent[^2], next[^2]) && ReferenceEquals(sent[^1], next[^1]);
+    }
+
+    // Use the same displayed words and live authority as #input and #chat.
+    // A later list takes precedence. Never widen a miss into a history search.
+    internal string? RowOrderNote(string text)
+    {
+        if (!HasCurrentWords || !CanCompute || !text.Contains('\n') || ReviewStore is not { } memory
+            || memory.ReviewSessionIdentity != ReviewSessionIdentity || ReviewDataRoot != DataPaths.Root()
+            || _currentWords!.Text.Length > 4096) return null;
+        if (CellRowOrder.HasList(_currentWords.Text))
+            return memory.IsCurrentRequestUserSource(_currentWords) ? CellRowOrder.Compare(_currentWords.Text, text) : null;
+        if (!_latestPairVisible || MemorySemantics.DeclinesArchiveRecall(ReviewCurrentText)) return null;
+        var pair = new[] { _visibleWords[^2], _visibleWords[^1] };
+        if (!CellRowOrder.HasList(pair[0].Text)
+            || !new HybridTailSplit(Array.Empty<ProjectedHistoryTurn>(), pair).FollowsDisplayedExchange(_currentWords))
+            return null;
+        var note = CellRowOrder.Compare(pair[0].Text, text);
+        return note != null && memory.IsCurrentRequestUserSource(_currentWords) && memory.IsMentionTextAllowed(pair[0].Text)
+            && memory.CheckVisibleWords(this, pair) ? note : null;
     }
 
     internal CellInput? WordsForWork(string key)

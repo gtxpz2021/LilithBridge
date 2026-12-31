@@ -16,7 +16,7 @@
       "bytes": 7056607,
       "sha256": null,
       "catalog": "setup/loader-files-mono5.json",
-      "catalog_sha256": "67da3709bfd79420f80b892b47cc9a600d4106e043528de8d0afbb1dd38f9d6a",
+      "catalog_sha256": "815f22525c85cda0cb4c936aae5e1a9e5620309c0b93a9715b4c0b059f155963",
       "official_url": null,
       "domestic_url": null,
       "bundled": true,
@@ -451,7 +451,7 @@
   ],
   "all_existing_locks_unchanged": false,
   "mono_loader_notes": [
-    "v0.5.3-beta targets Mono only. The 36 Mono loader files are embedded. Migrating an existing IL2CPP loader does not require the old archive.",
+    "v0.5.4-beta targets Mono only. The 36 Mono loader files are embedded. Migrating an existing IL2CPP loader does not require the old archive.",
     "BCL overlay provenance/redistribution review is pending: System.dll/System.Core.dll come from a Unity 2022.3.14f1 BCL, System.Net.Http.dll/Mono.Security.dll from Unity 2021.3.45 corlibs; compile refs use corlibs-2021.3.45.",
     "BepInEx 5.4.23.6 (MIT, with BepInEx.Harmony), Doorstop 4.6.0 (LGPL-2.1), HarmonyX 2.9.0, MonoMod 22.1.29.1, Mono.Cecil 0.10.4 and 9 .NET companion libraries (MIT) license texts/sources are included in this repository and THIRD-PARTY-SOURCES/MonoLoader/README.md.",
     "Legacy BepInEx 6 be.769 archive omitted from Setup and thin. Legacy transitive notices remain under review. BepInEx 6 source/license (LGPL-2.1) are in THIRD-PARTY-SOURCES/BepInEx/.",
@@ -466,12 +466,12 @@
     "GitHub optional updates have no deployed domestic origin",
     "ChatGPT/OpenAI official account endpoints cannot be mirrored"
   ],
-  "network_connectivity_or_runtime_tested_in_this_task": true,
+  "network_connectivity_or_runtime_tested_in_this_task": false,
   "installer": {
-    "version": "0.1.5.36",
-    "installer_schema": 21,
-    "manifest_id": "lilithbridge-0.5.3-beta-c07095aa",
-    "plugin_sha256": "c07095aa03d8450a130c8f26b693fee69bb4be976a14cb600e05557969c1a334"
+    "version": "0.1.5.37",
+    "installer_schema": 22,
+    "manifest_id": "lilithbridge-0.5.4-beta-3f8c282c",
+    "plugin_sha256": "3f8c282c83c071dab2f641228b8291a385a343e7cf3af7889367e3577a6ea6ea"
   },
   "recall_download_policy": {
     "scope": "Installer recall resources. Check local, offline and cached artifacts before downloading missing files. Require the same length and SHA-256 from each source.",
@@ -489,11 +489,14 @@
     "resume": "Append only on a matching partial response. Verify complete file length and SHA-256.",
     "torch_cpu_relay": "HTTPS ftp.sjtu.edu.cn, default port, same locked torch wheel path and digest only. The final SJTUG object host is s3.jcloud.sjtu.edu.cn."
   },
-  "lock_changes": "Mono catalog updated for c07095aa. Downloaded dependency URLs, lengths and SHA-256 values are unchanged. Legacy be.769 archive is no longer bundled.",
+  "lock_changes": "The Mono catalog binds 3f8c282c and adds c07095aa to the migration pins. Download URLs, sizes and hashes are unchanged from v0.5.3-beta. The legacy be.769 archive is excluded.",
   "connectivity_scope": {
-    "method": "Representative public HTTPS metadata checks on one network. No full file transfer, live SHA-256 verification or installer run.",
-    "tuna": "networkx-3.7-py3-none-any.whl HEAD 200, Content-Length 2142205",
-    "sjtug": "torch wheel HEAD 302 to ftp.sjtu.edu.cn, HEAD 301 to s3.jcloud.sjtu.edu.cn. Final TLS handshake failed on this network.",
-    "modelscope": "model.safetensors HEAD 200, no Content-Length"
+    "method": "No new connectivity test for v0.5.4-beta. The following observations are from v0.5.3-beta only.",
+    "historical_v053beta": {
+      "method": "Representative public HTTPS metadata checks on one network. No full file transfer, live SHA-256 verification or installer run.",
+      "tuna": "networkx-3.7-py3-none-any.whl HEAD 200, Content-Length 2142205",
+      "sjtug": "torch wheel HEAD 302 to ftp.sjtu.edu.cn, HEAD 301 to s3.jcloud.sjtu.edu.cn. Final TLS handshake failed on this network.",
+      "modelscope": "model.safetensors HEAD 200, no Content-Length"
+    }
   }
 }

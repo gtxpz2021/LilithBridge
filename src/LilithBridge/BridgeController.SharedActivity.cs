@@ -10,7 +10,6 @@ internal sealed partial class BridgeController
     private readonly NativeSharedActivityWindow _sharedWindow = new();
     private SharedAttempt? _sharedWaitingAttempt;
     private SharedActivityResponse? _sharedWaitingResponse;
-    private int _sharedActivityAuxRequests;
     private bool SharedActivityRunning => _sharedActivity?.Running == true;
     private bool SharedActivityUiBusy => _sharedWindow.OwnsKeyboard || _sharedWindow.IsEditing;
     private bool SharedActivityNativeBusy => HasActiveNativeStoryForProactive() || _sessionState.PlayerOptionsShowing
@@ -18,7 +17,6 @@ internal sealed partial class BridgeController
     private bool SharedActivityIdle => !_listening && !_inputField.IsOpen && !_historyWindow.IsOpen
         && !_b1SelectionWindow.IsOpen && !_sharedWindow.IsEditing && !_requestPending && !_storyRecallInProgress && !_memoryRecallInProgress
         && !_annotationInProgress && !_noteSupplementInProgress && !_reflectionInProgress && !_dayTaskInProgress
-        && System.Threading.Volatile.Read(ref _sharedActivityAuxRequests) == 0
         && !_aiSpeechActive && _queuedReply == null && !NativeBubblePresenter.HasPendingReply && !SharedActivityNativeBusy;
     private SharedActivityRuntime SharedRuntime => _sharedActivity ??= new SharedActivityRuntime(
         new SharedActivityStore(Path.Combine(DataPaths.Root(), "shared-activity")));

@@ -29,7 +29,7 @@ internal sealed partial class MemoryStore
     internal bool SemanticMaterialCurrent(DialogueRequest owner,string query,SemanticPreparedMaterial material)
     {
         using var timing=PreparationTiming.Measure("owner.material_check");
-        if(!SemanticSupplyPermitted(material.Trace,query))return false;
+        if(!SemanticSupplyPermitted(material.Trace,query) || !ClaimSourcesCurrent(material.Claim,query))return false;
         var history=RevalidateRequestHistory(material.History);
         if(history.Count!=material.History.Count||history.Where((t,i)=>t.EventId!=material.History[i].EventId||t.Text!=material.History[i].Text||t.Revision!=material.History[i].Revision).Any())return false;
         return B1InputsPermitted(owner,query,material.HostFootprint.Concat(owner.ReviewSourceRecords.Values));

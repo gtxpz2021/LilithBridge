@@ -72,7 +72,7 @@ internal sealed class B1ReadableView
     private B1ReadableView(B1Packet packet, string text, Dictionary<string,string> refs, List<Host> hosts)
     {
         _packet=packet; Text=text; _refs=refs; _hosts=hosts; _seal=Seal(packet);
-        _suppliedSources=new B1Packet {Id=packet.Id,UserEventId=packet.UserEventId,
+        _suppliedSources=new B1Packet {Id=packet.Id,UserEventId=packet.UserEventId,FormationLookupKey=packet.FormationLookupKey,
             Materials=packet.Materials.Select(m=>m with {Ref=m.Ref with {},
                 DisplayedReplyFragments=m.DisplayedReplyFragments?.ToArray(),SuppliedRanges=m.SuppliedRanges?.ToArray()}).ToList(),
             Footprint=packet.Footprint.Select(r=>r with {}).ToList()};
@@ -81,7 +81,7 @@ internal sealed class B1ReadableView
         =>()=>owner.ReadableB1SourcesPermitted(_suppliedSources,query,config);
 
     private static byte[] Seal(B1Packet packet) => PortCompat.Sha256(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new {
-        packet.ProtocolVersion,packet.Id,packet.UserEventId,packet.Materials,packet.Footprint,
+        packet.ProtocolVersion,packet.Id,packet.UserEventId,packet.FormationLookupKey,packet.Materials,packet.Footprint,
         packet.SemanticAnchors,packet.FocusStatus,packet.ShortRefs,packet.Omissions,read_query_purpose=packet.ReadQueryPurpose,
         correction_roots=packet.Materials.Select(m=>m.ReadOnlyCorrectionRoot).ToArray()
     })));
@@ -160,8 +160,11 @@ internal sealed class B1ReadableView
             else if (m.Ref.Kind == "b1" && m.State.StartsWith("historical_retained", StringComparison.Ordinal)) tags.Add("状态:历史旧版");
             if (m.Nature.Length > 0 && m.Nature != "legacy_unspecified") tags.Add(Nature(m.Nature));
             if (m.Conditions.Length > 0) tags.Add("条件:" + m.Conditions);
-            if (m.Relation.Length > 0) tags.Add(Relation(m.Relation) + (m.Target.Length > 0 ? "->" + Target(m.Target) : ""));
-            if (includeDiscovery && m.DiscoverySource != null) tags.Add("线索:" + Target(m.DiscoverySource.Key));
+            if (m.Relation.Length > 0) tags.Add(Relation(m.Relation) + (m.Ref.Key == packet.FormationLookupKey
+                ? "→未展开，本条 b1:" + labels[m.Ref.Key]
+                : m.Target.Length > 0 ? "->" + Target(m.Target) : ""));
+            else if (m.Ref.Key == packet.FormationLookupKey) tags.Add("本条 b1:" + labels[m.Ref.Key]);
+            if (includeDiscovery && m.DiscoverySource != null) tags.Add((m.DependencyRole == "direct_citation" ? "当时引用了" : "线索:") + Target(m.DiscoverySource.Key));
             if (m.SuppliedRanges is { Count: > 0 } sr && sr[0].TotalChars > m.Text.Length)
                 tags.Add($"节选:{sr[0].Offset}..{sr[0].Offset + sr[0].Chars}/{sr[0].TotalChars}");
             return tags.Count > 0 ? "（" + string.Join("；", tags) + "）" : "";
@@ -170,12 +173,9 @@ internal sealed class B1ReadableView
         var tailSlots = new Dictionary<int,int>();
         if (allHistory != null)
         {
-            int slot = -1;
-            for (int i = history.Count; i < allHistory.Count; i++)
-            {
-                if (i == history.Count || allHistory[i].Role != allHistory[i-1].Role) slot++;
-                tailSlots.Add(i,slot);
-            }
+            int sourceIndex = history.Count;
+            for (int slot = 0; slot < tail.Count; slot++)
+                for (int n = 0; n < tail[slot].TurnCount; n++) tailSlots.Add(sourceIndex++,slot);
         }
         string[]? rows = null;
         string HistoryLine(int index)
@@ -407,6 +407,26 @@ internal sealed class B1ReadableView
         if(content.ValueKind==JsonValueKind.Array)foreach(var part in content.EnumerateArray())
             if(part.TryGetProperty("text",out var text) && text.ValueKind==JsonValueKind.String)yield return text.GetString()!;
     }
+    // Bind the displayed head label from this sealed projection, never
+    // from words in player input, a translated alias or a clipped bubble.
+    internal string? ShownReplyLabel(B1Packet packet, B1Material head)
+    {
+        var label = _refs.FirstOrDefault(p => packet.ShortRefs.TryGetValue(p.Value, out var source)
+            && source == head.Ref).Key;
+        return label != null && Text.Contains("〔" + label + " | ", StringComparison.Ordinal)
+            && Unchanged(packet) ? label : null;
+    }
+
+    // Reuse the one advertised note's own display label. Resolve in this
+    // sealed view only. Never grant a locator for its missing target.
+    internal string? FormationVersion(B1Packet? packet, string label)
+    {
+        if (packet == null || packet.FormationLookupKey.Length == 0
+            || !_refs.TryGetValue(label, out var slot) || !packet.ShortRefs.TryGetValue(slot, out var source)
+            || source.Kind != "b1" || source.Key != packet.FormationLookupKey || !Unchanged(packet)) return null;
+        return source.Key;
+    }
+
     internal bool TryTranslate(B1Packet packet,B1Choice choice,out B1Choice? translated)
     {
         translated=null;

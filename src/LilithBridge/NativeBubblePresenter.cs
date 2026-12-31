@@ -82,6 +82,7 @@ internal static partial class NativeBubblePresenter
         ReplyDeliveryRecord delivery = EnsureDelivery(reply);
         if (delivery.GeneratedReceivedAtUtc != null) return;
         delivery.MarkGenerated(reply.PublicTextForDisplay);
+        reply.Response.Tail?.Mark(reply, "received");
         reply.DialogueRequest?.WaitStatus.MarkGenerationReceived();
         TraceDelivery("ai.generation_received", reply, delivery, "", "");
     }
@@ -195,6 +196,7 @@ internal static partial class NativeBubblePresenter
         foreach (ReplyDeliveryChunk chunk in chunks.Skip(_startChunkIndex))
             Pending.Enqueue(chunk.Text);
         delivery.MarkQueued(plan);
+        reply.Response.Tail?.Mark(reply, "presenter");
         TraceDelivery("ai.delivery_queued", reply, delivery, "", "");
         if(Pending.Count==0){CompleteWithoutNewBubble(reply);return;}
         BridgeController.Instance?.PrefetchTtsForReply(reply, plan, _startChunkIndex);
@@ -329,6 +331,7 @@ internal static partial class NativeBubblePresenter
         if(!PublicFinalHandoff.Prepare(reply,text,delivery))
         {CancelUndispatched(reply,"public_prefix_changed","local_final_text_differs_from_streamed_prefix");return;}
         delivery.MarkQueued(delivery.PrepareFinalDisplayPlan(text));
+        reply.Response.Tail?.Mark(reply, "queued");
     }
 
     // Ends a generated reply that never entered the display queue (for example a
@@ -423,6 +426,7 @@ internal static partial class NativeBubblePresenter
         }
         if (attempt.Outcome == WorkDisplayOutcome.Accepted && displayingReply != null)
         {
+            if (displayingIndex == 0) displayingReply.Response.Tail?.Mark(displayingReply, "accepted");
             var clock = AppearanceClock();
             _retrying = false; _nextChunkAt = 0;
             _ttsTrackedReplyKey = BridgeController.ResolveTtsReplyKey(displayingReply);
@@ -543,6 +547,7 @@ internal static partial class NativeBubblePresenter
         {
             delivery = EnsureDelivery(shownReply);
             delivery.MarkShown(index, text, _activePlan?.Version ?? "");
+            if (index == 0) shownReply.Response.Tail?.Mark(shownReply, "shown");
             // Record actual appearance even if the following raw archive
             // callback fails. A later exact raw turn upgrades this same receipt.
             BridgeController.Instance?.RecordGeneratedPublicDisplay(shownReply, null, index, text);
@@ -614,8 +619,7 @@ internal static partial class NativeBubblePresenter
         // Receipt times describe this client only. The non-streaming API does not
         // expose first-token time, server queue time or a generation-time split.
         RequestWaitStatus? wait = reply.DialogueRequest?.WaitStatus;
-        NativeEventLog.Trace(kind, "mod", "system", "reply generation/display receipt",
-            JsonSerializer.Serialize(new
+        string details = JsonSerializer.Serialize(new
             {
                 request_id = reply.RequestId, attempt_id = reply.Response.AttemptId,
                 outcome, reason,
@@ -651,6 +655,9 @@ internal static partial class NativeBubblePresenter
                 unknown_chunks = delivery.UnknownChunks, unknown_chars = delivery.UnknownChars,
                 unknown_chunk_index = delivery.UnknownChunkIndex, unknown_endpoint = delivery.UnknownEndpoint,
                 chunk_index = chunkIndex, chunk_chars = chunkChars
-            }));
+            });
+        NativeEventLog.Trace(kind, "mod", "system", "reply generation/display receipt",
+            reply.DialogueRequest?.WithTraversalTiming(details) ?? details);
+        if (kind == "ai.delivery_chunk" && chunkIndex == 0) reply.Response.Tail?.Finish(reply);
     }
 }

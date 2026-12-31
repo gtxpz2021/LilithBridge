@@ -6,10 +6,11 @@ namespace LilithBridge;
 internal sealed partial class BridgeController
 {
     private void SubmitRequest(string text, string extraContext = "",
-        string userEventId = "", UserMemoryOperationResult? memoryOperation = null,
+        string userEventId = "",
         bool reviewAuthorized = false, VisionImage? attachedImage = null, bool autonomousImpulse = false,
-        bool skipNaturalMemory = false, PocketDiscovery? suppliedDiscovery = null,
-        PendingCraftReveal? suppliedCraftReveal = null, ManuscriptExcerpt? submittedPage = null, CellInput? submittedFile = null)
+        PocketDiscovery? suppliedDiscovery = null,
+        PendingCraftReveal? suppliedCraftReveal = null, ManuscriptExcerpt? submittedPage = null, CellInput? submittedFile = null,
+        PlayerSubmission? submission = null)
     {
         if (_requestPending || _storyRecallInProgress)
         {
@@ -65,13 +66,12 @@ internal sealed partial class BridgeController
             ? BeginDialogueRequest(requestConfig, userEventId, text, reviewAuthorized: reviewAuthorized, sensoryHint: sensoryHint)
             : autonomousImpulse ? BeginAutonomousImpulseRequest(requestConfig, text)
             : BeginOrdinaryParticipation(requestConfig, text);
+        if (!_proactiveRequest && dialogueRequest != null) dialogueRequest.Submission = submission;
         // Quiet review should see the same delivered editions and inbox
         // receipts as the current context, not a second view loaded from disk.
         if (dialogueRequest is { PersonalTime: true, ScopedParticipationRead: true }
-            && _activeProactiveKind is "quiet_presence" or "mid_session_linger" or "reflection_idea")
+            && _activeProactiveKind is "quiet_presence" or "mid_session_linger" or "reflection_idea" or "open_time")
             dialogueRequest.PaperTraces = _paperTraces;
-        if (dialogueRequest != null && skipNaturalMemory)
-            dialogueRequest.SkipNaturalMemory = true;
         if (dialogueRequest != null && !_proactiveRequest && _lastTurnConsumedChoiceFeedback.Length > 0)
         {
             dialogueRequest.ConsumedChoiceFeedback = _lastTurnConsumedChoiceFeedback;
@@ -100,8 +100,6 @@ internal sealed partial class BridgeController
             if (dialogueRequest != null) dialogueRequest.RecoveryMs = (int)watch.ElapsedMilliseconds;
             if (carry.Context.Length > 0) extraContext += Environment.NewLine + carry.Context;
         }
-        if (memoryOperation != null)
-            dialogueRequest?.BindMemoryOperation(userEventId, memoryOperation);
         long submissionGeneration=_conversationGeneration;
         if(!_proactiveRequest&&requestConfig.SemanticRecallEnabled&&dialogueRequest!=null&&userEventId.Length>0)
         {
@@ -117,12 +115,80 @@ internal sealed partial class BridgeController
                 });
             return;
         }
+        if (dialogueRequest != null && CanReadParticipationInBackground(dialogueRequest, requestConfig))
+        {
+            var owner = dialogueRequest;
+            var store = _memory;
+            // MarkDispatchedOpportunity must see the line actually bound
+            // by PrivateLineForTurn. A cancelled read never spends the slot.
+            owner.ParticipationPrepared = static () => { };
+            var kind = _activeProactiveKind;
+            var settled = _temporaryExpressions.SettledVersions;
+            var input = owner.ReviewCurrentText; // Never a synthetic player query.
+            var token = owner.Token;
+            long stamp = store.ContextMutationStamp;
+            Task.Run(() =>
+            {
+                if (token.IsCancellationRequested) return;
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                var measurement = new ArchiveRecoveryMeasurement();
+                TemporaryWorkCarry? recovered = null;
+                try
+                {
+                    using var scope = SourcePermissionScope.Enter();
+                    recovered = store.RecoverPublicExpressionCarryMeasured(requestConfig, input, null, settled, token, measurement);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                catch (Exception error)
+                {
+                    NativeEventLog.Trace("work.expression.recovery_unavailable", "mod", "system",
+                        "refresh on owner", error.GetType().Name);
+                }
+                int archiveMs = (int)elapsed.ElapsedMilliseconds;
+                _mainThread.Enqueue(() =>
+                {
+                    if (_endingSession || _semanticDestroyed || submissionGeneration != _conversationGeneration
+                        || !IsCurrentDialogue(owner)) return;
+                    if (!ReferenceEquals(store, _memory) || owner.ReviewSessionIdentity != store.ReviewSessionIdentity
+                        || owner.ReviewDataRoot != DataPaths.Root() || !ParticipationStillPending(kind, requestConfig))
+                    { CancelPendingDialogue(); return; }
+                    owner.ArchiveRecoveryMs = archiveMs;
+                    owner.ArchiveRecovery = measurement;
+                    // Recovery reads only. The live temporary entries and their
+                    // permission chain are bound once, on the game thread.
+                    BindCarry(stamp == store.ContextMutationStamp ? recovered : null);
+                    ContinueSubmittedRequest(text, extraContext, userEventId, requestConfig, owner, recallQuery,
+                        recallQuerySource, submissionGeneration, attachedImage, suppliedDiscovery, suppliedCraftReveal);
+                });
+            });
+            return;
+        }
         BindCarry(null);
         if(!_proactiveRequest&&requestConfig.ContextRelevanceEnabled&&dialogueRequest!=null)
             QueueContextRelevance(dialogueRequest,submissionGeneration,recallQuery,requestConfig,
                 ()=>ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage,suppliedDiscovery,suppliedCraftReveal));
         else ContinueSubmittedRequest(text,extraContext,userEventId,requestConfig,dialogueRequest,recallQuery,recallQuerySource,submissionGeneration,attachedImage,suppliedDiscovery,suppliedCraftReveal);
     }
+
+    private void WhenParticipationPrepared(Action commit)
+    {
+        if (_activeDialogue is { ParticipationPrepared: not null } owner)
+            owner.ParticipationPrepared += commit;
+        else commit();
+    }
+
+    private bool ParticipationStillPending(string kind, BridgeConfig initial) =>
+        _requestPending && _proactiveRequest && _activeProactiveKind == kind && NativeAttemptForRequest == null
+        && _config.ProactiveEnabled && _config.EmbodiedVerbsEnabled
+        && (!initial.EmbodiedIdleLifeEnabled || _config.EmbodiedIdleLifeEnabled);
+
+    // Timed native interjections and one-use invitations have live
+    // callbacks of their own. Only detached participation reads can move.
+    private bool CanReadParticipationInBackground(DialogueRequest owner, BridgeConfig config) =>
+        _proactiveRequest && config.RuntimeContextCleanupEnabled && owner.IsAutonomousImpulse
+        && NativeAttemptForRequest == null && owner.SharedTurn == null && !owner.ReturningToCraft
+        && (owner.IsOrdinaryParticipation || _activeProactiveKind is "open_time"
+            or "reflection_idea" or "mid_session_linger");
 
     // Keep source and Unity access on the owner. A long recovery should not
     // run context composition in the same Update. No callback can outlive
@@ -203,6 +269,7 @@ internal sealed partial class BridgeController
         // owner mutation belong to the archive reader. Bind its receipts only
         // when the same submission is still current on the game thread.
         var playerDirected = !_proactiveRequest;
+        string participationKind = playerDirected ? "" : _activeProactiveKind;
         var environment = SemanticEnvironmentForTests;
         var hasImage = vision is { DataUrl.Length: > 0 };
         var reviewAuthorized = dialogueRequest?.ReviewAuthorizedTurn == true;
@@ -219,7 +286,7 @@ internal sealed partial class BridgeController
             string context;
             using (store.BeginDeferredSparkScope())
                 context = ContextBuilder.BuildForSubmission(
-                dialogueRequest, playerDirected ? "" : _activeProactiveKind,
+                dialogueRequest, participationKind,
                 store,
                 view,
                 requestConfig,
@@ -254,10 +321,11 @@ internal sealed partial class BridgeController
             return (context, thoughtBoundary, claimBoundary, paperSources);
         }
 
-        if (playerDirected && dialogueRequest != null && requestConfig.RuntimeContextCleanupEnabled && !forceInline)
+        if (dialogueRequest != null && requestConfig.RuntimeContextCleanupEnabled && !forceInline
+            && (playerDirected || CanReadParticipationInBackground(dialogueRequest, requestConfig)))
         {
             var owner = dialogueRequest;
-            var view = ContextBuilder.CaptureSubmissionView(store, _sessionState, requestConfig, recallQuery, hasImage, environment, owner);
+            var view = ContextBuilder.CaptureSubmissionView(store, _sessionState, requestConfig, recallQuery, hasImage, environment, owner, playerDirected, participationKind);
             RefreshPlacementAfterDialogueTurn();
             var resume = store.CaptureRequestReadScopes();
             ownerWatch.Stop();
@@ -279,7 +347,9 @@ internal sealed partial class BridgeController
                     if (_endingSession || _semanticDestroyed || owner.IsCancelled ||
                         submissionGeneration != _conversationGeneration || !IsCurrentDialogue(owner)) return;
                     if (!ReferenceEquals(store, _memory) || owner.ReviewSessionIdentity != store.ReviewSessionIdentity
-                        || owner.ReviewDataRoot != DataPaths.Root()) { CancelPendingDialogue(); return; }
+                        || owner.ReviewDataRoot != DataPaths.Root()
+                        || !playerDirected && !ParticipationStillPending(participationKind, requestConfig))
+                    { CancelPendingDialogue(); return; }
                     using var timing = PreparationTiming.Use(owner.PreparationTrace);
                     if (failed.Length > 0 || store.ContextMutationStamp != sourceStamp)
                     {
@@ -430,12 +500,15 @@ internal sealed partial class BridgeController
                 SubmittedMaterialBinding.Apply(result, dialogueRequest, paperSources, memoTarget, initialRoomSnapshot);
                 result.IsProactiveTurn = isProactiveSubmission;
                 result.ProactiveCandidateKind = proactiveSubmissionKind;
-                result.SkipNaturalMemory = dialogueRequest?.SkipNaturalMemory == true;
                 result.NativeLinkage = nativeAttempt;
                 result.ConversationGeneration = conversationGeneration;
+                result.Response.Tail?.Post(result);
                 _mainThread.Enqueue(() =>
                 {
+                    result.Response.Tail?.Mark(result, "started");
                     if (!IsCurrentDialogue(dialogueRequest) || !NativeLinkageAllows(result)) return;
+                    if (dialogueRequest != null && result.Error.Length == 0 && !result.IsLocalFallback)
+                        _memory.CompleteRecentReflections(dialogueRequest);
                     if(result.Error.Length==0 && dialogueRequest?.SensoryConsumedSeq > 0)
                         _sensoryClient.AcknowledgeConsumed(requestConfig, dialogueRequest.SensoryConsumedSeq);
                     if(result.Error.Length==0&&dialogueRequest?.SemanticMaterial is { } materialState)
@@ -449,6 +522,11 @@ internal sealed partial class BridgeController
                     OnApiResult(result);
                 });
             });
+            if (isProactiveSubmission && dialogueRequest?.ParticipationPrepared is { } commit)
+            {
+                dialogueRequest.ParticipationPrepared = null;
+                commit();
+            }
         }
     }
 

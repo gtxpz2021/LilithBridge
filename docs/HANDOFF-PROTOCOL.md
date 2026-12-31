@@ -1,18 +1,23 @@
 # 安装器交接协议 1
 
-[安装与恢复](INSTALLER-WIZARD.md) · [升级兼容性](../UPGRADE-COMPATIBILITY.zh-CN.md) · [本版下载](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.3-beta)
+[安装与恢复](INSTALLER-WIZARD.md) · [升级兼容性](../UPGRADE-COMPATIBILITY.zh-CN.md) · [本版下载](https://github.com/gtxpz2021/LilithBridge/releases/tag/v0.5.4-beta)
 
-## 从 `.35` 更新到 `.36`
+## 从旧窗口交给新版安装器
 
-`v0.5.2-beta` 的安装器 `.35` 支持交接协议 1，但它的安装器 schema 为 20。`v0.5.3-beta` 要求至少 21，配置 schema 仍为 1。因此使用旧窗口的「检查项目更新」时，旧安装器先核验更新 ZIP，再把操作交给包内的 `.36`。直接运行新版 Setup 可以跳过这次交接。
+`v0.5.4-beta` 要求安装器 schema 22，配置 schema 1，交接协议 1。直接运行新版 Setup 可以跳过交接。若点「检查项目更新」，旧窗口先核验更新 ZIP，再交给包里的 `.37`。
 
-**新窗口会等你点「确认并继续」。** 旧会话保留了游戏位置、检索、语音、联网等选择，无法区分当时的默认勾选和手动勾选。请核对后再继续。旧窗口没有记录随包第一作资料的选择、切换来源或片段发送许可。交接时这三项默认不选，不会因此撤销原有设置。未保存的服务和密钥需要重新填写。
+| 来源 | 切换后核对什么 |
+| --- | --- |
+| `v0.5.3-beta` · `.36` · schema 21 | 已保存的第一作资料选择、来源切换和片段授权可随会话交接。没有保存的服务草稿或密钥不会传入。 |
+| `v0.5.2-beta` · `.35` · schema 20 | 旧会话没有第一作资料选项。新窗口将这些选项留空，请重新核对并点「确认并继续」。这一步不会自动撤销已有设置。 |
+
+检索、语音、联网和游戏目录等选择沿用会话记录，不能从中区分当初的默认勾选和手动勾选。
 
 交接失败时可关闭旧窗口，直接运行新版 Setup，核对同一份游戏目录。不要删除游戏资料或手动替换插件。交接本身只负责切换安装器，后续安装另有[检查、备份和回退步骤](INSTALLER-WIZARD.md)。
 
 ## 如何验证更新包
 
-1. [更新检查](../tools/installer-source/src/Wizard.Core.cs)只查询固定仓库 `gtxpz2021/LilithBridge` 的公开发行。向导跳过草稿，`.35` 和 `.36` 都能看到预发布里的更新 ZIP。发布前请留意这一点。安装器核对仓库下载地址、资产名称、大小上限（50 MiB）与 GitHub 提供的 SHA-256。
+1. [更新检查](../tools/installer-source/src/Wizard.Core.cs)只查询固定仓库 `gtxpz2021/LilithBridge` 的公开发行。向导跳过草稿，`.35`、`.36` 和 `.37` 都能看到预发布里的更新 ZIP。发布前请留意这一点。安装器核对仓库下载地址、资产名称、大小上限（50 MiB）与 GitHub 提供的 SHA-256。
 2. 只有更新包声明的 `min_installer_schema` 或 `config_schema` 超过当前能力，且用户确认了操作，才准备交接。目标包的 `CANDIDATE.json` 必须声明 `handoff_protocol: 1`，并提供足够的 `installer_schema` 和 `supported_config_schema`。
 3. [交接实现](../tools/installer-source/src/Installer.Handoff.cs)把已验证的 ZIP 保存在自有缓存下，按摘要隔离解包目录。即使复用旧缓存，也会从核验后的 ZIP 重读唯一的 `PACKAGE-FILES.json`，比对缓存清单，逐项验证路径、大小和摘要。未列出的文件、重复路径、重解析点或缺少必需文件都会阻止交接。
 4. 安装入口固定为包内的 `setup/LilithBridge-Installer.exe`，配置要求取自 `setup/install-manifest.json`。远端清单不能指定其他可执行文件、命令或系统目录。未来版本提升 schema 时，还须实现对应读写能力和接收入口。

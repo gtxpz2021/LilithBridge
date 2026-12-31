@@ -86,6 +86,8 @@ internal sealed partial class MemoryStore
         SemanticRecallResult? semantic = null)
     {
         string text = query ?? "";
+        if (MemorySemantics.SkipAutomaticRecall(text))
+            return new RelationshipMaterialSelection(null, "automatic_recall_skipped", text, RelationshipReadingSource);
         IReadOnlyList<MemoryTurn> candidates = FilterMentionSupply(GetRelationshipReadings(24));
         if (string.IsNullOrWhiteSpace(text))
             return new RelationshipMaterialSelection(null, "no_query", text, RelationshipReadingSource);
@@ -96,11 +98,9 @@ internal sealed partial class MemoryStore
         // not pull an unrelated reading into the request.
         var sourceIds = new HashSet<string>(StringComparer.Ordinal);
         // No reading can consume source anchors when the eligible pool is empty.
-        if (candidates.Count > 0) GetExperienceCandidates(text, 6, onAnchorSelection: anchors =>
-        {
-            foreach (MemoryTurn anchor in anchors)
+        if (candidates.Count > 0)
+            foreach (MemoryTurn anchor in GetRelationshipAnchors(text))
                 sourceIds.Add(anchor.EventId);
-        });
         bool explicitRelationship = LooksLikeRelationshipQuestion(text);
         var directReadingScores = new Dictionary<string, double>(StringComparer.Ordinal);
         var semanticNoteScores = new Dictionary<string, double>(StringComparer.Ordinal);

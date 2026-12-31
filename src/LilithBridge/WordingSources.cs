@@ -17,17 +17,20 @@ internal sealed class WordingSources
     private readonly bool _builtin;
 
     internal WordingSources(BridgeConfig cfg, IReadOnlyList<RequestSourceBody> bodies,
-        IReadOnlyList<ThoughtRevisitTarget> notes, B1Packet? b1, string everyday)
+        IReadOnlyList<ThoughtRevisitTarget> notes, B1Packet? b1, string everyday) : this(cfg,bodies,notes,b1,everyday,null) {}
+
+    internal WordingSources(BridgeConfig cfg, IReadOnlyList<RequestSourceBody> bodies,
+        IReadOnlyList<ThoughtRevisitTarget> notes, B1Packet? b1, string everyday, VoiceBook.Turn? sample)
     {
         _bodies = bodies;
         _notes = notes;
         _b1 = b1;
         _everyday = everyday;
-        _persona = cfg.PersonaPrompt.Trim();
-        _builtin = (cfg.PersonaSourceKind == "builtin_default"
+        _persona = sample?.Persona ?? cfg.PersonaPrompt.Trim();
+        _builtin = sample!=null || (cfg.PersonaSourceKind == "builtin_default"
             || cfg.PersonaSourceKind.EndsWith("_fallback_builtin", StringComparison.Ordinal))
             && _persona == LilithPersona.DefaultPrompt.Trim();
-        Persona = _persona.Length == 0 ? "未附人格底稿" : cfg.PersonaSourceKind switch
+        Persona = sample!=null?sample.Source:_persona.Length == 0 ? "未附人格底稿" : cfg.PersonaSourceKind switch
         {
             "custom_file" => "配置文件指定的人格底稿",
             "inline_prompt" => "设置里写入的人格底稿",
@@ -37,6 +40,10 @@ internal sealed class WordingSources
     }
 
     internal string Persona { get; }
+    internal string? PreparedReminder { get; init; }
+    internal bool? ReminderSent { get; set; }
+    internal bool? ComparisonSent => PreparedReminder == DeepSeekClient.RecallComparisonReminder ? ReminderSent : false;
+    internal bool WordingSent => PreparedReminder == DeepSeekClient.WordingReminder && ReminderSent == true;
 
     internal string Locate(string phrase, DialogueRequest owner)
     {
@@ -84,6 +91,10 @@ internal sealed class WordingSources
             foreach (var m in _b1.Materials)
                 if (m.Ref.Kind == "b1" && Has(m.Text)) Found(B1ReadableView.NoteOrigin(m));
         if (Has(_everyday)) Found("这一轮的日常接话提醒");
+        if (history && ComparisonSent == true && Has(DeepSeekClient.RecallComparisonReminder))
+            Found("这一轮的旧事核对提示");
+        if (WordingSent && Has(DeepSeekClient.WordingReminder))
+            Found("这一轮的代拟消息提示");
         // Custom instructions are private. Only check an exact phrase already
         // present in her delivered speech, never arbitrary player guesses.
         bool checkPersona = _builtin || spoken || _persona.Length == 0;
@@ -93,7 +104,8 @@ internal sealed class WordingSources
             status = "ok", 人格底稿 = Persona, 核对 = hits,
             底稿核对 = checkPersona ? "已比对原字" : "自定义底稿只核对这轮材料里你曾说出口的原字，本次未查",
             本轮所选模型 = ModelReceipt.Selected(owner.RequestConfig),
-            范围 = (history ? "只比对本轮可核对的底稿、日常接话提醒、部分笔记、输入、气泡和最近翻出的一次问答。"
+            范围 = (history ? "只比对本轮可核对的底稿、日常接话提醒、" + (ComparisonSent == true ? "旧事核对提示、" : "")
+                    + (WordingSent ? "代拟消息提示、" : "") + "部分笔记、输入、气泡和最近翻出的一次问答。"
                 : "对方未同意查记录，只核对本轮输入和本轮引导。")
                 + "字面重合不能说明源头，没找到也不能归给模型习惯。"
         });

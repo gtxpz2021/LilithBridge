@@ -100,7 +100,7 @@ internal sealed partial class DialogueRequest
             return "#review." + thought.Items[0].Material.Ref.Kind;
         return read.Proof.LogicalMessage switch
         {
-            { Then: not null } => "#review.exchange",
+            { ExchangeReply: not null } => "#review.exchange",
             { } => "#review.messages",
             _ => "#review.receipt"
         };

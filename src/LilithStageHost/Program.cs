@@ -584,7 +584,7 @@ internal sealed partial class StageForm : Form
             }
             if (raw != null && raw.StartsWith("!book:", StringComparison.Ordinal))
             {
-                if (raw.Length <= 4150) ReceiveCards(raw);
+                if (raw.Length <= 13178) ReceiveCards(raw);
                 return;
             }
             if (raw != null && raw.StartsWith("!play:", StringComparison.Ordinal))
